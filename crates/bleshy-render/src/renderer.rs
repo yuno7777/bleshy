@@ -122,6 +122,7 @@ struct GpuTex {
     _texture: wgpu::Texture,
     view: wgpu::TextureView,
     bytes: usize,
+    last_used_frame: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -185,6 +186,7 @@ pub struct HeadlessRenderer {
 
     mesh_cache: HashMap<(MeshId, Option<ObjectId>), GpuMesh>,
     tex_cache: HashMap<TextureId, GpuTex>,
+    frame_counter: u64,
     cached_targets: Option<CachedTargets>,
 }
 
@@ -425,6 +427,7 @@ impl HeadlessRenderer {
             flat_normal_view: flat_normal_tex.create_view(&Default::default()),
             mesh_cache: HashMap::new(),
             tex_cache: HashMap::new(),
+            frame_counter: 0,
             cached_targets: None,
         })
     }
@@ -509,13 +512,28 @@ impl HeadlessRenderer {
 
         // Prune stale GPU cache entries from previous scenes BEFORE collecting draws
         // so active entries in the current frame are never evicted mid-frame.
+        self.frame_counter = self.frame_counter.wrapping_add(1);
         if self.mesh_cache.len() > 2048 {
             self.mesh_cache
                 .retain(|(mid, _), _| scene.meshes.contains_key(mid));
         }
-        if self.cached_texture_bytes() > budgets.max_scene_texture_bytes {
+        // Bounded 256 MiB soft LRU GPU texture eviction (evicts least-recently-used textures first).
+        let soft_cap = budgets.max_scene_texture_bytes.min(256 * 1024 * 1024);
+        if self.cached_texture_bytes() > soft_cap {
             self.tex_cache
                 .retain(|tid, _| scene.textures.contains_key(tid));
+            while self.cached_texture_bytes() > soft_cap && !self.tex_cache.is_empty() {
+                let oldest = self
+                    .tex_cache
+                    .iter()
+                    .min_by_key(|(_, gt)| gt.last_used_frame)
+                    .map(|(k, _)| *k);
+                if let Some(tid) = oldest {
+                    self.tex_cache.remove(&tid);
+                } else {
+                    break;
+                }
+            }
         }
 
         // Collect draw items with frustum culling, uploading/caching meshes & textures.
@@ -1856,11 +1874,10 @@ impl HeadlessRenderer {
     }
 
     fn ensure_gpu_texture(&mut self, id: TextureId, tex: &Texture, budgets: &ResourceBudgets) {
-        if self
-            .tex_cache
-            .get(&id)
-            .is_some_and(|gt| gt.revision == tex.revision)
+        if let Some(gt) = self.tex_cache.get_mut(&id)
+            && gt.revision == tex.revision
         {
+            gt.last_used_frame = self.frame_counter;
             return;
         }
         let _ = budgets;
@@ -1878,6 +1895,7 @@ impl HeadlessRenderer {
                 _texture: gpu_tex,
                 view,
                 bytes: total_bytes,
+                last_used_frame: self.frame_counter,
             },
         );
     }

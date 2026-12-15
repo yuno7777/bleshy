@@ -691,6 +691,26 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
             hair_id,
             budgets,
         );
+
+        // Sculpted upper eyelid fold + anime specular eye catchlight dot
+        let lid_curve = Curve3D::CatmullRom {
+            points: vec![
+                Vec3::new(ex - sign * 0.044, ey + 0.022, ez + 0.022),
+                Vec3::new(ex, ey + 0.036, ez + 0.030),
+                Vec3::new(ex + sign * 0.046, ey + 0.020, ez + 0.016),
+            ],
+            closed: false,
+            tension: 0.3,
+        };
+        let eyelid = tube_along_curve(&lid_curve, 0.0038, 6, 0.005, false, budgets).unwrap();
+        add_obj(
+            &mut scene,
+            if sign < 0.0 { "eyelid_l" } else { "eyelid_r" },
+            eyelid,
+            Transform::IDENTITY,
+            coat_id,
+            budgets,
+        );
     }
 
     // 4. Sculpted Neck + Clavicle + Tailored Dark Anime High-Collar Coat & Lapels
