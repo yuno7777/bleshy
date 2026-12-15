@@ -3,6 +3,10 @@
 
 #![forbid(unsafe_code)]
 
+mod benchmarks_runner;
+mod gallery;
+mod validation;
+
 use bleshy_commands::{Command, CommandEngine};
 use bleshy_core::{QualityPreset, ResourceBudgets};
 use bleshy_evaluation::compare_images;
@@ -84,6 +88,14 @@ enum CliCmd {
         /// Target demo: phase2, phase3, phase4, or milestone1
         target: String,
         #[arg(short, long, default_value = "out/demo")]
+        out: PathBuf,
+    },
+    /// Run Milestone I.5 comprehensive stress tests, benchmarks, comparisons, and HTML gallery.
+    ValidateSuite {
+        /// Stage: all, assets, materials, references, polygons, usability, benchmarks, or gallery
+        #[arg(default_value = "all")]
+        stage: String,
+        #[arg(short, long, default_value = "out/validation")]
         out: PathBuf,
     },
 }
@@ -253,6 +265,7 @@ fn run(cli: Cli) -> bleshy_core::BleshyResult<Value> {
                 ),
             )),
         },
+        CliCmd::ValidateSuite { stage, out } => validation::run_validation_suite(&stage, &out),
     }
 }
 

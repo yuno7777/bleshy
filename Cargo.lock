@@ -169,9 +169,11 @@ dependencies = [
  "bleshy-mesh",
  "bleshy-render",
  "bleshy-scene",
+ "bleshy-spatial",
  "bleshy-testkit",
  "bleshy-texture",
  "clap",
+ "image",
  "serde",
  "serde_json",
  "tracing",
@@ -347,8 +349,12 @@ dependencies = [
  "bleshy-math",
  "bleshy-mesh",
  "bleshy-scene",
+ "bleshy-spatial",
  "bleshy-texture",
+ "rand",
+ "rand_chacha",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

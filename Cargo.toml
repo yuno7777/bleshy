@@ -24,7 +24,7 @@ edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
 authors = ["Bleshy Contributors"]
-repository = "https://github.com/bleshy/bleshy"
+repository = "https://github.com/yuno7777/bleshy"
 description = "Open-source, agent-native Rust 3D creation and headless GPU rendering engine"
 
 [workspace.lints.rust]

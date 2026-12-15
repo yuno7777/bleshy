@@ -3,6 +3,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod material_lab;
+pub mod stress_assets;
+pub mod stress_assets_env;
+
 use bleshy_core::{CancellationToken, ResourceBudgets, TextureRole};
 use bleshy_geometry::primitives::PrimitiveOptions;
 use bleshy_geometry::{
@@ -1362,4 +1366,22 @@ pub fn build_22_material_library_showcase(budgets: &ResourceBudgets) -> Scene {
         scene.assign_material(oid, 0, mat_id).unwrap();
     }
     scene
+}
+
+/// Build all 10 Milestone I.5 Artistic Quality Stress-Test assets in canonical order.
+pub fn all_stress_assets(
+    budgets: &ResourceBudgets,
+) -> Vec<(Scene, stress_assets::StressAssetDescriptor)> {
+    vec![
+        stress_assets::build_asset_01_anime_bust(budgets),
+        stress_assets::build_asset_02_full_body_character(budgets),
+        stress_assets::build_asset_03_advanced_helmet(budgets),
+        stress_assets::build_asset_04_mechanical_robot(budgets),
+        stress_assets::build_asset_05_sports_car(budgets),
+        stress_assets_env::build_asset_06_architecture(budgets),
+        stress_assets_env::build_asset_07_organic_creature(budgets),
+        stress_assets_env::build_asset_08_wristwatch(budgets),
+        stress_assets_env::build_asset_09_natural_environment(budgets),
+        stress_assets_env::build_asset_10_cinematic_environment(budgets),
+    ]
 }
