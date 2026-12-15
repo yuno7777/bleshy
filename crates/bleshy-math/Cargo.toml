@@ -1,0 +1,24 @@
+[package]
+name = "bleshy-math"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bleshy-core.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+robust.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "math_bench"
+harness = false
