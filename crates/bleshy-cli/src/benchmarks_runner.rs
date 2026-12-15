@@ -979,6 +979,7 @@ pub fn run_all_benchmarks(
         transform: Transform::IDENTITY,
         smooth: true,
         region: "rb".into(),
+        parent_id: None,
     });
     let ck = eng.execute(Command::CreateCheckpoint {
         label: "pre_edit".into(),
@@ -1035,6 +1036,7 @@ pub fn run_all_benchmarks(
             transform: Transform::IDENTITY,
             smooth: true,
             region: "torus".into(),
+            parent_id: None,
         });
         let oid: bleshy_core::ObjectId =
             serde_json::from_value(p.data.unwrap()["object_id"].clone()).unwrap();

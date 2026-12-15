@@ -3,6 +3,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod dsl;
+pub mod skills;
+
 use bleshy_core::{
     BleshyError, BleshyResult, CancellationToken, CheckpointId, ErrorCode, ExecutionMetrics,
     MaterialId, ObjectId, OperationId, QualityPreset, ResourceBudgets, RevisionId, TextureRole,
@@ -10,9 +13,11 @@ use bleshy_core::{
 use bleshy_evaluation::{AgentTelemetry, analyze_region_color, compare_images, load_rgba_image};
 use bleshy_geometry::primitives::PrimitiveOptions;
 use bleshy_geometry::{
-    BooleanOp, BooleanOptions, Modifier, PrimitiveSpec, RepairOptions, SdfExtractOptions, SdfNode,
-    catmull_clark, execute_boolean, extract_sdf_mesh, generate_primitive, loop_subdivide,
-    repair_mesh, smooth_taubin, validate_mesh,
+    BooleanOp, BooleanOptions, Curve3D, Modifier, PrimitiveSpec, RecipeSpec, RepairOptions,
+    SdfExtractOptions, SdfNode, SemanticSelector, analyze_assembly_craftsmanship, catmull_clark,
+    certify_mesh, evaluate_selector, execute_boolean, extract_sdf_mesh, generate_primitive,
+    generate_recipe, loft_profiles, loop_subdivide, repair_mesh, revolve_profile, smooth_taubin,
+    tube_along_curve, validate_mesh,
 };
 use bleshy_io::{
     AssetFormat, export_glb, export_gltf, export_obj, export_stl_binary, import_gltf_or_glb,
@@ -22,12 +27,15 @@ use bleshy_material::{
     ColorRamp, ColorSource, ColorStop, MaterialDefinition, MaterialLayer, MaterialPresetKind,
     build_preset_material,
 };
-use bleshy_math::{LinearColor, Transform, Vec3};
+use bleshy_math::{LinearColor, Transform, Vec2, Vec3};
 use bleshy_mesh::{
     DecimateOptions, EditableMesh, UvProjection, decimate_qem, pack_uv_atlas, project_uvs,
-    unwrap_angle_charts,
+    unwrap_angle_charts, unwrap_lscm_charts,
 };
-use bleshy_render::{BackgroundMode, HeadlessRenderer, RenderConfig, RenderPassKind};
+use bleshy_render::{
+    BackgroundMode, CpuRasterRenderer, HeadlessRenderer, RenderBackend, RenderConfig,
+    RenderPassKind,
+};
 use bleshy_scene::{InspectionView, Light, LightingPreset, MeshAsset, Scene, SceneHistory};
 use bleshy_texture::{
     BakeOptions, ProceduralTextureKind, ProceduralTextureSpec, bake_ambient_occlusion,
@@ -66,12 +74,102 @@ pub enum Command {
         smooth: bool,
         #[serde(default = "default_region")]
         region: String,
+        #[serde(default)]
+        parent_id: Option<ObjectId>,
     },
     CreateSdfMesh {
         name: String,
         sdf: SdfNode,
         #[serde(default)]
         options: SdfExtractOptions,
+    },
+    CreateTube {
+        name: String,
+        curve: Curve3D,
+        radius: f32,
+        #[serde(default = "default_tube_steps")]
+        curve_steps: u32,
+        #[serde(default = "default_tube_radial")]
+        radial_segments: u32,
+        #[serde(default)]
+        transform: Transform,
+        #[serde(default)]
+        parent_id: Option<ObjectId>,
+    },
+    CreateRevolve {
+        name: String,
+        profile: Vec<Vec2>,
+        #[serde(default = "default_revolve_segs")]
+        segments: u32,
+        #[serde(default = "default_tau")]
+        angle_rad: f32,
+        #[serde(default)]
+        transform: Transform,
+        #[serde(default)]
+        parent_id: Option<ObjectId>,
+    },
+    CreateLoft {
+        name: String,
+        profiles: Vec<Vec<Vec3>>,
+        #[serde(default = "default_true")]
+        closed_ring: bool,
+        #[serde(default)]
+        transform: Transform,
+        #[serde(default)]
+        parent_id: Option<ObjectId>,
+    },
+    CreateRecipe {
+        prefix: String,
+        spec: RecipeSpec,
+        #[serde(default)]
+        transform: Transform,
+    },
+    SelectSemantic {
+        object_id: ObjectId,
+        selector: SemanticSelector,
+    },
+    AnalyzeCraftsmanship {
+        #[serde(default = "default_contact_tol")]
+        contact_tolerance: f32,
+    },
+    UnwrapLscm {
+        object_id: ObjectId,
+        #[serde(default = "default_angle")]
+        angle_threshold_deg: f32,
+        #[serde(default = "default_tex_res")]
+        atlas_resolution: u32,
+        #[serde(default = "default_pad")]
+        padding_px: u32,
+    },
+    GenerateLod {
+        object_id: ObjectId,
+        name: String,
+        target_triangles: usize,
+        #[serde(default = "default_true")]
+        preserve_boundaries: bool,
+    },
+    DefineAndAssignMaterial {
+        object_id: ObjectId,
+        #[serde(default)]
+        slot: u32,
+        name: String,
+        #[serde(default)]
+        preset: Option<MaterialPresetKind>,
+        #[serde(default)]
+        base_color_hex: Option<String>,
+        #[serde(default)]
+        metallic: Option<f32>,
+        #[serde(default)]
+        roughness: Option<f32>,
+    },
+    CreateBranch {
+        name: String,
+    },
+    SwitchBranch {
+        name: String,
+    },
+    ExecuteDsl {
+        source: String,
     },
     TransformObject {
         object_id: ObjectId,
@@ -264,6 +362,8 @@ pub enum Command {
         quality: QualityPreset,
         #[serde(default)]
         transparent_bg: bool,
+        #[serde(default)]
+        backend: RenderBackend,
     },
     RenderMultiAngle {
         output_dir: PathBuf,
@@ -357,6 +457,21 @@ fn default_palette_k() -> usize {
 }
 fn default_ao_samples() -> u32 {
     24
+}
+fn default_tube_steps() -> u32 {
+    24
+}
+fn default_tube_radial() -> u32 {
+    12
+}
+fn default_revolve_segs() -> u32 {
+    24
+}
+fn default_tau() -> f32 {
+    std::f32::consts::TAU
+}
+fn default_contact_tol() -> f32 {
+    0.02
 }
 
 /// Compact machine-readable envelope returned for every executed `Command`.
@@ -584,6 +699,7 @@ impl CommandEngine {
                 transform,
                 smooth,
                 region,
+                parent_id,
             } => {
                 let opts = PrimitiveOptions {
                     transform: Transform::IDENTITY,
@@ -598,9 +714,13 @@ impl CommandEngine {
                 self.history
                     .record_snapshot(format!("create_{name}"), &self.scene);
                 let mid = self.scene.add_mesh(asset);
-                let oid =
-                    self.scene
-                        .create_object(&name, Some(mid), transform, None, &self.budgets)?;
+                let oid = self.scene.create_object(
+                    &name,
+                    Some(mid),
+                    transform,
+                    parent_id,
+                    &self.budgets,
+                )?;
                 Ok((
                     format!(
                         "Created primitive '{name}' ({} verts, {} tris)",
@@ -609,6 +729,350 @@ impl CommandEngine {
                     json!({ "object_id": oid, "mesh_id": mid, "stats": stats }),
                     vec![],
                     Some(tris),
+                ))
+            }
+            Command::CreateTube {
+                name,
+                curve,
+                radius,
+                curve_steps: _,
+                radial_segments,
+                transform,
+                parent_id,
+            } => {
+                let em =
+                    tube_along_curve(&curve, radius, radial_segments, 0.02, true, &self.budgets)?;
+                let asset = MeshAsset::from_editable(&name, em);
+                let stats = asset.render.compute_stats();
+                let tris = stats.triangle_count;
+                self.history
+                    .record_snapshot(format!("tube_{name}"), &self.scene);
+                let mid = self.scene.add_mesh(asset);
+                let oid = self.scene.create_object(
+                    &name,
+                    Some(mid),
+                    transform,
+                    parent_id,
+                    &self.budgets,
+                )?;
+                Ok((
+                    format!("Created tube '{name}' ({tris} tris)"),
+                    json!({ "object_id": oid, "mesh_id": mid, "stats": stats }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::CreateRevolve {
+                name,
+                profile,
+                segments,
+                angle_rad,
+                transform,
+                parent_id,
+            } => {
+                let pts: Vec<[f32; 2]> = profile.iter().map(|v| [v.x, v.y]).collect();
+                let em = revolve_profile(&pts, segments, angle_rad, &self.budgets)?;
+                let asset = MeshAsset::from_editable(&name, em);
+                let stats = asset.render.compute_stats();
+                let tris = stats.triangle_count;
+                self.history
+                    .record_snapshot(format!("revolve_{name}"), &self.scene);
+                let mid = self.scene.add_mesh(asset);
+                let oid = self.scene.create_object(
+                    &name,
+                    Some(mid),
+                    transform,
+                    parent_id,
+                    &self.budgets,
+                )?;
+                Ok((
+                    format!("Created revolved surface '{name}' ({tris} tris)"),
+                    json!({ "object_id": oid, "mesh_id": mid, "stats": stats }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::CreateLoft {
+                name,
+                profiles,
+                closed_ring,
+                transform,
+                parent_id,
+            } => {
+                let em = loft_profiles(&profiles, closed_ring, true, &self.budgets)?;
+                let asset = MeshAsset::from_editable(&name, em);
+                let stats = asset.render.compute_stats();
+                let tris = stats.triangle_count;
+                self.history
+                    .record_snapshot(format!("loft_{name}"), &self.scene);
+                let mid = self.scene.add_mesh(asset);
+                let oid = self.scene.create_object(
+                    &name,
+                    Some(mid),
+                    transform,
+                    parent_id,
+                    &self.budgets,
+                )?;
+                Ok((
+                    format!("Created lofted surface '{name}' ({tris} tris)"),
+                    json!({ "object_id": oid, "mesh_id": mid, "stats": stats }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::CreateRecipe {
+                prefix,
+                spec,
+                transform,
+            } => {
+                let parts = generate_recipe(&spec, &self.budgets)?;
+                self.history
+                    .record_snapshot(format!("recipe_{prefix}"), &self.scene);
+                let root_id =
+                    self.scene
+                        .create_object(&prefix, None, transform, None, &self.budgets)?;
+                let mut part_records = Vec::with_capacity(parts.len());
+                let mut total_tris = 0usize;
+                for part in parts {
+                    let full_name = format!("{prefix}_{}", part.name);
+                    let asset = MeshAsset::from_editable(&full_name, part.mesh);
+                    let tris = asset.render.triangle_count();
+                    total_tris += tris;
+                    let mid = self.scene.add_mesh(asset);
+                    let oid = self.scene.create_object(
+                        &full_name,
+                        Some(mid),
+                        part.transform,
+                        Some(root_id),
+                        &self.budgets,
+                    )?;
+                    if let Some(preset) = parse_preset_name(&part.suggested_material) {
+                        let mat = build_preset_material(preset);
+                        let mat_id = self.scene.materials.insert_definition(mat);
+                        let _ = self.scene.assign_material(oid, 0, mat_id);
+                    }
+                    part_records.push(json!({
+                        "object_id": oid,
+                        "name": full_name,
+                        "region": part.region,
+                        "triangles": tris,
+                    }));
+                }
+                Ok((
+                    format!(
+                        "Created recipe '{prefix}' ({} parts, {total_tris} tris)",
+                        part_records.len()
+                    ),
+                    json!({ "root_id": root_id, "parts": part_records, "total_triangles": total_tris }),
+                    vec![],
+                    Some(total_tris),
+                ))
+            }
+            Command::SelectSemantic {
+                object_id,
+                selector,
+            } => {
+                let rm = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?
+                    .ok_or_else(|| {
+                        BleshyError::new(ErrorCode::NotFound, "object has no mesh to select")
+                    })?;
+                let sel = evaluate_selector(&rm, &selector);
+                let summary = format!(
+                    "Selector '{}' matched {} tris, {} edges, {} verts",
+                    sel.selector_id,
+                    sel.triangle_indices.len(),
+                    sel.edge_pairs.len(),
+                    sel.vertex_indices.len()
+                );
+                let warnings = sel.warnings.clone();
+                Ok((summary, json!({ "selection": sel }), warnings, None))
+            }
+            Command::AnalyzeCraftsmanship { contact_tolerance } => {
+                self.scene.update_world_transforms();
+                let obj_list: Vec<(ObjectId, String, bleshy_math::Mat4)> = self
+                    .scene
+                    .objects
+                    .values()
+                    .filter(|o| o.visible)
+                    .map(|o| (o.id, o.name.clone(), o.world_matrix))
+                    .collect();
+                let mut parts = Vec::new();
+                let mut combined = bleshy_mesh::RenderMesh::empty();
+                for (oid, name, world_mat) in obj_list {
+                    let Some(rm) = self.scene.resolve_object_render_mesh(oid, &self.budgets)?
+                    else {
+                        continue;
+                    };
+                    let mut aabb = bleshy_math::Aabb::EMPTY;
+                    let base_v = combined.positions.len() as u32;
+                    for &p in &rm.positions {
+                        let wp = (world_mat * p.extend(1.0)).truncate();
+                        aabb.expand_point(wp);
+                        combined.positions.push(wp);
+                    }
+                    for &n in &rm.normals {
+                        combined.normals.push(n);
+                    }
+                    for &idx in &rm.indices {
+                        combined.indices.push(base_v + idx);
+                    }
+                    parts.push((name, aabb));
+                }
+                let report = analyze_assembly_craftsmanship(&parts, &combined, contact_tolerance);
+                let cert = certify_mesh(&combined, true, false);
+                Ok((
+                    format!(
+                        "Craftsmanship analysis: {} parts, {} contacts, {} floating",
+                        parts.len(),
+                        report.contact_graph.len(),
+                        report.floating_parts.len()
+                    ),
+                    json!({ "craftsmanship": report, "certificate": cert }),
+                    report.diagnostics.clone(),
+                    None,
+                ))
+            }
+            Command::UnwrapLscm {
+                object_id,
+                angle_threshold_deg,
+                atlas_resolution,
+                padding_px,
+            } => {
+                let mid = self
+                    .scene
+                    .objects
+                    .get(&object_id)
+                    .and_then(|o| o.mesh)
+                    .ok_or_else(|| BleshyError::not_found("object/mesh", object_id))?;
+                let mut rm = (*self.scene.meshes[&mid].render).clone();
+                let report =
+                    unwrap_lscm_charts(&mut rm, angle_threshold_deg, atlas_resolution, padding_px);
+                self.history.record_snapshot("unwrap_lscm", &self.scene);
+                if let Some(asset) = self.scene.meshes.get_mut(&mid) {
+                    asset.render = Arc::new(rm);
+                    asset.revision = asset.revision.next();
+                }
+                Ok((
+                    format!(
+                        "LSCM unwrapped {} charts (mean distortion={:.3}, util={:.1}%)",
+                        report.chart_count,
+                        report.mean_conformal_distortion,
+                        report.atlas.utilization * 100.0
+                    ),
+                    json!({ "report": report }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::GenerateLod {
+                object_id,
+                name,
+                target_triangles,
+                preserve_boundaries,
+            } => {
+                let src = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?
+                    .ok_or_else(|| BleshyError::not_found("object/mesh", object_id))?;
+                let (lod_mesh, report) = decimate_qem(
+                    &src,
+                    DecimateOptions {
+                        target_triangles,
+                        preserve_boundaries,
+                        ..Default::default()
+                    },
+                );
+                let xform = self
+                    .scene
+                    .objects
+                    .get(&object_id)
+                    .map(|o| o.local_transform)
+                    .unwrap_or(Transform::IDENTITY);
+                self.history.record_snapshot("generate_lod", &self.scene);
+                let mid = self.scene.add_mesh(MeshAsset::from_render(&name, lod_mesh));
+                let lod_oid =
+                    self.scene
+                        .create_object(&name, Some(mid), xform, None, &self.budgets)?;
+                Ok((
+                    format!(
+                        "Generated LOD '{name}': {} -> {} tris",
+                        report.input_triangles, report.output_triangles
+                    ),
+                    json!({ "object_id": lod_oid, "mesh_id": mid, "report": report }),
+                    vec![],
+                    Some(report.output_triangles),
+                ))
+            }
+            Command::DefineAndAssignMaterial {
+                object_id,
+                slot,
+                name,
+                preset,
+                base_color_hex,
+                metallic,
+                roughness,
+            } => {
+                let mut mat = if let Some(p) = preset {
+                    let mut m = build_preset_material(p);
+                    m.name = name.clone();
+                    m
+                } else {
+                    MaterialDefinition::new(&name)
+                };
+                if let Some(hex) = base_color_hex {
+                    mat.base_color = LinearColor::from_hex(&hex).map_err(|_| {
+                        BleshyError::invalid_param("base_color_hex", format!("invalid hex '{hex}'"))
+                    })?;
+                }
+                if let Some(m) = metallic {
+                    mat.metallic = m.clamp(0.0, 1.0);
+                }
+                if let Some(r) = roughness {
+                    mat.roughness = r.clamp(0.02, 1.0);
+                }
+                self.history
+                    .record_snapshot(format!("define_assign_mat_{name}"), &self.scene);
+                let mat_id = self.scene.materials.insert_definition(mat);
+                self.scene.assign_material(object_id, slot, mat_id)?;
+                Ok((
+                    format!("Defined and assigned material '{name}' to slot {slot}"),
+                    json!({ "material_id": mat_id, "object_id": object_id, "slot": slot }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::CreateBranch { name } => {
+                self.history.create_branch(&name, &self.scene)?;
+                Ok((
+                    format!("Created scene branch '{name}'"),
+                    json!({ "branch": name, "branches": self.history.list_branches() }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::SwitchBranch { name } => {
+                let delta = self.history.switch_branch(&name, &mut self.scene)?;
+                Ok((
+                    format!("Switched to branch '{name}'"),
+                    json!({ "active_branch": name, "delta": delta }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::ExecuteDsl { source } => {
+                let (responses, bindings) = dsl::execute_dsl(self, &source)?;
+                let ok_count = responses.iter().filter(|r| r.ok).count();
+                Ok((
+                    format!(
+                        "Executed DSL ({ok_count}/{} commands succeeded, {} bindings)",
+                        responses.len(),
+                        bindings.len()
+                    ),
+                    json!({ "executed": responses.len(), "bindings": bindings }),
+                    vec![],
+                    None,
                 ))
             }
             Command::CreateSdfMesh { name, sdf, options } => {
@@ -1428,6 +1892,7 @@ impl CommandEngine {
                 pass,
                 quality,
                 transparent_bg,
+                backend,
             } => {
                 validate_safe_path(&output_path)?;
                 let mut cfg = RenderConfig::from_preset(quality);
@@ -1439,16 +1904,32 @@ impl CommandEngine {
                 }
                 let budgets = self.budgets.clone();
                 let mut scene_clone = self.scene.clone();
-                let (_, meta) = self.renderer_mut()?.render_to_png(
-                    &mut scene_clone,
-                    &cfg,
-                    &budgets,
-                    &output_path,
-                )?;
+                let (_, meta) = match backend {
+                    RenderBackend::CpuOnly => {
+                        let cpu = CpuRasterRenderer::new(budgets);
+                        cpu.render_to_png(&mut scene_clone, &cfg, &output_path)?
+                    }
+                    RenderBackend::Gpu => self.renderer_mut()?.render_to_png(
+                        &mut scene_clone,
+                        &cfg,
+                        &budgets,
+                        &output_path,
+                    )?,
+                    RenderBackend::Auto => match self.renderer_mut() {
+                        Ok(gpu) => {
+                            gpu.render_to_png(&mut scene_clone, &cfg, &budgets, &output_path)?
+                        }
+                        Err(_) => {
+                            let cpu = CpuRasterRenderer::new(budgets);
+                            cpu.render_to_png(&mut scene_clone, &cfg, &output_path)?
+                        }
+                    },
+                };
                 self.scene = scene_clone;
                 Ok((
                     format!(
-                        "Rendered {pass:?} ({width}x{height}) in {:.1}ms -> {}",
+                        "Rendered {pass:?} ({width}x{height}) via {} in {:.1}ms -> {}",
+                        meta.backend,
                         meta.render_duration_ms,
                         output_path.display()
                     ),
@@ -1773,4 +2254,32 @@ impl CommandEngine {
 fn scene_approx_memory_bytes(scene: &Scene) -> usize {
     let mesh_bytes: usize = scene.meshes.values().map(|a| a.render.memory_bytes()).sum();
     mesh_bytes + scene.total_texture_bytes()
+}
+
+fn parse_preset_name(s: &str) -> Option<MaterialPresetKind> {
+    match s {
+        "brushed_steel" => Some(MaterialPresetKind::BrushedSteel),
+        "polished_steel" => Some(MaterialPresetKind::PolishedSteel),
+        "aluminium" => Some(MaterialPresetKind::Aluminium),
+        "gold" => Some(MaterialPresetKind::Gold),
+        "copper" => Some(MaterialPresetKind::Copper),
+        "painted_metal" => Some(MaterialPresetKind::PaintedMetal),
+        "plastic" => Some(MaterialPresetKind::Plastic),
+        "rubber" => Some(MaterialPresetKind::Rubber),
+        "glass" => Some(MaterialPresetKind::Glass),
+        "ceramic" => Some(MaterialPresetKind::Ceramic),
+        "wood" => Some(MaterialPresetKind::Wood),
+        "stone" => Some(MaterialPresetKind::Stone),
+        "concrete" => Some(MaterialPresetKind::Concrete),
+        "leather" => Some(MaterialPresetKind::Leather),
+        "cotton" => Some(MaterialPresetKind::Cotton),
+        "denim" => Some(MaterialPresetKind::Denim),
+        "silk" => Some(MaterialPresetKind::Silk),
+        "skin" => Some(MaterialPresetKind::Skin),
+        "hair" => Some(MaterialPresetKind::Hair),
+        "anime_skin" => Some(MaterialPresetKind::AnimeSkin),
+        "anime_hair" => Some(MaterialPresetKind::AnimeHair),
+        "stylised_clothing" => Some(MaterialPresetKind::StylisedClothing),
+        _ => None,
+    }
 }

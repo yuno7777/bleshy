@@ -10,6 +10,7 @@ pub mod curves;
 pub mod modeling;
 pub mod modifiers;
 pub mod primitives;
+pub mod recipes;
 pub mod sdf;
 pub mod selectors;
 pub mod spatial_reasoning;
@@ -26,6 +27,7 @@ pub use curves::{
 pub use modeling::*;
 pub use modifiers::{Modifier, ModifierEntry, ModifierStack};
 pub use primitives::{PrimitiveSpec, generate_primitive};
+pub use recipes::{RecipePart, RecipeSpec, generate_recipe};
 pub use sdf::{
     SdfExtractMethod, SdfExtractOptions, SdfExtractStats, SdfNode, extract_sdf_mesh,
     extract_sdf_mesh_with_stats,

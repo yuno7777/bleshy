@@ -128,6 +128,7 @@ fn bake_material_neutralizes_scalar_multipliers_and_new_commands_work() {
         transform: Transform::IDENTITY,
         smooth: true,
         region: "panel".into(),
+        parent_id: None,
     });
     assert!(r_prim.ok);
     assert!(

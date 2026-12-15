@@ -23,6 +23,7 @@ fn command_engine_security_budgets_and_transactions() {
         transform: Transform::IDENTITY,
         smooth: true,
         region: "default".into(),
+        parent_id: None,
     });
     assert!(p_resp.ok);
     let oid: bleshy_core::ObjectId =

@@ -1524,6 +1524,7 @@ fn run_usability_stage(
                 transform: Transform::IDENTITY,
                 smooth: true,
                 region: "body".into(),
+                parent_id: None,
             },
         ];
         // 8 individual cooling fins as separate CreatePrimitive commands (no Array modifier / SetInstances!)
@@ -1542,6 +1543,7 @@ fn run_usability_stage(
                 )),
                 smooth: false,
                 region: "fin".into(),
+                parent_id: None,
             });
         }
         // Manual material creation + individual property commands
@@ -1599,6 +1601,7 @@ fn run_usability_stage(
             transform: Transform::IDENTITY,
             smooth: true,
             region: "body".into(),
+            parent_id: None,
         });
         let body_id: bleshy_core::ObjectId =
             serde_json::from_value(body.data.unwrap()["object_id"].clone()).unwrap();
@@ -1612,6 +1615,7 @@ fn run_usability_stage(
             transform: Transform::from_translation(Vec3::new(-0.42, 0.34, 0.0)),
             smooth: false,
             region: "fin".into(),
+            parent_id: None,
         });
         let fin_id: bleshy_core::ObjectId =
             serde_json::from_value(fin.data.unwrap()["object_id"].clone()).unwrap();
@@ -1686,6 +1690,7 @@ fn run_usability_stage(
             transform: Transform::IDENTITY,
             smooth: true,
             region: "body".into(),
+            parent_id: None,
         });
         let fin = exec_c(Command::CreatePrimitive {
             name: "fins".into(),
@@ -1697,6 +1702,7 @@ fn run_usability_stage(
             transform: Transform::IDENTITY,
             smooth: false,
             region: "fin".into(),
+            parent_id: None,
         });
         let fin_id: bleshy_core::ObjectId =
             serde_json::from_value(fin.data.unwrap()["object_id"].clone()).unwrap();
@@ -1760,6 +1766,7 @@ fn run_usability_stage(
             transform: Transform::IDENTITY,
             smooth: true,
             region: "dome".into(),
+            parent_id: None,
         });
         if !use_inst && num_parts > 10 {
             for i in 0..24 {
@@ -1779,6 +1786,7 @@ fn run_usability_stage(
                     )),
                     smooth: false,
                     region: "bolt".into(),
+                    parent_id: None,
                 });
             }
         } else {
@@ -1793,6 +1801,7 @@ fn run_usability_stage(
                 transform: Transform::from_translation(Vec3::new(0.44, 0.0, 0.0)),
                 smooth: false,
                 region: "bolt".into(),
+                parent_id: None,
             });
         }
         cmds.push(Command::CreateMaterialFromPreset {
@@ -1845,6 +1854,7 @@ fn run_usability_stage(
             transform: Transform::from_translation(Vec3::new(0.0, 1.25, 0.0)),
             smooth: false,
             region: "wall".into(),
+            parent_id: None,
         });
         if individual {
             for i in 0..40 {
@@ -1860,6 +1870,7 @@ fn run_usability_stage(
                     transform: Transform::from_translation(Vec3::new(x, y, 0.22)),
                     smooth: false,
                     region: "tile".into(),
+                    parent_id: None,
                 });
             }
         } else if cfg_name == "config_b_skills_modifiers" {
@@ -1878,6 +1889,7 @@ fn run_usability_stage(
                     )),
                     smooth: false,
                     region: "tile".into(),
+                    parent_id: None,
                 });
                 let oid: bleshy_core::ObjectId =
                     serde_json::from_value(row.data.unwrap()["object_id"].clone()).unwrap();
@@ -1901,6 +1913,7 @@ fn run_usability_stage(
                 transform: Transform::IDENTITY,
                 smooth: false,
                 region: "tile".into(),
+                parent_id: None,
             });
             let oid: bleshy_core::ObjectId =
                 serde_json::from_value(tile.data.unwrap()["object_id"].clone()).unwrap();

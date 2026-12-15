@@ -644,6 +644,7 @@ fn run_demo_milestone1(out: &Path, budgets: &ResourceBudgets) -> bleshy_core::Bl
             transform: Transform::IDENTITY,
             smooth: true,
             region: "chassis".into(),
+            parent_id: None,
         },
     )?;
     let body_id: bleshy_core::ObjectId = serde_json::from_value(body_data["object_id"].clone())?;
@@ -667,6 +668,7 @@ fn run_demo_milestone1(out: &Path, budgets: &ResourceBudgets) -> bleshy_core::Bl
             ),
             smooth: true,
             region: "bezel".into(),
+            parent_id: None,
         },
     )?;
     let ring_id: bleshy_core::ObjectId = serde_json::from_value(ring_data["object_id"].clone())?;
@@ -684,6 +686,7 @@ fn run_demo_milestone1(out: &Path, budgets: &ResourceBudgets) -> bleshy_core::Bl
             transform: Transform::from_translation(Vec3::new(0.0, -0.39, 0.0)),
             smooth: true,
             region: "floor".into(),
+            parent_id: None,
         },
     )?;
     let floor_id: bleshy_core::ObjectId = serde_json::from_value(floor_data["object_id"].clone())?;
@@ -881,6 +884,7 @@ fn run_demo_milestone1(out: &Path, budgets: &ResourceBudgets) -> bleshy_core::Bl
             pass: RenderPassKind::FinalColor,
             quality: QualityPreset::Standard,
             transparent_bg: false,
+            backend: bleshy_render::RenderBackend::Auto,
         },
     )?;
     run_step(
@@ -914,6 +918,7 @@ fn run_demo_milestone1(out: &Path, budgets: &ResourceBudgets) -> bleshy_core::Bl
                 pass,
                 quality: QualityPreset::Diagnostic,
                 transparent_bg: false,
+                backend: bleshy_render::RenderBackend::Auto,
             },
         )?;
     }
@@ -958,6 +963,7 @@ fn run_demo_milestone1(out: &Path, budgets: &ResourceBudgets) -> bleshy_core::Bl
             pass: RenderPassKind::FinalColor,
             quality: QualityPreset::Standard,
             transparent_bg: false,
+            backend: bleshy_render::RenderBackend::Auto,
         },
     )?;
 
@@ -1003,6 +1009,7 @@ fn run_demo_milestone1(out: &Path, budgets: &ResourceBudgets) -> bleshy_core::Bl
             pass: RenderPassKind::FinalColor,
             quality: QualityPreset::Standard,
             transparent_bg: false,
+            backend: bleshy_render::RenderBackend::Auto,
         },
     )?;
     let rb_img1 = bleshy_evaluation::load_rgba_image(&baseline_png, budgets)?;
