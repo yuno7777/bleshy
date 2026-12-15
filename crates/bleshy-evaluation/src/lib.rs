@@ -4,12 +4,18 @@
 #![forbid(unsafe_code)]
 
 pub mod color_analysis;
+pub mod refinement;
 pub mod telemetry;
 pub mod visual;
 
 pub use color_analysis::{
     ColorAnalysisReport, ColorCluster, ReferenceDescriptor, analyze_region_color,
     extract_reference_descriptor,
+};
+pub use refinement::{
+    CriticFeedback, MultimodalCritic, RefinementGoal, RefinementLoop, RefinementProfile,
+    RefinementReport, RefinementStepRecord, Tier1Evaluation, VisionEmbeddingEvaluator,
+    evaluate_tier1,
 };
 pub use telemetry::AgentTelemetry;
 pub use visual::{
