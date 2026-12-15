@@ -194,7 +194,11 @@ impl CpuRasterRenderer {
                 }
                 draw_calls += 1;
 
-                let mat_id = obj.material_overrides.get(&slot).copied();
+                let mat_id = obj
+                    .material_overrides
+                    .get(&slot)
+                    .copied()
+                    .or_else(|| mesh.material_slots.get(slot as usize).and_then(|o| *o));
                 let mat_def = mat_id
                     .and_then(|id| scene.materials.resolve(id).ok())
                     .unwrap_or_else(|| MaterialDefinition::new("default"));

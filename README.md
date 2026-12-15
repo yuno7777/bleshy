@@ -7,10 +7,10 @@
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h3>3.4 ms</h3>to render 100k tris at 1080p PBR<br><sub>9.3 ms end-to-end with PNG encode</sub></td>
+    <td align="center" width="25%"><h3>3.4 ms</h3>GPU 1080p PBR (100k tris)<br><sub>7.45 ms pure-Rust CPU @ 512² (no GPU)</sub></td>
     <td align="center" width="25%"><h3>43×</h3>faster drawing 10,000 instances<br><sub>4.6 ms instanced, 197 ms separate</sub></td>
     <td align="center" width="25%"><h3>11 ms</h3>for 10,000 BVH rays on 5M tris<br><sub>binned-SAH pure-Rust acceleration</sub></td>
-    <td align="center" width="25%"><h3>6.6×</h3>fewer agent tokens with instancing<br><sub>6 semantic commands vs 44 raw</sub></td>
+    <td align="center" width="25%"><h3>8 tools</h3>native stdio MCP + pipe DSL<br><sub>&lt; 6 KB tool schema, 18 ms 7-step DSL</sub></td>
   </tr>
 </table>
 
@@ -26,13 +26,13 @@
   <tr>
     <td width="33%" valign="top">
       <b>Built for agents, not clicks</b><br>
-      Every scene edit, modifier, material override, checkpoint, rollback and diagnostic pass runs through
-      typed JSON commands with stable IDs and compact summaries.
+      Native JSON-RPC 2.0 stdio MCP server (<code>bleshy mcp</code>), compact pipe-style DSL,
+      8 parametric recipes, declarative DAG workflows, semantic selectors, CoW branches, and closed-loop visual refinement.
     </td>
     <td width="33%" valign="top">
-      <b>Pure Rust, GPU native</b><br>
-      14 workspace crates with <code>#![forbid(unsafe_code)]</code>, zero C/C++ build scripts,
-      native <code>wgpu</code> + WGSL shaders, and headless multi-pass rendering without a window.
+      <b>CPU-first &amp; GPU-native Rust</b><br>
+      14 crates with <code>#![forbid(unsafe_code)]</code>, zero C/C++ build scripts,
+      pure-Rust multithreaded CPU tile rasterizer (<code>--backend cpu</code>, zero GPU init), and native <code>wgpu</code> + WGSL PBR.
     </td>
     <td width="33%" valign="top">
       <b>Local-first and open source</b><br>

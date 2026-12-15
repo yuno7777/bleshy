@@ -34,9 +34,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Run CPU geometry, material, IO, shader-validation & evaluation tests
+      - name: Run CPU geometry, material, IO, commands, MCP, workflows & evaluation tests
         run: cargo test --workspace --exclude bleshy-render -- --nocapture
-      - name: Run bleshy-render unit & naga WGSL validation tests (CPU-safe)
+      - name: Run bleshy-render CPU-only tile rasterizer & naga WGSL tests (zero GPU init)
         run: cargo test -p bleshy-render --lib -- --nocapture
 
   build-release:
