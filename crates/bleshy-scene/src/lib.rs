@@ -1,0 +1,15 @@
+//! Scene graph with parent-child hierarchy, dirty world-transform propagation, shared
+//! copy-on-write assets, instancing, cameras & inspection viewpoints, lighting presets,
+//! and transactional undo/redo/checkpoint history.
+
+#![forbid(unsafe_code)]
+
+pub mod camera;
+pub mod history;
+pub mod light;
+pub mod scene;
+
+pub use camera::{Camera, CameraProjection, InspectionView};
+pub use history::{HistoryEntry, SceneHistory};
+pub use light::{EnvironmentLight, Light, LightKind, LightingPreset, build_lighting_preset};
+pub use scene::{MeshAsset, Scene, SceneObject};

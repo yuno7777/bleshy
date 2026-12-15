@@ -1,0 +1,268 @@
+//! Copy-on-write transactional scene history supporting atomic transactions, undo, redo,
+//! named checkpoints, revision diffs, and best-candidate retention without cloning raw mesh/texture buffers.
+
+use crate::scene::Scene;
+use bleshy_core::{BleshyError, BleshyResult, CheckpointId, ErrorCode, RevisionId};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Compact summary of one history revision (for inspection without dumping scene geometry).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub index: usize,
+    pub revision: RevisionId,
+    pub label: String,
+    pub object_count: usize,
+    pub mesh_count: usize,
+}
+
+#[derive(Debug, Clone)]
+struct Snapshot {
+    label: String,
+    /// Structural clone shares `Arc<RenderMesh>`, `Arc<EditableMesh>`, and `Arc<Texture>` in O(1).
+    scene: Scene,
+}
+
+/// Transactional undo/redo/checkpoint manager wrapping a `Scene`.
+#[derive(Debug, Clone)]
+pub struct SceneHistory {
+    undo_stack: Vec<Snapshot>,
+    redo_stack: Vec<Snapshot>,
+    checkpoints: BTreeMap<CheckpointId, (String, Scene)>,
+    active_tx: Option<(String, Scene)>,
+    best_candidate: Option<(f64, String, Scene)>,
+    max_history: usize,
+}
+
+impl Default for SceneHistory {
+    fn default() -> Self {
+        Self::new(64)
+    }
+}
+
+impl SceneHistory {
+    #[must_use]
+    pub fn new(max_history: usize) -> Self {
+        Self {
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            checkpoints: BTreeMap::new(),
+            active_tx: None,
+            best_candidate: None,
+            max_history: max_history.max(4),
+        }
+    }
+
+    /// Record pre-mutation snapshot before an atomic edit.
+    pub fn record_snapshot(&mut self, label: impl Into<String>, scene: &Scene) {
+        if self.active_tx.is_some() {
+            // Inside an explicit multi-step transaction, wait for commit.
+            return;
+        }
+        self.push_undo(label.into(), scene.clone());
+        self.redo_stack.clear();
+    }
+
+    fn push_undo(&mut self, label: String, scene: Scene) {
+        if self.undo_stack.len() >= self.max_history {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(Snapshot { label, scene });
+    }
+
+    /// Begin an explicit multi-command atomic transaction.
+    pub fn begin_transaction(
+        &mut self,
+        label: impl Into<String>,
+        scene: &Scene,
+    ) -> BleshyResult<()> {
+        if self.active_tx.is_some() {
+            return Err(BleshyError::new(
+                ErrorCode::TransactionError,
+                "a transaction is already active",
+            )
+            .with_remediation("commit or rollback the active transaction first"));
+        }
+        self.active_tx = Some((label.into(), scene.clone()));
+        Ok(())
+    }
+
+    /// Commit the active transaction as a single undoable step.
+    pub fn commit_transaction(&mut self) -> BleshyResult<String> {
+        let (label, pre_state) = self.active_tx.take().ok_or_else(|| {
+            BleshyError::new(
+                ErrorCode::TransactionError,
+                "no active transaction to commit",
+            )
+        })?;
+        self.push_undo(label.clone(), pre_state);
+        self.redo_stack.clear();
+        Ok(label)
+    }
+
+    /// Roll back all mutations performed since `begin_transaction`.
+    pub fn rollback_transaction(&mut self, scene: &mut Scene) -> BleshyResult<String> {
+        let (label, pre_state) = self.active_tx.take().ok_or_else(|| {
+            BleshyError::new(
+                ErrorCode::TransactionError,
+                "no active transaction to rollback",
+            )
+        })?;
+        *scene = pre_state;
+        Ok(label)
+    }
+
+    /// Undo the last committed change, returning its label.
+    pub fn undo(&mut self, scene: &mut Scene) -> BleshyResult<String> {
+        let snap = self
+            .undo_stack
+            .pop()
+            .ok_or_else(|| BleshyError::new(ErrorCode::TransactionError, "undo stack is empty"))?;
+        let label = snap.label.clone();
+        self.redo_stack.push(Snapshot {
+            label: label.clone(),
+            scene: scene.clone(),
+        });
+        *scene = snap.scene;
+        Ok(label)
+    }
+
+    /// Redo the most recently undone change.
+    pub fn redo(&mut self, scene: &mut Scene) -> BleshyResult<String> {
+        let snap = self
+            .redo_stack
+            .pop()
+            .ok_or_else(|| BleshyError::new(ErrorCode::TransactionError, "redo stack is empty"))?;
+        let label = snap.label.clone();
+        self.push_undo(label.clone(), scene.clone());
+        *scene = snap.scene;
+        Ok(label)
+    }
+
+    /// Save a named immutable checkpoint returning its stable `CheckpointId`.
+    pub fn create_checkpoint(&mut self, label: impl Into<String>, scene: &Scene) -> CheckpointId {
+        let id = CheckpointId::new();
+        self.checkpoints.insert(id, (label.into(), scene.clone()));
+        id
+    }
+
+    /// Restore scene state from a previously saved checkpoint (recording current state onto undo stack).
+    pub fn restore_checkpoint(
+        &mut self,
+        id: CheckpointId,
+        scene: &mut Scene,
+    ) -> BleshyResult<String> {
+        let (label, saved) = self
+            .checkpoints
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| BleshyError::not_found("checkpoint", id))?;
+        self.push_undo(format!("before restore '{label}'"), scene.clone());
+        self.redo_stack.clear();
+        *scene = saved;
+        Ok(label)
+    }
+
+    /// Record a candidate scene with a scalar quality score (higher is better), retaining the best.
+    pub fn record_candidate(
+        &mut self,
+        score: f64,
+        label: impl Into<String>,
+        scene: &Scene,
+    ) -> bool {
+        if self
+            .best_candidate
+            .as_ref()
+            .is_none_or(|(best, _, _)| score > *best)
+        {
+            self.best_candidate = Some((score, label.into(), scene.clone()));
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn restore_best_candidate(&mut self, scene: &mut Scene) -> BleshyResult<(f64, String)> {
+        let (score, label, best) = self.best_candidate.clone().ok_or_else(|| {
+            BleshyError::new(ErrorCode::NotFound, "no evaluated candidates recorded yet")
+        })?;
+        self.push_undo(format!("before best candidate '{label}'"), scene.clone());
+        *scene = best;
+        Ok((score, label))
+    }
+
+    #[must_use]
+    pub fn entries(&self) -> Vec<HistoryEntry> {
+        self.undo_stack
+            .iter()
+            .enumerate()
+            .map(|(idx, s)| HistoryEntry {
+                index: idx,
+                revision: s.scene.revision,
+                label: s.label.clone(),
+                object_count: s.scene.objects.len(),
+                mesh_count: s.scene.meshes.len(),
+            })
+            .collect()
+    }
+
+    #[must_use]
+    pub fn in_transaction(&self) -> bool {
+        self.active_tx.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bleshy_core::ResourceBudgets;
+    use bleshy_math::Transform;
+
+    #[test]
+    fn scene_hierarchy_cycle_check_and_transaction_rollback() {
+        let budgets = ResourceBudgets::default();
+        let mut scene = Scene::new("test");
+        let mut hist = SceneHistory::default();
+
+        let a = scene
+            .create_object("a", None, Transform::IDENTITY, None, &budgets)
+            .unwrap();
+        let b = scene
+            .create_object("b", None, Transform::IDENTITY, Some(a), &budgets)
+            .unwrap();
+        // Reparenting parent under child must fail with HierarchyCycle.
+        assert_eq!(
+            scene.set_parent(a, Some(b), &budgets).unwrap_err().code,
+            ErrorCode::HierarchyCycle
+        );
+
+        hist.begin_transaction("add_temp", &scene).unwrap();
+        let c = scene
+            .create_object("temp", None, Transform::IDENTITY, None, &budgets)
+            .unwrap();
+        assert!(scene.objects.contains_key(&c));
+        hist.rollback_transaction(&mut scene).unwrap();
+        assert!(!scene.objects.contains_key(&c));
+
+        let chk = hist.create_checkpoint("baseline", &scene);
+        hist.record_snapshot("move_b", &scene);
+        scene
+            .set_transform(b, Transform::from_translation(bleshy_math::Vec3::X))
+            .unwrap();
+        hist.undo(&mut scene).unwrap();
+        assert_eq!(
+            scene.objects[&b].local_transform.translation,
+            bleshy_math::Vec3::ZERO
+        );
+        hist.redo(&mut scene).unwrap();
+        assert_eq!(
+            scene.objects[&b].local_transform.translation,
+            bleshy_math::Vec3::X
+        );
+        hist.restore_checkpoint(chk, &mut scene).unwrap();
+        assert_eq!(
+            scene.objects[&b].local_transform.translation,
+            bleshy_math::Vec3::ZERO
+        );
+    }
+}
