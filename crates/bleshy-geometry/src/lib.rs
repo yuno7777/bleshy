@@ -1,0 +1,34 @@
+//! Native Rust geometry engine: 21 parametric primitives, curves & surfaces, editable
+//! modeling operations, non-destructive modifier stack, Catmull-Clark/Loop/Taubin subdivision
+//! & smoothing, SDF + Dual Contouring / Marching Tetrahedra extraction, BSP+SDF CSG booleans,
+//! and geometry validation & repair.
+
+#![forbid(unsafe_code)]
+
+pub mod boolean;
+pub mod curves;
+pub mod modeling;
+pub mod modifiers;
+pub mod primitives;
+pub mod sdf;
+pub mod subdivision;
+pub mod validation;
+
+pub use boolean::{
+    BooleanOp, BooleanOptions, BooleanReport, BooleanTree, execute_boolean, execute_boolean_tree,
+};
+pub use curves::{
+    Curve3D, CurveFrame, extrude_polygon_2d, loft_profiles, parametric_patch, revolve_profile,
+    ribbon_along_curve, rotation_minimizing_frames, sweep_profile, tube_along_curve,
+};
+pub use modeling::*;
+pub use modifiers::{Modifier, ModifierEntry, ModifierStack};
+pub use primitives::{PrimitiveSpec, generate_primitive};
+pub use sdf::{SdfExtractMethod, SdfExtractOptions, SdfNode, extract_sdf_mesh};
+pub use subdivision::{
+    catmull_clark, loop_subdivide, smooth_feature_aware, smooth_laplacian, smooth_taubin,
+};
+pub use validation::{
+    DefectKind, GeometryDefect, RepairOptions, RepairReport, ValidationReport, repair_mesh,
+    validate_mesh,
+};

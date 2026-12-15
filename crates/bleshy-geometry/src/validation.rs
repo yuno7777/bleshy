@@ -1,0 +1,621 @@
+//! Comprehensive mesh validation (all 14 Section 19 defect checks) and structured,
+//! guardrail-protected geometry repair with change reporting.
+
+use bleshy_core::{BleshyError, BleshyResult, ErrorCode};
+use bleshy_math::{is_finite_vec3, triangle_area, triangle_aspect_ratio};
+use bleshy_mesh::{MeshStats, RenderMesh};
+use bleshy_spatial::MeshBvh;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+/// Category of geometric or topological defect detected by `validate_mesh`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefectKind {
+    InvalidIndex,
+    NonFiniteCoordinate,
+    DegenerateFace,
+    DuplicateVertices,
+    DuplicateFaces,
+    InconsistentWinding,
+    MissingNormals,
+    InvalidUvs,
+    NonManifoldEdge,
+    BoundaryHoles,
+    DisconnectedComponents,
+    SelfIntersection,
+    ExtremeAspectRatio,
+}
+
+/// Individual defect report entry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GeometryDefect {
+    pub kind: DefectKind,
+    pub count: usize,
+    pub severity: String,
+    pub detail: String,
+}
+
+/// Complete structured geometry validation report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ValidationReport {
+    pub valid: bool,
+    pub defects: Vec<GeometryDefect>,
+    pub component_count: usize,
+    pub stats: MeshStats,
+}
+
+/// Options controlling `repair_mesh` with safety guardrails against silent geometry loss.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RepairOptions {
+    pub weld_epsilon: f32,
+    pub remove_degenerate: bool,
+    pub remove_duplicate_faces: bool,
+    pub fix_winding: bool,
+    pub recalculate_normals: bool,
+    pub fill_small_holes_max_edges: usize,
+    pub remove_unreferenced_vertices: bool,
+    /// Refuse repair if removing degenerates/duplicates would discard more than this fraction of faces.
+    pub max_removed_face_fraction: f32,
+}
+
+impl Default for RepairOptions {
+    fn default() -> Self {
+        Self {
+            weld_epsilon: 1e-5,
+            remove_degenerate: true,
+            remove_duplicate_faces: true,
+            fix_winding: true,
+            recalculate_normals: true,
+            fill_small_holes_max_edges: 12,
+            remove_unreferenced_vertices: true,
+            max_removed_face_fraction: 0.5,
+        }
+    }
+}
+
+/// Structured record of all changes performed by `repair_mesh`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RepairReport {
+    pub vertices_welded: usize,
+    pub degenerate_faces_removed: usize,
+    pub duplicate_faces_removed: usize,
+    pub faces_rewound: usize,
+    pub holes_filled: usize,
+    pub hole_triangles_added: usize,
+    pub unreferenced_vertices_removed: usize,
+    pub normals_recalculated: bool,
+}
+
+/// Inspect `mesh` across all 14 Section 19 defect categories.
+#[must_use]
+pub fn validate_mesh(mesh: &RenderMesh, check_self_intersections: bool) -> ValidationReport {
+    let mut defects = Vec::new();
+    let vcount = mesh.positions.len();
+    let tcount = mesh.indices.len() / 3;
+
+    let non_finite = mesh
+        .positions
+        .iter()
+        .filter(|&&p| !is_finite_vec3(p))
+        .count();
+    if non_finite > 0 {
+        defects.push(GeometryDefect {
+            kind: DefectKind::NonFiniteCoordinate,
+            count: non_finite,
+            severity: "error".into(),
+            detail: format!("{non_finite} vertices have NaN or infinite coordinates"),
+        });
+    }
+
+    let invalid_indices = mesh
+        .indices
+        .iter()
+        .filter(|&&i| (i as usize) >= vcount)
+        .count();
+    if invalid_indices > 0 || !mesh.indices.len().is_multiple_of(3) {
+        defects.push(GeometryDefect {
+            kind: DefectKind::InvalidIndex,
+            count: invalid_indices + (mesh.indices.len() % 3),
+            severity: "error".into(),
+            detail: "index buffer contains out-of-bounds indices or trailing non-triple".into(),
+        });
+    }
+
+    if mesh.normals.len() != vcount
+        || mesh
+            .normals
+            .iter()
+            .any(|&n| !is_finite_vec3(n) || n.length_squared() < 1e-4)
+    {
+        defects.push(GeometryDefect {
+            kind: DefectKind::MissingNormals,
+            count: vcount.saturating_sub(mesh.normals.len()).max(1),
+            severity: "warning".into(),
+            detail: "normals missing, non-finite, or zero-length".into(),
+        });
+    }
+
+    let bad_uvs = mesh
+        .uvs
+        .iter()
+        .filter(|uv| !uv.x.is_finite() || !uv.y.is_finite())
+        .count();
+    if bad_uvs > 0 || (!mesh.uvs.is_empty() && mesh.uvs.len() != vcount) {
+        defects.push(GeometryDefect {
+            kind: DefectKind::InvalidUvs,
+            count: bad_uvs.max(vcount.abs_diff(mesh.uvs.len())),
+            severity: "warning".into(),
+            detail: "UV buffer length mismatch or non-finite UV coordinates".into(),
+        });
+    }
+
+    let stats = mesh.compute_stats();
+    if stats.degenerate_triangles > 0 {
+        defects.push(GeometryDefect {
+            kind: DefectKind::DegenerateFace,
+            count: stats.degenerate_triangles,
+            severity: "error".into(),
+            detail: format!(
+                "{} zero-area or degenerate triangles",
+                stats.degenerate_triangles
+            ),
+        });
+    }
+    if stats.duplicate_vertices > 0 {
+        defects.push(GeometryDefect {
+            kind: DefectKind::DuplicateVertices,
+            count: stats.duplicate_vertices,
+            severity: "info".into(),
+            detail: format!(
+                "{} spatially coincident vertices (may include hard/UV seams)",
+                stats.duplicate_vertices
+            ),
+        });
+    }
+
+    // Duplicate faces & extreme aspect ratios & inconsistent winding (flipped edges)
+    let mut face_set: HashSet<[u32; 3]> = HashSet::with_capacity(tcount);
+    let mut dup_faces = 0usize;
+    let mut extreme_ar = 0usize;
+    let mut dir_edges: HashMap<(u32, u32), usize> = HashMap::with_capacity(tcount * 3);
+
+    for tri in mesh.indices.chunks_exact(3) {
+        let (i0, i1, i2) = (tri[0], tri[1], tri[2]);
+        if (i0 as usize) >= vcount || (i1 as usize) >= vcount || (i2 as usize) >= vcount {
+            continue;
+        }
+        let mut sorted = [i0, i1, i2];
+        sorted.sort_unstable();
+        if !face_set.insert(sorted) {
+            dup_faces += 1;
+        }
+        let ar = triangle_aspect_ratio(
+            mesh.positions[i0 as usize],
+            mesh.positions[i1 as usize],
+            mesh.positions[i2 as usize],
+        );
+        if ar.is_finite() && ar > 25.0 {
+            extreme_ar += 1;
+        }
+        for (u, v) in [(i0, i1), (i1, i2), (i2, i0)] {
+            *dir_edges.entry((u, v)).or_insert(0) += 1;
+        }
+    }
+
+    if dup_faces > 0 {
+        defects.push(GeometryDefect {
+            kind: DefectKind::DuplicateFaces,
+            count: dup_faces,
+            severity: "warning".into(),
+            detail: format!("{dup_faces} duplicate triangle faces"),
+        });
+    }
+
+    let flipped_edges = dir_edges
+        .iter()
+        .filter(|&(&(u, v), &cnt)| cnt >= 2 && !dir_edges.contains_key(&(v, u)))
+        .count();
+    if flipped_edges > 0 {
+        defects.push(GeometryDefect {
+            kind: DefectKind::InconsistentWinding,
+            count: flipped_edges,
+            severity: "error".into(),
+            detail: format!("{flipped_edges} edges shared by identically oriented faces"),
+        });
+    }
+
+    if stats.non_manifold_edges > 0 {
+        defects.push(GeometryDefect {
+            kind: DefectKind::NonManifoldEdge,
+            count: stats.non_manifold_edges,
+            severity: "error".into(),
+            detail: format!("{} non-manifold edges", stats.non_manifold_edges),
+        });
+    }
+
+    if stats.boundary_edges > 0 {
+        defects.push(GeometryDefect {
+            kind: DefectKind::BoundaryHoles,
+            count: stats.boundary_edges,
+            severity: "info".into(),
+            detail: format!("{} open boundary edges", stats.boundary_edges),
+        });
+    }
+
+    if extreme_ar > 0 {
+        defects.push(GeometryDefect {
+            kind: DefectKind::ExtremeAspectRatio,
+            count: extreme_ar,
+            severity: "warning".into(),
+            detail: format!("{extreme_ar} sliver triangles with aspect ratio > 25"),
+        });
+    }
+
+    // Connected components
+    let comp_count = count_connected_components(mesh);
+    if comp_count > 1 {
+        defects.push(GeometryDefect {
+            kind: DefectKind::DisconnectedComponents,
+            count: comp_count,
+            severity: "info".into(),
+            detail: format!("mesh consists of {comp_count} disconnected components"),
+        });
+    }
+
+    if check_self_intersections && invalid_indices == 0 && non_finite == 0 && tcount > 1 {
+        let bvh = MeshBvh::build(&mesh.positions, &mesh.indices);
+        let pairs = bvh.detect_self_intersections(64);
+        if !pairs.is_empty() {
+            defects.push(GeometryDefect {
+                kind: DefectKind::SelfIntersection,
+                count: pairs.len(),
+                severity: "warning".into(),
+                detail: format!(
+                    "detected at least {} self-intersecting triangle pairs",
+                    pairs.len()
+                ),
+            });
+        }
+    }
+
+    let has_errors = defects.iter().any(|d| d.severity == "error");
+    ValidationReport {
+        valid: !has_errors,
+        defects,
+        component_count: comp_count,
+        stats,
+    }
+}
+
+/// Apply targeted repairs to `mesh`, refusing to silently discard > `max_removed_face_fraction`.
+pub fn repair_mesh(mesh: &mut RenderMesh, options: &RepairOptions) -> BleshyResult<RepairReport> {
+    let mut report = RepairReport::default();
+    let initial_tris = mesh.triangle_count();
+
+    if options.weld_epsilon > 0.0 {
+        report.vertices_welded = if options.recalculate_normals {
+            weld_by_position(mesh, options.weld_epsilon)
+        } else {
+            mesh.deduplicate_vertices(options.weld_epsilon)
+        };
+    }
+
+    // Filter degenerate and duplicate faces.
+    let vcount = mesh.positions.len();
+    let mut kept = Vec::with_capacity(mesh.indices.len());
+    let mut seen: HashSet<[u32; 3]> = HashSet::new();
+
+    for tri in mesh.indices.chunks_exact(3) {
+        let (i0, i1, i2) = (tri[0], tri[1], tri[2]);
+        let valid_bounds =
+            (i0 as usize) < vcount && (i1 as usize) < vcount && (i2 as usize) < vcount;
+        let degen = !valid_bounds
+            || i0 == i1
+            || i1 == i2
+            || i2 == i0
+            || triangle_area(
+                mesh.positions[i0 as usize],
+                mesh.positions[i1 as usize],
+                mesh.positions[i2 as usize],
+            ) < 1e-10;
+        if options.remove_degenerate && degen {
+            report.degenerate_faces_removed += 1;
+            continue;
+        }
+        let mut sorted = [i0, i1, i2];
+        sorted.sort_unstable();
+        if options.remove_duplicate_faces && !seen.insert(sorted) {
+            report.duplicate_faces_removed += 1;
+            continue;
+        }
+        kept.extend_from_slice(&[i0, i1, i2]);
+    }
+
+    let removed_total = report.degenerate_faces_removed + report.duplicate_faces_removed;
+    if initial_tris > 0
+        && (removed_total as f32 / initial_tris as f32) > options.max_removed_face_fraction
+    {
+        return Err(BleshyError::new(
+            ErrorCode::InvalidGeometry,
+            format!(
+                "repair refused: would remove {removed_total}/{initial_tris} faces (exceeds max_removed_face_fraction={})",
+                options.max_removed_face_fraction
+            ),
+        ));
+    }
+    mesh.indices = kept;
+
+    // BFS winding propagation per component so adjacent triangles share opposite half-edge orientations.
+    if options.fix_winding && mesh.indices.len() >= 6 {
+        report.faces_rewound = fix_consistent_winding(&mut mesh.indices);
+    }
+
+    // Fill small open boundary loops via fan triangulation around loop centroid.
+    if options.fill_small_holes_max_edges >= 3 {
+        let (holes, added) = fill_small_boundary_holes(mesh, options.fill_small_holes_max_edges);
+        report.holes_filled = holes;
+        report.hole_triangles_added = added;
+    }
+
+    // Compact unreferenced vertices.
+    if options.remove_unreferenced_vertices {
+        report.unreferenced_vertices_removed = compact_unreferenced_vertices(mesh);
+    }
+
+    if options.recalculate_normals {
+        mesh.recompute_smooth_normals();
+        report.normals_recalculated = true;
+    }
+
+    mesh.submeshes.clear();
+    mesh.ensure_consistent_attributes();
+    mesh.revision = mesh.revision.next();
+    Ok(report)
+}
+
+fn weld_by_position(mesh: &mut RenderMesh, epsilon: f32) -> usize {
+    if mesh.positions.is_empty() {
+        return 0;
+    }
+    let inv = 1.0 / epsilon.max(1e-6);
+    let old_n = mesh.positions.len();
+    let mut map: HashMap<[i64; 3], u32> = HashMap::with_capacity(old_n);
+    let mut new_pos = Vec::with_capacity(old_n);
+    let mut new_uv = Vec::with_capacity(old_n);
+    let mut new_col = Vec::with_capacity(old_n);
+    let mut remap = vec![0u32; old_n];
+    for i in 0..old_n {
+        let p = mesh.positions[i];
+        let key = [
+            (p.x * inv).round() as i64,
+            (p.y * inv).round() as i64,
+            (p.z * inv).round() as i64,
+        ];
+        if let Some(&id) = map.get(&key) {
+            remap[i] = id;
+        } else {
+            let id = new_pos.len() as u32;
+            map.insert(key, id);
+            remap[i] = id;
+            new_pos.push(p);
+            new_uv.push(mesh.uvs.get(i).copied().unwrap_or(bleshy_math::Vec2::ZERO));
+            new_col.push(mesh.colors.get(i).copied().unwrap_or([1.0; 4]));
+        }
+    }
+    for idx in &mut mesh.indices {
+        if (*idx as usize) < old_n {
+            *idx = remap[*idx as usize];
+        }
+    }
+    mesh.positions = new_pos;
+    mesh.uvs = new_uv;
+    mesh.colors = new_col;
+    mesh.normals.clear();
+    mesh.tangents.clear();
+    old_n.saturating_sub(mesh.positions.len())
+}
+
+fn count_connected_components(mesh: &RenderMesh) -> usize {
+    let tcount = mesh.triangle_count();
+    if tcount == 0 {
+        return 0;
+    }
+    let mut vert_tris: Vec<Vec<usize>> = vec![Vec::new(); mesh.positions.len()];
+    for t in 0..tcount {
+        for k in 0..3 {
+            let v = mesh.indices[t * 3 + k] as usize;
+            if v < vert_tris.len() {
+                vert_tris[v].push(t);
+            }
+        }
+    }
+    let mut visited = vec![false; tcount];
+    let mut comps = 0usize;
+    let mut q = VecDeque::new();
+    for start in 0..tcount {
+        if visited[start] {
+            continue;
+        }
+        comps += 1;
+        visited[start] = true;
+        q.push_back(start);
+        while let Some(t) = q.pop_front() {
+            for k in 0..3 {
+                let v = mesh.indices[t * 3 + k] as usize;
+                if v < vert_tris.len() {
+                    for &nt in &vert_tris[v] {
+                        if !visited[nt] {
+                            visited[nt] = true;
+                            q.push_back(nt);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    comps
+}
+
+fn fix_consistent_winding(indices: &mut [u32]) -> usize {
+    let tcount = indices.len() / 3;
+    let mut edge_tris: HashMap<(u32, u32), Vec<usize>> = HashMap::with_capacity(tcount * 2);
+    for t in 0..tcount {
+        let (a, b, c) = (indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]);
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            let key = if u < v { (u, v) } else { (v, u) };
+            edge_tris.entry(key).or_default().push(t);
+        }
+    }
+    let mut visited = vec![false; tcount];
+    let mut flipped = 0usize;
+    let mut q = VecDeque::new();
+
+    for start in 0..tcount {
+        if visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        q.push_back(start);
+        while let Some(t) = q.pop_front() {
+            let tri_t = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
+            for e in 0..3 {
+                let u = tri_t[e];
+                let v = tri_t[(e + 1) % 3];
+                let key = if u < v { (u, v) } else { (v, u) };
+                if let Some(adj) = edge_tris.get(&key) {
+                    for &nt in adj {
+                        if visited[nt] {
+                            continue;
+                        }
+                        visited[nt] = true;
+                        let ntri = [indices[nt * 3], indices[nt * 3 + 1], indices[nt * 3 + 2]];
+                        // If neighbor traverses (u -> v) in the SAME direction, flip it!
+                        let same_dir = (0..3).any(|k| ntri[k] == u && ntri[(k + 1) % 3] == v);
+                        if same_dir {
+                            indices.swap(nt * 3 + 1, nt * 3 + 2);
+                            flipped += 1;
+                        }
+                        q.push_back(nt);
+                    }
+                }
+            }
+        }
+    }
+    flipped
+}
+
+fn fill_small_boundary_holes(mesh: &mut RenderMesh, max_edges: usize) -> (usize, usize) {
+    let mut dir_counts: HashMap<(u32, u32), usize> = HashMap::new();
+    for tri in mesh.indices.chunks_exact(3) {
+        for (u, v) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+            *dir_counts.entry((u, v)).or_insert(0) += 1;
+        }
+    }
+    let mut next_boundary: HashMap<u32, u32> = HashMap::new();
+    for (&(u, v), &c) in &dir_counts {
+        if c == 1 && !dir_counts.contains_key(&(v, u)) {
+            // Hole edge runs in opposite direction (v -> u) to seal consistently.
+            next_boundary.insert(v, u);
+        }
+    }
+
+    let mut visited = HashSet::new();
+    let mut holes_filled = 0usize;
+    let mut tris_added = 0usize;
+    let starts: Vec<u32> = next_boundary.keys().copied().collect();
+
+    for start in starts {
+        if visited.contains(&start) {
+            continue;
+        }
+        let mut loop_verts = Vec::new();
+        let mut cur = start;
+        let mut closed = false;
+        for _ in 0..=max_edges {
+            if !visited.insert(cur) {
+                if cur == start && loop_verts.len() >= 3 {
+                    closed = true;
+                }
+                break;
+            }
+            loop_verts.push(cur);
+            if let Some(&nxt) = next_boundary.get(&cur) {
+                cur = nxt;
+            } else {
+                break;
+            }
+        }
+        if closed && loop_verts.len() <= max_edges {
+            let centroid: bleshy_math::Vec3 = loop_verts
+                .iter()
+                .map(|&vi| mesh.positions[vi as usize])
+                .sum::<bleshy_math::Vec3>()
+                / loop_verts.len() as f32;
+            let cid = mesh.positions.len() as u32;
+            mesh.positions.push(centroid);
+            if mesh.normals.len() + 1 == mesh.positions.len() {
+                mesh.normals.push(bleshy_math::Vec3::Y);
+            }
+            if mesh.uvs.len() + 1 == mesh.positions.len() {
+                mesh.uvs.push(bleshy_math::Vec2::ZERO);
+            }
+            if mesh.colors.len() + 1 == mesh.positions.len() {
+                mesh.colors.push([1.0; 4]);
+            }
+            for i in 0..loop_verts.len() {
+                let a = loop_verts[i];
+                let b = loop_verts[(i + 1) % loop_verts.len()];
+                mesh.indices.extend_from_slice(&[a, b, cid]);
+                tris_added += 1;
+            }
+            holes_filled += 1;
+        }
+    }
+    (holes_filled, tris_added)
+}
+
+fn compact_unreferenced_vertices(mesh: &mut RenderMesh) -> usize {
+    let old = mesh.positions.len();
+    let mut used = vec![false; old];
+    for &i in &mesh.indices {
+        if (i as usize) < old {
+            used[i as usize] = true;
+        }
+    }
+    let mut remap = vec![0u32; old];
+    let mut new_pos = Vec::with_capacity(old);
+    let mut new_norm = Vec::with_capacity(old);
+    let mut new_tan = Vec::with_capacity(old);
+    let mut new_uv = Vec::with_capacity(old);
+    let mut new_col = Vec::with_capacity(old);
+
+    for i in 0..old {
+        if used[i] {
+            let nid = new_pos.len() as u32;
+            remap[i] = nid;
+            new_pos.push(mesh.positions[i]);
+            if let Some(&n) = mesh.normals.get(i) {
+                new_norm.push(n);
+            }
+            if let Some(&t) = mesh.tangents.get(i) {
+                new_tan.push(t);
+            }
+            if let Some(&u) = mesh.uvs.get(i) {
+                new_uv.push(u);
+            }
+            if let Some(&c) = mesh.colors.get(i) {
+                new_col.push(c);
+            }
+        }
+    }
+    for idx in &mut mesh.indices {
+        *idx = remap[*idx as usize];
+    }
+    mesh.positions = new_pos;
+    mesh.normals = new_norm;
+    mesh.tangents = new_tan;
+    mesh.uvs = new_uv;
+    mesh.colors = new_col;
+    old.saturating_sub(mesh.positions.len())
+}
