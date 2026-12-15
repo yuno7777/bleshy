@@ -1,0 +1,26 @@
+[package]
+name = "bleshy-io"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+bleshy-core.workspace = true
+bleshy-material.workspace = true
+bleshy-math.workspace = true
+bleshy-mesh.workspace = true
+bleshy-scene.workspace = true
+bleshy-texture.workspace = true
+bytemuck.workspace = true
+gltf.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+bleshy-geometry.workspace = true
