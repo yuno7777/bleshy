@@ -17,7 +17,10 @@ use bleshy_io::{
 };
 use bleshy_material::{MaterialPresetKind, list_presets};
 use bleshy_math::{Transform, Vec3};
-use bleshy_render::{BackgroundMode, GpuContext, HeadlessRenderer, RenderConfig, RenderPassKind};
+use bleshy_render::{
+    BackgroundMode, GpuContext, HeadlessRenderer, RenderBackend, RenderConfig, RenderPassKind,
+    UnifiedRenderer,
+};
 use bleshy_scene::{InspectionView, LightingPreset, Scene};
 use bleshy_testkit::{
     build_22_material_library_showcase, build_architectural_archway, build_armchair_furniture,
@@ -82,6 +85,9 @@ enum CliCmd {
         view: String,
         #[arg(long)]
         transparent: bool,
+        /// Execution backend: auto (default), gpu, or cpu (pure-Rust, never initializes wgpu).
+        #[arg(long, default_value = "auto")]
+        backend: String,
     },
     /// Run reproducible Milestone I demonstration galleries and integration pipelines.
     Demo {
@@ -233,6 +239,7 @@ fn run(cli: Cli) -> bleshy_core::BleshyResult<Value> {
             pass,
             view,
             transparent,
+            backend,
         } => {
             let mut scene = load_any_scene(&input, &budgets)?;
             let bounds = scene.subject_bounds();
@@ -249,7 +256,8 @@ fn run(cli: Cli) -> bleshy_core::BleshyResult<Value> {
             if transparent {
                 cfg.background = BackgroundMode::Transparent;
             }
-            let mut renderer = HeadlessRenderer::new()?;
+            let rb = parse_backend(&backend);
+            let mut renderer = UnifiedRenderer::new(rb, budgets.clone())?;
             let (_, meta) = renderer.render_to_png(&mut scene, &cfg, &budgets, &out)?;
             Ok(json!({ "ok": true, "metadata": meta }))
         }
@@ -287,6 +295,14 @@ fn load_any_scene(path: &Path, budgets: &ResourceBudgets) -> bleshy_core::Bleshy
             s.create_object("mesh", Some(mid), Transform::IDENTITY, None, budgets)?;
             Ok(s)
         }
+    }
+}
+
+fn parse_backend(s: &str) -> RenderBackend {
+    match s.to_lowercase().as_str() {
+        "cpu" | "cpu_only" => RenderBackend::CpuOnly,
+        "gpu" | "wgpu" => RenderBackend::Gpu,
+        _ => RenderBackend::Auto,
     }
 }
 

@@ -5,6 +5,20 @@ use bleshy_math::{LinearColor, Vec3};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Explicit execution backend selection.
+/// `CpuOnly` guarantees that `wgpu` is never initialized or queried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RenderBackend {
+    /// Prefer GPU when a compatible adapter is available; fall back to pure-Rust CPU rasterizer otherwise.
+    #[default]
+    Auto,
+    /// Require GPU (`wgpu`); fail explicitly if no GPU adapter is available.
+    Gpu,
+    /// Pure-Rust multithreaded CPU tile rasterizer; NEVER initializes `wgpu`.
+    CpuOnly,
+}
+
 /// All 9 Section 40 render passes (FinalColor + 8 uncontaminated diagnostic passes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
