@@ -72,3 +72,26 @@ Before running the 10-asset artistic stress test, 41-material lab, and scalabili
 | `AUD-12` | **P1** | `bleshy-evaluation` global SSIM + opaque gradient silhouette failure | Implement true windowed $8\times 8$ SSIM and explicit silhouette-mask comparison API (`compare_images_with_masks`) |
 | `AUD-13` | **P1** | `bleshy-geometry` BSP boolean mid-split budget check & `SceneHistory` unbounded checkpoints + missing `delete_checkpoint` | Enforce mid-BSP triangle budget guard + add `delete_checkpoint` & `max_checkpoints` cap |
 | `AUD-14` | **P2** | `bleshy-commands` lacks batch variable refs, instancing, curves/lofts/sweeps, custom lights, face ops, checkpoint deletion | Extend `Command` with key agent ergonomics commands without breaking existing Milestone I JSON schemas |
+
+---
+
+## 5. Post-Audit Resolution Status (Milestone I.5 Corrective Pass)
+
+| Finding | Status | Verification |
+|---|---|---|
+| `AUD-01` (Native deserialization) | **Fixed** | `security_io_tests.rs` (cyclic hierarchy, OOB indices, texture budget, graph cycle) |
+| `AUD-02` (glTF/OBJ/STL hardening) | **Fixed** | `security_io_tests.rs` + `earcutr` concave OBJ + ASCII STL NUL rejection |
+| `AUD-03` (SSAO `depth1x_pass`) | **Fixed** | Dedicated `depth_prepass_pipeline` (`Face::Back`, zero bias) |
+| `AUD-04` (True LineList wireframe) | **Fixed** | `render_tests.rs` smooth-sphere wireframe edge coverage check |
+| `AUD-05` (Mipmaps, target cache, 16 lights, emissive map, `.hdr`, split timings) | **Fixed** | `render_tests.rs` + Section 8 release benchmark telemetry |
+| `AUD-06` (`BakeMaterial` scalar doubling) | **Fixed** | Scalar `base_color/metallic/roughness` neutralized when maps attach |
+| `AUD-07` (Shared `MeshId` modifier GPU cache) | **Fixed** | `render_tests.rs` shared-MeshId modifier isolation check |
+| `AUD-08` (QEM link-condition & creases) | **Mostly Fixed** | 0 non-manifold on watertight meshes; 4–36 nm remain on open multi-part sheets (P2) |
+| `AUD-09` (O(T) UV overlap grid + packer) | **Fixed** | 64×64 spatial grid + 48 shelf-packer retries |
+| `AUD-10` (`repair_mesh` submeshes / components / holes) | **Fixed** | `torture_tests.rs` (preserves submeshes, welded BFS components, 1-tri guard) |
+| `AUD-11` (`MaterialGraph` types & WGSL codegen) | **Partially Fixed** | Strict type checks + full WGSL validated by `naga`; **still CPU-bake-only on GPU (P1)** |
+| `AUD-12` (Windowed 8×8 SSIM + masked compare) | **Fixed** | `compare_images_with_masks` used across all 5 Section 6 reference comparisons |
+| `AUD-13` (Mid-BSP budget, checkpoints, singular scale) | **Fixed** | `torture_tests.rs` verifies `BudgetExceeded` and zero-scale rejection |
+| `AUD-14` (Agent commands) | **Partially Fixed** | Added `SetInstances`, `SetParent`, `AddLight`, `DeleteCheckpoint`, `BakeHighToLowNormal`, `BakeAmbientOcclusion`; curves/SDF commands remain P1 for Milestone II |
+| `NEW-01` (P0 `mesh_cache` mid-frame eviction panic at ≥512 meshes) | **Fixed** | Discovered in Bench 8.3; moved pruning to pre-frame active retention + 600-mesh regression test |
+| `NEW-02` (P1 `join_meshes` orphaned `None` material slots) | **Fixed** | Discovered in visual audit of Assets 01–10; deduplicated `Option<MaterialId>` slots + regression test |
