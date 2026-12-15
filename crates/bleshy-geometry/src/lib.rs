@@ -11,6 +11,8 @@ pub mod modeling;
 pub mod modifiers;
 pub mod primitives;
 pub mod sdf;
+pub mod selectors;
+pub mod spatial_reasoning;
 pub mod subdivision;
 pub mod validation;
 
@@ -24,11 +26,20 @@ pub use curves::{
 pub use modeling::*;
 pub use modifiers::{Modifier, ModifierEntry, ModifierStack};
 pub use primitives::{PrimitiveSpec, generate_primitive};
-pub use sdf::{SdfExtractMethod, SdfExtractOptions, SdfNode, extract_sdf_mesh};
+pub use sdf::{
+    SdfExtractMethod, SdfExtractOptions, SdfExtractStats, SdfNode, extract_sdf_mesh,
+    extract_sdf_mesh_with_stats,
+};
+pub use selectors::{SelectionResult, SemanticSelector, evaluate_selector};
+pub use spatial_reasoning::{
+    CraftsmanshipReport, CrossSectionSlice, OrientedBoundingBox, PartContactEdge,
+    aabb_signed_clearance, analyze_assembly_craftsmanship, compute_cross_section, compute_obb,
+    estimate_min_wall_thickness,
+};
 pub use subdivision::{
     catmull_clark, loop_subdivide, smooth_feature_aware, smooth_laplacian, smooth_taubin,
 };
 pub use validation::{
-    DefectKind, GeometryDefect, RepairOptions, RepairReport, ValidationReport, repair_mesh,
-    validate_mesh,
+    DefectKind, GeometryCertificate, GeometryDefect, RepairOptions, RepairReport,
+    SurfaceTopologyClass, ValidationReport, certify_mesh, repair_mesh, validate_mesh,
 };

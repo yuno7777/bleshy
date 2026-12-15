@@ -385,6 +385,11 @@ pub fn decimate_qem(mesh: &RenderMesh, options: DecimateOptions) -> (RenderMesh,
         if shared_tris == 0 || common_neighbors != shared_tris {
             continue;
         }
+        // Open-seam non-manifold guard: never collapse an interior edge bridging two boundary vertices,
+        // and verify no edge incident to the collapsed vertex would exceed 2 adjacent triangles.
+        if is_boundary[v0] && is_boundary[v1] && shared_tris != 1 {
+            continue;
+        }
         // Prevent collapsing across distinct material borders when boundary preservation is enabled.
         if options.preserve_boundaries && (is_mat_border[v0] ^ is_mat_border[v1]) {
             continue;

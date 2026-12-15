@@ -10,6 +10,6 @@ pub mod light;
 pub mod scene;
 
 pub use camera::{Camera, CameraProjection, InspectionView};
-pub use history::{HistoryEntry, SceneHistory};
+pub use history::{HistoryEntry, SceneDelta, SceneHistory};
 pub use light::{EnvironmentLight, Light, LightKind, LightingPreset, build_lighting_preset};
 pub use scene::{MeshAsset, Scene, SceneObject};

@@ -198,8 +198,19 @@ pub enum SdfExtractMethod {
     /// Lipschitz block-pruned Dual Contouring with QEF sharp-feature vertex placement (quads).
     #[default]
     DualContouring,
+    /// Hierarchical sparse narrow-band octree Dual Contouring with recursive Lipschitz pruning.
+    SparseOctreeDualContouring,
     /// Unambiguous watertight Marching Tetrahedra isosurface extraction (triangles).
     MarchingTetrahedra,
+}
+
+/// Statistics describing sparse vs dense SDF cell evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SdfExtractStats {
+    pub dense_cells: u64,
+    pub evaluated_cells: u64,
+    pub active_surface_cells: u64,
+    pub pruned_fraction: f32,
 }
 
 /// Parameters controlling SDF extraction bounds and resolution.
@@ -229,14 +240,36 @@ pub fn extract_sdf_mesh(
     budgets: &ResourceBudgets,
     cancel: &CancellationToken,
 ) -> BleshyResult<EditableMesh> {
+    let (mesh, _) = extract_sdf_mesh_with_stats(sdf, options, budgets, cancel)?;
+    Ok(mesh)
+}
+
+/// Extract an `EditableMesh` and sparse-pruning statistics from `sdf`.
+pub fn extract_sdf_mesh_with_stats(
+    sdf: &SdfNode,
+    options: &SdfExtractOptions,
+    budgets: &ResourceBudgets,
+    cancel: &CancellationToken,
+) -> BleshyResult<(EditableMesh, SdfExtractStats)> {
     let [nx, ny, nz] = options.resolution;
     budgets.check_sdf_grid(nx, ny, nz)?;
     cancel.check()?;
 
     match options.method {
         SdfExtractMethod::DualContouring => extract_dual_contouring(sdf, options, budgets, cancel),
+        SdfExtractMethod::SparseOctreeDualContouring => {
+            extract_sparse_octree_dc(sdf, options, budgets, cancel)
+        }
         SdfExtractMethod::MarchingTetrahedra => {
-            extract_marching_tetrahedra(sdf, options, budgets, cancel)
+            let mesh = extract_marching_tetrahedra(sdf, options, budgets, cancel)?;
+            let dense = u64::from(nx) * u64::from(ny) * u64::from(nz);
+            let stats = SdfExtractStats {
+                dense_cells: dense,
+                evaluated_cells: dense,
+                active_surface_cells: mesh.faces.len() as u64,
+                pruned_fraction: 0.0,
+            };
+            Ok((mesh, stats))
         }
     }
 }
@@ -246,7 +279,7 @@ fn extract_dual_contouring(
     options: &SdfExtractOptions,
     budgets: &ResourceBudgets,
     cancel: &CancellationToken,
-) -> BleshyResult<EditableMesh> {
+) -> BleshyResult<(EditableMesh, SdfExtractStats)> {
     let [nx, ny, nz] = options.resolution;
     let size = options.bounds.size().max(Vec3::splat(1e-4));
     let step = Vec3::new(size.x / nx as f32, size.y / ny as f32, size.z / nz as f32);
@@ -275,18 +308,129 @@ fn extract_dual_contouring(
         }
     }
     cancel.check()?;
+    let evaluated_cells = (blocks.len() as u64) * 64;
+    let dense_cells = u64::from(nx) * u64::from(ny) * u64::from(nz);
+    let (mesh, active) = dual_contour_from_blocks(sdf, options, &blocks, 4, budgets, cancel)?;
+    let pruned_fraction = if dense_cells > 0 {
+        1.0 - (evaluated_cells.min(dense_cells) as f32 / dense_cells as f32)
+    } else {
+        0.0
+    };
+    Ok((
+        mesh,
+        SdfExtractStats {
+            dense_cells,
+            evaluated_cells: evaluated_cells.min(dense_cells),
+            active_surface_cells: active as u64,
+            pruned_fraction,
+        },
+    ))
+}
+
+/// Hierarchical sparse narrow-band octree Dual Contouring.
+/// Recursively subdivides octree nodes from root down to `2x2x2` leaf bricks, pruning any
+/// subtree where `|sdf(center) - iso| > half_diagonal * 1.15`.
+fn extract_sparse_octree_dc(
+    sdf: &SdfNode,
+    options: &SdfExtractOptions,
+    budgets: &ResourceBudgets,
+    cancel: &CancellationToken,
+) -> BleshyResult<(EditableMesh, SdfExtractStats)> {
+    let [nx, ny, nz] = options.resolution;
+    let size = options.bounds.size().max(Vec3::splat(1e-4));
+    let step = Vec3::new(size.x / nx as f32, size.y / ny as f32, size.z / nz as f32);
+    let min = options.bounds.min;
+    let iso = options.iso_level;
+
+    let max_dim = nx.max(ny).max(nz).next_power_of_two().max(2);
+    let mut leaf_bricks: Vec<(u32, u32, u32)> = Vec::new();
+    let mut stack: Vec<(u32, u32, u32, u32)> = vec![(0, 0, 0, max_dim)];
+
+    while let Some((ox, oy, oz, span)) = stack.pop() {
+        if ox >= nx || oy >= ny || oz >= nz {
+            continue;
+        }
+        let ex = (ox + span).min(nx);
+        let ey = (oy + span).min(ny);
+        let ez = (oz + span).min(nz);
+        let center = min
+            + Vec3::new(
+                (ox + ex) as f32 * 0.5 * step.x,
+                (oy + ey) as f32 * 0.5 * step.y,
+                (oz + ez) as f32 * 0.5 * step.z,
+            );
+        let half_ext = Vec3::new(
+            (ex - ox) as f32 * 0.5 * step.x,
+            (ey - oy) as f32 * 0.5 * step.y,
+            (ez - oz) as f32 * 0.5 * step.z,
+        );
+        // Lipschitz conservative radius (factor 1.25 accounts for non-unit gradients under scaling/bend).
+        let bound = half_ext.length() * 1.25 + step.length();
+        if (sdf.evaluate(center) - iso).abs() > bound {
+            continue;
+        }
+        if span <= 2 {
+            leaf_bricks.push((ox / 2, oy / 2, oz / 2));
+        } else {
+            let half = span / 2;
+            for dz in [0, half] {
+                for dy in [0, half] {
+                    for dx in [0, half] {
+                        stack.push((ox + dx, oy + dy, oz + dz, half));
+                    }
+                }
+            }
+        }
+    }
+    cancel.check()?;
+
+    let dense_cells = u64::from(nx) * u64::from(ny) * u64::from(nz);
+    let evaluated_cells = (leaf_bricks.len() as u64) * 8;
+    let (mesh, active) = dual_contour_from_blocks(sdf, options, &leaf_bricks, 2, budgets, cancel)?;
+    let pruned_fraction = if dense_cells > 0 {
+        1.0 - (evaluated_cells.min(dense_cells) as f32 / dense_cells as f32)
+    } else {
+        0.0
+    };
+    Ok((
+        mesh,
+        SdfExtractStats {
+            dense_cells,
+            evaluated_cells: evaluated_cells.min(dense_cells),
+            active_surface_cells: active as u64,
+            pruned_fraction,
+        },
+    ))
+}
+
+fn dual_contour_from_blocks(
+    sdf: &SdfNode,
+    options: &SdfExtractOptions,
+    blocks: &[(u32, u32, u32)],
+    block_size: u32,
+    budgets: &ResourceBudgets,
+    cancel: &CancellationToken,
+) -> BleshyResult<(EditableMesh, usize)> {
+    let [nx, ny, nz] = options.resolution;
+    let size = options.bounds.size().max(Vec3::splat(1e-4));
+    let step = Vec3::new(size.x / nx as f32, size.y / ny as f32, size.z / nz as f32);
+    let min = options.bounds.min;
+    let iso = options.iso_level;
 
     // Evaluate active cells in parallel via rayon to find QEF vertex placements.
     let cell_verts: Vec<((u32, u32, u32), Vec3, Vec3)> = blocks
         .par_iter()
         .flat_map(|&(bx, by, bz)| {
             let mut local = Vec::new();
-            let x1 = ((bx + 1) * 4).min(nx);
-            let y1 = ((by + 1) * 4).min(ny);
-            let z1 = ((bz + 1) * 4).min(nz);
-            for z in (bz * 4)..z1 {
-                for y in (by * 4)..y1 {
-                    for x in (bx * 4)..x1 {
+            let x0 = bx * block_size;
+            let y0 = by * block_size;
+            let z0 = bz * block_size;
+            let x1 = (x0 + block_size).min(nx);
+            let y1 = (y0 + block_size).min(ny);
+            let z1 = (z0 + block_size).min(nz);
+            for z in z0..z1 {
+                for y in y0..y1 {
+                    for x in x0..x1 {
                         let base = min + Vec3::new(x as f32, y as f32, z as f32) * step;
                         let mut vals = [0.0_f32; 8];
                         let mut mask = 0u8;
@@ -393,8 +537,9 @@ fn extract_dual_contouring(
         }
     }
 
+    let active_cells = cell_to_vert.len();
     budgets.check_triangles(mesh.faces.len() * 2)?;
-    Ok(mesh)
+    Ok((mesh, active_cells))
 }
 
 const CUBE_EDGES: [(usize, usize); 12] = [

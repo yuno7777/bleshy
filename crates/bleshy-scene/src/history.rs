@@ -23,13 +23,95 @@ struct Snapshot {
     scene: Scene,
 }
 
-/// Transactional undo/redo/checkpoint manager wrapping a `Scene`.
+/// Compact structural diff between two scene states (computed in O(objects + meshes + materials)).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SceneDelta {
+    pub from_revision: RevisionId,
+    pub to_revision: RevisionId,
+    pub added_objects: Vec<String>,
+    pub removed_objects: Vec<String>,
+    pub modified_objects: Vec<String>,
+    pub added_meshes: usize,
+    pub removed_meshes: usize,
+    pub added_materials: usize,
+    pub removed_materials: usize,
+}
+
+impl SceneDelta {
+    /// Compute an incremental structural delta between `before` and `after`.
+    #[must_use]
+    pub fn compute(before: &Scene, after: &Scene) -> Self {
+        let mut added_objects = Vec::new();
+        let mut removed_objects = Vec::new();
+        let mut modified_objects = Vec::new();
+
+        for (id, obj) in &after.objects {
+            match before.objects.get(id) {
+                None => added_objects.push(obj.name.clone()),
+                Some(prev) => {
+                    if prev.local_transform != obj.local_transform
+                        || prev.mesh != obj.mesh
+                        || prev.material_overrides != obj.material_overrides
+                        || prev.visible != obj.visible
+                        || prev.parent != obj.parent
+                    {
+                        modified_objects.push(obj.name.clone());
+                    }
+                }
+            }
+        }
+        for (id, obj) in &before.objects {
+            if !after.objects.contains_key(id) {
+                removed_objects.push(obj.name.clone());
+            }
+        }
+
+        let added_meshes = after
+            .meshes
+            .keys()
+            .filter(|k| !before.meshes.contains_key(*k))
+            .count();
+        let removed_meshes = before
+            .meshes
+            .keys()
+            .filter(|k| !after.meshes.contains_key(*k))
+            .count();
+        let added_materials = after
+            .materials
+            .definitions
+            .keys()
+            .filter(|k| !before.materials.definitions.contains_key(*k))
+            .count();
+        let removed_materials = before
+            .materials
+            .definitions
+            .keys()
+            .filter(|k| !after.materials.definitions.contains_key(*k))
+            .count();
+
+        Self {
+            from_revision: before.revision,
+            to_revision: after.revision,
+            added_objects,
+            removed_objects,
+            modified_objects,
+            added_meshes,
+            removed_meshes,
+            added_materials,
+            removed_materials,
+        }
+    }
+}
+
+/// Transactional undo/redo/checkpoint/branch manager wrapping a `Scene`.
 #[derive(Debug, Clone)]
 pub struct SceneHistory {
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
     checkpoints: BTreeMap<CheckpointId, (String, Scene)>,
     checkpoint_order: Vec<CheckpointId>,
+    branches: BTreeMap<String, Scene>,
+    active_branch: String,
     active_tx: Option<(String, Scene)>,
     best_candidate: Option<(f64, String, Scene)>,
     max_history: usize,
@@ -50,6 +132,8 @@ impl SceneHistory {
             redo_stack: Vec::new(),
             checkpoints: BTreeMap::new(),
             checkpoint_order: Vec::new(),
+            branches: BTreeMap::new(),
+            active_branch: "main".to_string(),
             active_tx: None,
             best_candidate: None,
             max_history: max_history.max(4),
@@ -235,6 +319,51 @@ impl SceneHistory {
     pub fn in_transaction(&self) -> bool {
         self.active_tx.is_some()
     }
+
+    /// Create a named copy-on-write scene branch from the current scene state.
+    pub fn create_branch(&mut self, name: impl Into<String>, scene: &Scene) -> BleshyResult<()> {
+        let name = name.into();
+        if name.trim().is_empty() {
+            return Err(BleshyError::invalid_param(
+                "branch name",
+                "branch name cannot be empty",
+            ));
+        }
+        self.branches.insert(name, scene.clone());
+        Ok(())
+    }
+
+    /// Switch to a named branch, saving the current active branch state first.
+    pub fn switch_branch(&mut self, name: &str, scene: &mut Scene) -> BleshyResult<SceneDelta> {
+        let target = self
+            .branches
+            .get(name)
+            .cloned()
+            .ok_or_else(|| BleshyError::not_found("branch", name))?;
+        let delta = SceneDelta::compute(scene, &target);
+        self.branches
+            .insert(self.active_branch.clone(), scene.clone());
+        self.push_undo(format!("switch branch -> {name}"), scene.clone());
+        self.redo_stack.clear();
+        *scene = target;
+        self.active_branch = name.to_string();
+        Ok(delta)
+    }
+
+    #[must_use]
+    pub fn active_branch(&self) -> &str {
+        &self.active_branch
+    }
+
+    #[must_use]
+    pub fn list_branches(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.branches.keys().cloned().collect();
+        if !names.contains(&self.active_branch) {
+            names.push(self.active_branch.clone());
+            names.sort();
+        }
+        names
+    }
 }
 
 #[cfg(test)]
@@ -289,5 +418,15 @@ mod tests {
             scene.objects[&b].local_transform.translation,
             bleshy_math::Vec3::ZERO
         );
+
+        // Named copy-on-write branching and structural SceneDelta diffing.
+        hist.create_branch("variant_b", &scene).unwrap();
+        scene
+            .set_transform(b, Transform::from_translation(bleshy_math::Vec3::Y))
+            .unwrap();
+        let delta = hist.switch_branch("variant_b", &mut scene).unwrap();
+        assert_eq!(hist.active_branch(), "variant_b");
+        assert_eq!(delta.modified_objects, vec!["b".to_string()]);
+        assert!(hist.list_branches().contains(&"main".to_string()));
     }
 }

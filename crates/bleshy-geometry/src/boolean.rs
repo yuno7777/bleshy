@@ -36,6 +36,13 @@ pub struct BooleanOptions {
     pub allow_sdf_fallback: bool,
     pub fallback_resolution: u32,
     pub weld_epsilon: f32,
+    /// Use BVH-localized overlap splitting so non-overlapping triangles bypass BSP splitting.
+    #[serde(default = "default_bvh_localization")]
+    pub use_bvh_localization: bool,
+}
+
+fn default_bvh_localization() -> bool {
+    true
 }
 
 impl Default for BooleanOptions {
@@ -44,6 +51,7 @@ impl Default for BooleanOptions {
             allow_sdf_fallback: true,
             fallback_resolution: 40,
             weld_epsilon: 1e-5,
+            use_bvh_localization: true,
         }
     }
 }
@@ -53,6 +61,10 @@ impl Default for BooleanOptions {
 pub struct BooleanReport {
     pub op: BooleanOp,
     pub used_fallback: bool,
+    pub used_bvh_localization: bool,
+    pub localized_lhs_tris: usize,
+    pub localized_rhs_tris: usize,
+    pub passthrough_tris: usize,
     pub warnings: Vec<String>,
     pub stats: MeshStats,
 }
@@ -126,10 +138,21 @@ pub fn execute_boolean(
             BooleanReport {
                 op,
                 used_fallback: true,
+                used_bvh_localization: false,
+                localized_lhs_tris: 0,
+                localized_rhs_tris: 0,
+                passthrough_tris: 0,
                 warnings,
                 stats,
             },
         ));
+    }
+
+    if options.use_bvh_localization
+        && let Some((out, report)) =
+            execute_boolean_bvh_localized(&l_rm, &r_rm, op, options, budgets, warnings.clone())?
+    {
+        return Ok((out, report));
     }
 
     let polys_a = mesh_to_bsp_polys(&l_rm);
@@ -182,10 +205,221 @@ pub fn execute_boolean(
         BooleanReport {
             op,
             used_fallback: false,
+            used_bvh_localization: false,
+            localized_lhs_tris: l_stats.triangle_count,
+            localized_rhs_tris: r_stats.triangle_count,
+            passthrough_tris: 0,
             warnings,
             stats,
         },
     ))
+}
+
+/// BVH-localized hybrid CSG:
+/// 1. Partitions LHS/RHS triangles into overlapping (near) and non-overlapping (far) sets via `MeshBvh`.
+/// 2. Splits each overlapping triangle ONLY against the planes of opposite triangles whose AABBs overlap it.
+/// 3. Classifies every far triangle and near fragment via 3-ray majority-vote `MeshBvh` inside/outside tests.
+/// 4. Preserves all untouched far triangles verbatim (zero unnecessary splits, full UV/material fidelity).
+fn execute_boolean_bvh_localized(
+    l_rm: &bleshy_mesh::RenderMesh,
+    r_rm: &bleshy_mesh::RenderMesh,
+    op: BooleanOp,
+    options: BooleanOptions,
+    budgets: &ResourceBudgets,
+    warnings: Vec<String>,
+) -> BleshyResult<Option<(EditableMesh, BooleanReport)>> {
+    let bvh_l = MeshBvh::build(&l_rm.positions, &l_rm.indices);
+    let bvh_r = MeshBvh::build(&r_rm.positions, &r_rm.indices);
+    let polys_l = mesh_to_bsp_polys(l_rm);
+    let polys_r = mesh_to_bsp_polys(r_rm);
+
+    let max_polys = budgets.max_triangles.min(250_000);
+    let mut out_polys: Vec<BspPolygon> = Vec::with_capacity(polys_l.len() + polys_r.len());
+    let mut localized_lhs = 0usize;
+    let mut localized_rhs = 0usize;
+    let mut passthrough = 0usize;
+
+    // Helper: process side A against opposite B.
+    let mut process_side = |polys_a: &[BspPolygon],
+                            polys_b: &[BspPolygon],
+                            bvh_b: &MeshBvh,
+                            is_lhs: bool|
+     -> BleshyResult<()> {
+        for poly in polys_a {
+            let bb = poly_aabb(poly);
+            let candidates = bvh_b.query_aabb(&bb);
+            let fragments = if candidates.is_empty() {
+                passthrough += 1;
+                vec![poly.clone()]
+            } else {
+                if is_lhs {
+                    localized_lhs += 1;
+                } else {
+                    localized_rhs += 1;
+                }
+                let mut frags = vec![poly.clone()];
+                for &bi in &candidates {
+                    if bi >= polys_b.len() {
+                        continue;
+                    }
+                    let split_plane = polys_b[bi].plane;
+                    let mut next = Vec::with_capacity(frags.len());
+                    for f in frags {
+                        let mut front = Vec::new();
+                        let mut back = Vec::new();
+                        let mut coplanar = Vec::new();
+                        split_plane.split_polygon(f, Some(&mut coplanar), &mut front, &mut back);
+                        next.extend(coplanar);
+                        next.extend(front);
+                        next.extend(back);
+                        if next.len() > 2048 {
+                            return Err(BleshyError::new(
+                                ErrorCode::BudgetExceeded,
+                                "localized CSG fragment split limit exceeded",
+                            ));
+                        }
+                    }
+                    frags = next;
+                }
+                frags
+            };
+
+            for mut frag in fragments {
+                if frag.verts.len() < 3 {
+                    continue;
+                }
+                let centroid = poly_centroid(&frag);
+                let normal = frag.plane.normal.as_vec3();
+                let cls = classify_point_against_bvh(centroid, normal, bvh_b);
+                let (keep, flip) = match (op, is_lhs, cls) {
+                    // Union: keep outside from both; for coplanar same-normal keep LHS once.
+                    (BooleanOp::Union, true, PointClass::Outside | PointClass::CoplanarSame) => {
+                        (true, false)
+                    }
+                    (BooleanOp::Union, false, PointClass::Outside) => (true, false),
+                    // Difference (LHS - RHS): keep LHS outside RHS (or coplanar opposite), keep RHS inside LHS flipped.
+                    (
+                        BooleanOp::Difference,
+                        true,
+                        PointClass::Outside | PointClass::CoplanarOpposite,
+                    ) => (true, false),
+                    (BooleanOp::Difference, false, PointClass::Inside) => (true, true),
+                    // Intersection: keep inside from both; coplanar same-normal keep LHS once.
+                    (
+                        BooleanOp::Intersection,
+                        true,
+                        PointClass::Inside | PointClass::CoplanarSame,
+                    ) => (true, false),
+                    (BooleanOp::Intersection, false, PointClass::Inside) => (true, false),
+                    _ => (false, false),
+                };
+                if keep {
+                    if flip {
+                        frag.flip();
+                    }
+                    out_polys.push(frag);
+                    if out_polys.len() > max_polys {
+                        return Err(BleshyError::new(
+                            ErrorCode::BudgetExceeded,
+                            format!("localized CSG polygon budget exceeded ({max_polys})"),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+
+    process_side(&polys_l, &polys_r, &bvh_r, true)?;
+    process_side(&polys_r, &polys_l, &bvh_l, false)?;
+
+    budgets.check_triangles(out_polys.len() * 2)?;
+    let mut out = bsp_polys_to_mesh(&out_polys);
+    weld_vertices(&mut out, options.weld_epsilon)?;
+    let stats = out.to_render_mesh().compute_stats();
+
+    Ok(Some((
+        out,
+        BooleanReport {
+            op,
+            used_fallback: false,
+            used_bvh_localization: true,
+            localized_lhs_tris: localized_lhs,
+            localized_rhs_tris: localized_rhs,
+            passthrough_tris: passthrough,
+            warnings,
+            stats,
+        },
+    )))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PointClass {
+    Inside,
+    Outside,
+    CoplanarSame,
+    CoplanarOpposite,
+}
+
+fn poly_aabb(poly: &BspPolygon) -> bleshy_math::Aabb {
+    let mut bb = bleshy_math::Aabb::EMPTY;
+    for v in &poly.verts {
+        bb.expand_point(v.pos.as_vec3());
+    }
+    bb.min -= Vec3::splat(1e-4);
+    bb.max += Vec3::splat(1e-4);
+    bb
+}
+
+fn poly_centroid(poly: &BspPolygon) -> Vec3 {
+    let mut sum = DVec3::ZERO;
+    for v in &poly.verts {
+        sum += v.pos;
+    }
+    (sum / (poly.verts.len().max(1) as f64)).as_vec3()
+}
+
+fn classify_point_against_bvh(point: Vec3, normal: Vec3, bvh: &MeshBvh) -> PointClass {
+    if let Some(cp) = bvh.closest_point(point)
+        && cp.distance_sq < 1e-8
+    {
+        // Check coplanar normal alignment via short probe along face normal.
+        let out_in = point_inside_bvh(point + normal * 2e-4, bvh);
+        let in_in = point_inside_bvh(point - normal * 2e-4, bvh);
+        if !out_in && in_in {
+            return PointClass::CoplanarSame;
+        }
+        if out_in && !in_in {
+            return PointClass::CoplanarOpposite;
+        }
+    }
+    if point_inside_bvh(point, bvh) {
+        PointClass::Inside
+    } else {
+        PointClass::Outside
+    }
+}
+
+/// Robust 3-ray majority-vote inside/outside classification for a closed manifold BVH.
+fn point_inside_bvh(point: Vec3, bvh: &MeshBvh) -> bool {
+    if !bvh.bounds().contains_point(point) {
+        return false;
+    }
+    const DIRS: [Vec3; 3] = [
+        Vec3::new(0.873_421, 0.317_281, 0.371_912),
+        Vec3::new(-0.291_843, 0.913_217, -0.284_901),
+        Vec3::new(0.411_073, -0.273_519, 0.870_204),
+    ];
+    let mut inside_votes = 0u32;
+    for d in DIRS {
+        let ray = bleshy_math::Ray::new(point, d);
+        if let Some(hit) = bvh.ray_intersect(&ray, 1e-5, f32::INFINITY, false)
+            && !hit.front_facing
+        {
+            inside_votes += 1;
+        }
+    }
+    inside_votes >= 2
 }
 
 #[derive(Clone)]

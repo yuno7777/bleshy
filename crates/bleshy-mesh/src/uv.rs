@@ -602,3 +602,662 @@ fn tri_pos(mesh: &RenderMesh, t: usize) -> (Vec3, Vec3, Vec3) {
         mesh.positions[mesh.indices[t * 3 + 2] as usize],
     )
 }
+
+/// Report produced by LSCM conformal UV unwrapping + MaxRects atlas packing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LscmUnwrapReport {
+    pub chart_count: usize,
+    pub mean_conformal_distortion: f32,
+    pub max_conformal_distortion: f32,
+    pub atlas: AtlasPackReport,
+}
+
+/// Unwrap `mesh` into charts using dihedral-angle segmentation, solve Least Squares Conformal Maps
+/// (Lévy et al., 2002) per chart via Jacobi-preconditioned Conjugate Gradient, and pack charts
+/// using MaxRects Best Short Side Fit (Jylänki, 2010).
+pub fn unwrap_lscm_charts(
+    mesh: &mut RenderMesh,
+    angle_threshold_deg: f32,
+    atlas_resolution: u32,
+    padding_px: u32,
+) -> LscmUnwrapReport {
+    let tcount = mesh.indices.len() / 3;
+    if tcount == 0 {
+        return LscmUnwrapReport {
+            chart_count: 0,
+            mean_conformal_distortion: 1.0,
+            max_conformal_distortion: 1.0,
+            atlas: AtlasPackReport {
+                island_count: 0,
+                atlas_resolution,
+                padding_px,
+                utilization: 0.0,
+                estimated_texel_density: 0.0,
+                overlapping_triangle_pairs: 0,
+            },
+        };
+    }
+
+    let cos_thresh = angle_threshold_deg.to_radians().cos();
+    let mut tri_normals = Vec::with_capacity(tcount);
+    let mut edge_to_tris: std::collections::HashMap<(u32, u32), Vec<usize>> =
+        std::collections::HashMap::with_capacity(tcount * 2);
+
+    for t in 0..tcount {
+        let (a, b, c) = tri_pos(mesh, t);
+        tri_normals.push(normalize_safe((b - a).cross(c - a), Vec3::Y));
+        let idx = [
+            mesh.indices[t * 3],
+            mesh.indices[t * 3 + 1],
+            mesh.indices[t * 3 + 2],
+        ];
+        for (u, v) in [(idx[0], idx[1]), (idx[1], idx[2]), (idx[2], idx[0])] {
+            let key = if u < v { (u, v) } else { (v, u) };
+            edge_to_tris.entry(key).or_default().push(t);
+        }
+    }
+
+    let mut chart_of_tri = vec![usize::MAX; tcount];
+    let mut charts: Vec<Vec<usize>> = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+
+    for start in 0..tcount {
+        if chart_of_tri[start] != usize::MAX {
+            continue;
+        }
+        let cid = charts.len();
+        chart_of_tri[start] = cid;
+        queue.push_back(start);
+        let seed_n = tri_normals[start];
+        let mut tris = Vec::new();
+        while let Some(t) = queue.pop_front() {
+            tris.push(t);
+            let idx = [
+                mesh.indices[t * 3],
+                mesh.indices[t * 3 + 1],
+                mesh.indices[t * 3 + 2],
+            ];
+            for (u, v) in [(idx[0], idx[1]), (idx[1], idx[2]), (idx[2], idx[0])] {
+                let key = if u < v { (u, v) } else { (v, u) };
+                if let Some(neighbors) = edge_to_tris.get(&key) {
+                    for &nt in neighbors {
+                        if chart_of_tri[nt] == usize::MAX
+                            && tri_normals[nt].dot(seed_n) >= cos_thresh
+                            && tri_normals[nt].dot(tri_normals[t]) >= cos_thresh
+                        {
+                            chart_of_tri[nt] = cid;
+                            queue.push_back(nt);
+                        }
+                    }
+                }
+            }
+        }
+        charts.push(tris);
+    }
+
+    mesh.ensure_consistent_attributes();
+
+    let mut new_positions = Vec::new();
+    let mut new_normals = Vec::new();
+    let mut new_uvs = Vec::new();
+    let mut new_colors = Vec::new();
+    let mut new_indices = vec![0u32; mesh.indices.len()];
+    let mut chart_vert_ranges = Vec::with_capacity(charts.len());
+
+    let mut distortion_sum = 0.0_f64;
+    let mut distortion_cnt = 0usize;
+    let mut max_distortion = 1.0_f32;
+
+    for tris in &charts {
+        let start_v = new_positions.len();
+        let mut local_map: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+        let mut local_positions: Vec<Vec3> = Vec::new();
+        let mut local_tris: Vec<[usize; 3]> = Vec::with_capacity(tris.len());
+
+        for &t in tris {
+            let mut ltri = [0usize; 3];
+            for k in 0..3 {
+                let old_v = mesh.indices[t * 3 + k];
+                let lv = *local_map.entry(old_v).or_insert_with(|| {
+                    let lid = local_positions.len();
+                    let p = mesh.positions[old_v as usize];
+                    local_positions.push(p);
+                    new_positions.push(p);
+                    new_normals.push(mesh.normals[old_v as usize]);
+                    new_uvs.push(Vec2::ZERO);
+                    new_colors.push(mesh.colors[old_v as usize]);
+                    lid
+                });
+                ltri[k] = lv;
+                new_indices[t * 3 + k] = (start_v + lv) as u32;
+            }
+            local_tris.push(ltri);
+        }
+
+        let solved_uvs = solve_chart_lscm(&local_positions, &local_tris);
+        for (lv, uv) in solved_uvs.iter().enumerate() {
+            new_uvs[start_v + lv] = *uv;
+        }
+        for &[i0, i1, i2] in &local_tris {
+            if let Some(d) = triangle_conformal_distortion(
+                local_positions[i0],
+                local_positions[i1],
+                local_positions[i2],
+                solved_uvs[i0],
+                solved_uvs[i1],
+                solved_uvs[i2],
+            ) {
+                distortion_sum += f64::from(d);
+                distortion_cnt += 1;
+                max_distortion = max_distortion.max(d);
+            }
+        }
+        chart_vert_ranges.push(start_v..new_positions.len());
+    }
+
+    mesh.positions = new_positions;
+    mesh.normals = new_normals;
+    mesh.uvs = new_uvs;
+    mesh.colors = new_colors;
+    mesh.indices = new_indices;
+    mesh.tangents.clear();
+
+    let islands: Vec<Vec<usize>> = chart_vert_ranges.into_iter().map(|r| r.collect()).collect();
+    let atlas = pack_uv_islands_maxrects(mesh, &islands, atlas_resolution, padding_px, true);
+    let mean_dist = if distortion_cnt > 0 {
+        (distortion_sum / distortion_cnt as f64) as f32
+    } else {
+        1.0
+    };
+
+    LscmUnwrapReport {
+        chart_count: charts.len(),
+        mean_conformal_distortion: mean_dist,
+        max_conformal_distortion: max_distortion,
+        atlas,
+    }
+}
+
+/// Solve Least Squares Conformal Maps for a single chart with automatic 2-vertex diameter pinning.
+fn solve_chart_lscm(positions: &[Vec3], tris: &[[usize; 3]]) -> Vec<Vec2> {
+    let n = positions.len();
+    if n <= 2 || tris.is_empty() {
+        return vec![Vec2::ZERO; n];
+    }
+
+    // Pick two well-separated pin vertices (approximate chart diameter via 2-pass farthest point).
+    let p0 = positions[0];
+    let mut pin_a = 0usize;
+    let mut best_d = -1.0_f32;
+    for (i, &p) in positions.iter().enumerate() {
+        let d = (p - p0).length_squared();
+        if d > best_d {
+            best_d = d;
+            pin_a = i;
+        }
+    }
+    let pa = positions[pin_a];
+    let mut pin_b = (pin_a + 1) % n;
+    best_d = -1.0;
+    for (i, &p) in positions.iter().enumerate() {
+        if i == pin_a {
+            continue;
+        }
+        let d = (p - pa).length_squared();
+        if d > best_d {
+            best_d = d;
+            pin_b = i;
+        }
+    }
+    let pin_dist = (positions[pin_b] - positions[pin_a]).length().max(1e-4) as f64;
+
+    // Map free vertices to compact indices 0..(n-2).
+    let mut free_idx = vec![usize::MAX; n];
+    let mut free_count = 0usize;
+    for i in 0..n {
+        if i != pin_a && i != pin_b {
+            free_idx[i] = free_count;
+            free_count += 1;
+        }
+    }
+    let dof = free_count * 2;
+    if dof == 0 {
+        let mut out = vec![Vec2::ZERO; n];
+        out[pin_b] = Vec2::new(pin_dist as f32, 0.0);
+        return out;
+    }
+
+    // Build per-triangle LSCM rows: each triangle contributes 2 linear equations in (u, v).
+    // Store sparse rows as small arrays of (var_index, coeff) + rhs.
+    let mut rows: Vec<(Vec<(usize, f64)>, f64)> = Vec::with_capacity(tris.len() * 2);
+    let pinned_uv = |v: usize| -> Option<(f64, f64)> {
+        if v == pin_a {
+            Some((0.0, 0.0))
+        } else if v == pin_b {
+            Some((pin_dist, 0.0))
+        } else {
+            None
+        }
+    };
+
+    for &[i0, i1, i2] in tris {
+        let p0 = positions[i0].as_dvec3();
+        let p1 = positions[i1].as_dvec3();
+        let p2 = positions[i2].as_dvec3();
+        let e1 = p1 - p0;
+        let e1_len = e1.length();
+        if e1_len < 1e-10 {
+            continue;
+        }
+        let x_ax = e1 / e1_len;
+        let e2 = p2 - p0;
+        let n_vec = x_ax.cross(e2);
+        let area2 = n_vec.length();
+        if area2 < 1e-10 {
+            continue;
+        }
+        let y_ax = (n_vec / area2).cross(x_ax);
+
+        let x0 = 0.0_f64;
+        let y0 = 0.0_f64;
+        let x1 = e1_len;
+        let y1 = 0.0_f64;
+        let x2 = e2.dot(x_ax);
+        let y2 = e2.dot(y_ax);
+
+        let inv_sqrt_a = 1.0 / (x1 * y2.abs()).max(1e-12).sqrt();
+        let dx = [
+            (x2 - x1) * inv_sqrt_a,
+            (x0 - x2) * inv_sqrt_a,
+            (x1 - x0) * inv_sqrt_a,
+        ];
+        let dy = [
+            (y2 - y1) * inv_sqrt_a,
+            (y0 - y2) * inv_sqrt_a,
+            (y1 - y0) * inv_sqrt_a,
+        ];
+        let vids = [i0, i1, i2];
+
+        // Row 1 (Real): sum_k (dx[k]*u_k - dy[k]*v_k) = 0
+        // Row 2 (Imag): sum_k (dy[k]*u_k + dx[k]*v_k) = 0
+        let mut r1 = Vec::with_capacity(6);
+        let mut rhs1 = 0.0_f64;
+        let mut r2 = Vec::with_capacity(6);
+        let mut rhs2 = 0.0_f64;
+        for k in 0..3 {
+            let v = vids[k];
+            if let Some((pu, pv)) = pinned_uv(v) {
+                rhs1 -= dx[k] * pu - dy[k] * pv;
+                rhs2 -= dy[k] * pu + dx[k] * pv;
+            } else {
+                let fi = free_idx[v];
+                r1.push((fi * 2, dx[k]));
+                r1.push((fi * 2 + 1, -dy[k]));
+                r2.push((fi * 2, dy[k]));
+                r2.push((fi * 2 + 1, dx[k]));
+            }
+        }
+        rows.push((r1, rhs1));
+        rows.push((r2, rhs2));
+    }
+
+    // Compute b = M^T * rhs and diagonal preconditioner diag(M^T M) + 1e-8.
+    let mut b = vec![0.0_f64; dof];
+    let mut diag = vec![1e-8_f64; dof];
+    for (row, rhs) in &rows {
+        for &(col, val) in row {
+            b[col] += val * *rhs;
+            diag[col] += val * val;
+        }
+    }
+
+    // Matrix-free matvec: y = (M^T M + 1e-8 I) * x
+    let matvec = |x: &[f64], y: &mut [f64]| {
+        y.fill(0.0);
+        for (row, _) in &rows {
+            let mut dot = 0.0_f64;
+            for &(col, val) in row {
+                dot += val * x[col];
+            }
+            for &(col, val) in row {
+                y[col] += val * dot;
+            }
+        }
+        for i in 0..dof {
+            y[i] += 1e-8 * x[i];
+        }
+    };
+
+    // Jacobi-preconditioned Conjugate Gradient.
+    let mut x = vec![0.0_f64; dof];
+    let mut r = b;
+    let mut z: Vec<f64> = (0..dof).map(|i| r[i] / diag[i]).collect();
+    let mut p = z.clone();
+    let mut ap = vec![0.0_f64; dof];
+    let mut rz: f64 = r.iter().zip(z.iter()).map(|(a, b)| a * b).sum();
+    let max_iters = (dof * 2).clamp(32, 250);
+
+    for _ in 0..max_iters {
+        if rz.abs() < 1e-18 {
+            break;
+        }
+        matvec(&p, &mut ap);
+        let pap: f64 = p.iter().zip(ap.iter()).map(|(a, b)| a * b).sum();
+        if pap.abs() < 1e-24 {
+            break;
+        }
+        let alpha = rz / pap;
+        let mut r_norm_sq = 0.0_f64;
+        for i in 0..dof {
+            x[i] += alpha * p[i];
+            r[i] -= alpha * ap[i];
+            r_norm_sq += r[i] * r[i];
+        }
+        if r_norm_sq < 1e-14 {
+            break;
+        }
+        let mut rz_new = 0.0_f64;
+        for i in 0..dof {
+            z[i] = r[i] / diag[i];
+            rz_new += r[i] * z[i];
+        }
+        let beta = rz_new / rz;
+        for i in 0..dof {
+            p[i] = z[i] + beta * p[i];
+        }
+        rz = rz_new;
+    }
+
+    let mut out = vec![Vec2::ZERO; n];
+    for i in 0..n {
+        if i == pin_a {
+            out[i] = Vec2::ZERO;
+        } else if i == pin_b {
+            out[i] = Vec2::new(pin_dist as f32, 0.0);
+        } else {
+            let fi = free_idx[i];
+            let u = x[fi * 2] as f32;
+            let v = x[fi * 2 + 1] as f32;
+            out[i] = if u.is_finite() && v.is_finite() {
+                Vec2::new(u, v)
+            } else {
+                Vec2::ZERO
+            };
+        }
+    }
+    out
+}
+
+/// Ratio of largest to smallest singular value of the 2D-to-UV Jacobian (>= 1.0; 1.0 = conformal).
+fn triangle_conformal_distortion(
+    p0: Vec3,
+    p1: Vec3,
+    p2: Vec3,
+    uv0: Vec2,
+    uv1: Vec2,
+    uv2: Vec2,
+) -> Option<f32> {
+    let e1 = p1 - p0;
+    let l1 = e1.length();
+    if l1 < 1e-6 {
+        return None;
+    }
+    let x_ax = e1 / l1;
+    let e2 = p2 - p0;
+    let n = x_ax.cross(e2);
+    let area2 = n.length();
+    if area2 < 1e-6 {
+        return None;
+    }
+    let y_ax = (n / area2).cross(x_ax);
+    let x2 = e2.dot(x_ax);
+    let y2 = e2.dot(y_ax);
+    if y2.abs() < 1e-6 {
+        return None;
+    }
+
+    let du1 = uv1 - uv0;
+    let du2 = uv2 - uv0;
+    // Jacobian columns J = [j_x, j_y] where j_x = du1 / l1, j_y = (du2 - x2 * j_x) / y2.
+    let jx = du1 / l1;
+    let jy = (du2 - jx * x2) / y2;
+    let a = jx.length_squared();
+    let b = jx.dot(jy);
+    let c = jy.length_squared();
+    let trace = a + c;
+    let disc = ((a - c) * (a - c) + 4.0 * b * b).max(0.0).sqrt();
+    let s_max = ((trace + disc) * 0.5).max(0.0).sqrt();
+    let s_min = ((trace - disc) * 0.5).max(0.0).sqrt();
+    if s_min < 1e-5 {
+        return Some(10.0);
+    }
+    Some((s_max / s_min).clamp(1.0, 100.0))
+}
+
+/// Pack UV islands into `[0, 1]^2` using MaxRects Best Short Side Fit (BSSF) with optional 90° rotation.
+pub fn pack_uv_islands_maxrects(
+    mesh: &mut RenderMesh,
+    islands: &[Vec<usize>],
+    atlas_resolution: u32,
+    padding_px: u32,
+    allow_rotate: bool,
+) -> AtlasPackReport {
+    if islands.is_empty() {
+        return AtlasPackReport {
+            island_count: 0,
+            atlas_resolution,
+            padding_px,
+            utilization: 0.0,
+            estimated_texel_density: 0.0,
+            overlapping_triangle_pairs: 0,
+        };
+    }
+
+    #[derive(Clone, Copy)]
+    struct Rect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    }
+
+    struct IslandBox {
+        verts: Vec<usize>,
+        min: Vec2,
+        size: Vec2,
+    }
+
+    let mut boxes: Vec<IslandBox> = islands
+        .iter()
+        .filter(|vs| !vs.is_empty())
+        .map(|vs| {
+            let mut min = Vec2::splat(f32::INFINITY);
+            let mut max = Vec2::splat(f32::NEG_INFINITY);
+            for &v in vs {
+                let uv = mesh.uvs[v];
+                min = min.min(uv);
+                max = max.max(uv);
+            }
+            let size = (max - min).max(Vec2::splat(1e-4));
+            IslandBox {
+                verts: vs.clone(),
+                min,
+                size,
+            }
+        })
+        .collect();
+
+    // Sort descending by max dimension for better MaxRects packing density.
+    boxes.sort_by(|a, b| {
+        b.size
+            .max_element()
+            .total_cmp(&a.size.max_element())
+            .then_with(|| (b.size.x * b.size.y).total_cmp(&(a.size.x * a.size.y)))
+    });
+
+    let total_area: f32 = boxes.iter().map(|b| b.size.x * b.size.y).sum();
+    let max_dim = boxes
+        .iter()
+        .map(|b| b.size.max_element())
+        .fold(1e-3_f32, f32::max);
+    let pad_ratio = (padding_px as f32 / atlas_resolution.max(64) as f32).clamp(0.001, 0.04);
+
+    // Try packing into a square bin of side `bin_size`, growing by 1.15x if any island doesn't fit.
+    let mut bin_size = (total_area.sqrt() * 1.18).max(max_dim * 1.05);
+    let placements: Vec<(f32, f32, bool)> = loop {
+        let pad = bin_size * pad_ratio;
+        let mut free_rects = vec![Rect {
+            x: 0.0,
+            y: 0.0,
+            w: bin_size,
+            h: bin_size,
+        }];
+        let mut placed = Vec::with_capacity(boxes.len());
+        let mut all_ok = true;
+
+        for b in &boxes {
+            let w0 = b.size.x + pad;
+            let h0 = b.size.y + pad;
+            let mut best_rect: Option<Rect> = None;
+            let mut best_short = f32::INFINITY;
+            let mut best_long = f32::INFINITY;
+            let mut best_rot = false;
+
+            for fr in &free_rects {
+                if w0 <= fr.w + 1e-6 && h0 <= fr.h + 1e-6 {
+                    let s = (fr.w - w0).min(fr.h - h0);
+                    let l = (fr.w - w0).max(fr.h - h0);
+                    if s < best_short || ((s - best_short).abs() < 1e-6 && l < best_long) {
+                        best_short = s;
+                        best_long = l;
+                        best_rect = Some(Rect {
+                            x: fr.x,
+                            y: fr.y,
+                            w: w0,
+                            h: h0,
+                        });
+                        best_rot = false;
+                    }
+                }
+                if allow_rotate && h0 <= fr.w + 1e-6 && w0 <= fr.h + 1e-6 {
+                    let s = (fr.w - h0).min(fr.h - w0);
+                    let l = (fr.w - h0).max(fr.h - w0);
+                    if s < best_short || ((s - best_short).abs() < 1e-6 && l < best_long) {
+                        best_short = s;
+                        best_long = l;
+                        best_rect = Some(Rect {
+                            x: fr.x,
+                            y: fr.y,
+                            w: h0,
+                            h: w0,
+                        });
+                        best_rot = true;
+                    }
+                }
+            }
+
+            let Some(used) = best_rect else {
+                all_ok = false;
+                break;
+            };
+            placed.push((used.x + pad * 0.5, used.y + pad * 0.5, best_rot));
+
+            // Split intersecting free rectangles.
+            let mut next_free = Vec::with_capacity(free_rects.len() + 4);
+            for fr in &free_rects {
+                if used.x >= fr.x + fr.w - 1e-6
+                    || used.x + used.w <= fr.x + 1e-6
+                    || used.y >= fr.y + fr.h - 1e-6
+                    || used.y + used.h <= fr.y + 1e-6
+                {
+                    next_free.push(*fr);
+                    continue;
+                }
+                if used.x > fr.x + 1e-6 {
+                    next_free.push(Rect {
+                        x: fr.x,
+                        y: fr.y,
+                        w: used.x - fr.x,
+                        h: fr.h,
+                    });
+                }
+                if used.x + used.w < fr.x + fr.w - 1e-6 {
+                    next_free.push(Rect {
+                        x: used.x + used.w,
+                        y: fr.y,
+                        w: (fr.x + fr.w) - (used.x + used.w),
+                        h: fr.h,
+                    });
+                }
+                if used.y > fr.y + 1e-6 {
+                    next_free.push(Rect {
+                        x: fr.x,
+                        y: fr.y,
+                        w: fr.w,
+                        h: used.y - fr.y,
+                    });
+                }
+                if used.y + used.h < fr.y + fr.h - 1e-6 {
+                    next_free.push(Rect {
+                        x: fr.x,
+                        y: used.y + used.h,
+                        w: fr.w,
+                        h: (fr.y + fr.h) - (used.y + used.h),
+                    });
+                }
+            }
+            // Prune contained free rectangles (cap at 512 to keep worst-case fast).
+            free_rects.clear();
+            for i in 0..next_free.len().min(512) {
+                let a = next_free[i];
+                let contained = next_free.iter().enumerate().any(|(j, b)| {
+                    i != j
+                        && a.x >= b.x - 1e-6
+                        && a.y >= b.y - 1e-6
+                        && a.x + a.w <= b.x + b.w + 1e-6
+                        && a.y + a.h <= b.y + b.h + 1e-6
+                });
+                if !contained {
+                    free_rects.push(a);
+                }
+            }
+        }
+
+        if all_ok {
+            break placed;
+        }
+        bin_size *= 1.15;
+    };
+
+    let inv_bin = 1.0 / bin_size.max(1e-5);
+    let mut used_area = 0.0_f32;
+    for (b, &(px, py, rot)) in boxes.iter().zip(placements.iter()) {
+        used_area += b.size.x * b.size.y * inv_bin * inv_bin;
+        for &v in &b.verts {
+            let rel = mesh.uvs[v] - b.min;
+            let placed = if rot {
+                Vec2::new(px + rel.y, py + rel.x)
+            } else {
+                Vec2::new(px + rel.x, py + rel.y)
+            };
+            mesh.uvs[v] = (placed * inv_bin).clamp(Vec2::ZERO, Vec2::ONE);
+        }
+    }
+
+    let stats = mesh.compute_stats();
+    let texel_density = if stats.surface_area > 1e-6 {
+        ((used_area.clamp(0.0, 1.0) * (atlas_resolution as f32).powi(2)) / stats.surface_area)
+            .sqrt()
+    } else {
+        0.0
+    };
+
+    AtlasPackReport {
+        island_count: boxes.len(),
+        atlas_resolution,
+        padding_px,
+        utilization: used_area.clamp(0.0, 1.0),
+        estimated_texel_density: texel_density,
+        overlapping_triangle_pairs: detect_uv_overlaps(mesh, 64),
+    }
+}

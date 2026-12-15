@@ -111,6 +111,10 @@ pub fn build_mechanical_enclosure(budgets: &ResourceBudgets) -> Scene {
         bleshy_geometry::BooleanReport {
             op: BooleanOp::Difference,
             used_fallback: false,
+            used_bvh_localization: false,
+            localized_lhs_tris: 0,
+            localized_rhs_tris: 0,
+            passthrough_tris: 0,
             warnings: vec![],
             stats: bleshy_mesh::RenderMesh::empty().compute_stats(),
         },

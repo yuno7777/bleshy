@@ -14,6 +14,7 @@ pub use editable::{
 };
 pub use render_mesh::{GpuVertex, MeshStats, RenderMesh, Submesh};
 pub use uv::{
-    AtlasPackReport, UvProjection, UvTransform, detect_uv_overlaps, pack_uv_atlas, project_uvs,
-    transform_uvs, unwrap_angle_charts,
+    AtlasPackReport, LscmUnwrapReport, UvProjection, UvTransform, detect_uv_overlaps,
+    pack_uv_atlas, pack_uv_islands_maxrects, project_uvs, transform_uvs, unwrap_angle_charts,
+    unwrap_lscm_charts,
 };

@@ -45,6 +45,70 @@ pub struct ValidationReport {
     pub stats: MeshStats,
 }
 
+/// Intentional topology classification distinguishing closed solids from open thin sheets (cloth, hair, leaves).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceTopologyClass {
+    /// Watertight closed manifold solid (0 boundary edges, 0 non-manifold edges).
+    ClosedSolid,
+    /// Intentional open 2-manifold surface (e.g. cloth, hair ribbons, terrain, foliage cards).
+    IntentionalOpenSurface,
+    /// Broken solid with non-manifold edges, degenerate faces, or unintentional holes.
+    BrokenSolid,
+}
+
+/// Revision-keyed incremental manifold & self-intersection certificate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GeometryCertificate {
+    pub mesh_revision: u64,
+    pub surface_class: SurfaceTopologyClass,
+    pub is_manifold: bool,
+    pub has_self_intersections: bool,
+    pub boundary_edges: usize,
+    pub non_manifold_edges: usize,
+    pub degenerate_triangles: usize,
+    pub certified_clean: bool,
+}
+
+/// Certify `mesh` topology and optional self-intersection cleanliness for its current revision.
+#[must_use]
+pub fn certify_mesh(
+    mesh: &RenderMesh,
+    allow_open_surface: bool,
+    check_self_intersections: bool,
+) -> GeometryCertificate {
+    let report = validate_mesh(mesh, check_self_intersections);
+    let has_si = report
+        .defects
+        .iter()
+        .any(|d| d.kind == DefectKind::SelfIntersection);
+    let is_manifold = report.stats.non_manifold_edges == 0;
+    let surface_class = if !is_manifold || report.stats.degenerate_triangles > 0 || !report.valid {
+        SurfaceTopologyClass::BrokenSolid
+    } else if report.stats.boundary_edges == 0 {
+        SurfaceTopologyClass::ClosedSolid
+    } else if allow_open_surface {
+        SurfaceTopologyClass::IntentionalOpenSurface
+    } else {
+        SurfaceTopologyClass::BrokenSolid
+    };
+    let certified_clean = matches!(
+        surface_class,
+        SurfaceTopologyClass::ClosedSolid | SurfaceTopologyClass::IntentionalOpenSurface
+    ) && !has_si;
+
+    GeometryCertificate {
+        mesh_revision: mesh.revision.0,
+        surface_class,
+        is_manifold,
+        has_self_intersections: has_si,
+        boundary_edges: report.stats.boundary_edges,
+        non_manifold_edges: report.stats.non_manifold_edges,
+        degenerate_triangles: report.stats.degenerate_triangles,
+        certified_clean,
+    }
+}
+
 /// Options controlling `repair_mesh` with safety guardrails against silent geometry loss.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RepairOptions {
