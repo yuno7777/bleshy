@@ -8,7 +8,7 @@ use crate::config::{
 use crate::context::GpuContext;
 use crate::{SHADER_OUTLINE, SHADER_PBR_MAIN, SHADER_POSTPROCESS, SHADER_SHADOW, SHADER_SKY};
 use bleshy_core::{
-    BleshyError, BleshyResult, ErrorCode, MeshId, ResourceBudgets, RevisionId, TextureId,
+    BleshyError, BleshyResult, ErrorCode, MeshId, ObjectId, ResourceBudgets, RevisionId, TextureId,
 };
 use bleshy_material::{AlphaMode, MaterialDefinition, ShadingModel};
 use bleshy_math::{BoundingSphere, Mat3, Mat4, Vec3, look_at_rh, normalize_safe, orthographic_rh};
@@ -50,7 +50,7 @@ struct SceneGpu {
     sky_zenith: [f32; 4],
     sky_horizon: [f32; 4],
     ground_color: [f32; 4],
-    lights: [LightGpu; 8],
+    lights: [LightGpu; 16],
 }
 
 #[repr(C)]
@@ -111,7 +111,10 @@ struct GpuMesh {
     revision: RevisionId,
     vbuf: wgpu::Buffer,
     ibuf: wgpu::Buffer,
+    wire_ibuf: Option<wgpu::Buffer>,
     index_count: u32,
+    wire_index_count: u32,
+    bytes: usize,
 }
 
 struct GpuTex {
@@ -119,6 +122,32 @@ struct GpuTex {
     _texture: wgpu::Texture,
     view: wgpu::TextureView,
     bytes: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TargetKey {
+    width: u32,
+    height: u32,
+    msaa: u32,
+    shadow_res: u32,
+}
+
+struct CachedTargets {
+    key: TargetKey,
+    _shadow_tex: wgpu::Texture,
+    shadow_view: wgpu::TextureView,
+    hdr_tex: wgpu::Texture,
+    hdr_view: wgpu::TextureView,
+    _msaa_tex: Option<wgpu::Texture>,
+    msaa_view: Option<wgpu::TextureView>,
+    _depth_tex: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    _depth_1x_tex: Option<wgpu::Texture>,
+    depth_1x_view: Option<wgpu::TextureView>,
+    out_tex: wgpu::Texture,
+    out_view: wgpu::TextureView,
+    staging: wgpu::Buffer,
+    padded_bpr: u32,
 }
 
 /// Reusable headless GPU renderer holding compiled pipelines and resource caches.
@@ -139,8 +168,10 @@ pub struct HeadlessRenderer {
     pbr_blend_1x: wgpu::RenderPipeline,
     pbr_blend_4x: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
+    depth_prepass_pipeline: wgpu::RenderPipeline,
     outline_1x: wgpu::RenderPipeline,
     outline_4x: wgpu::RenderPipeline,
+    wireframe_pipeline: wgpu::RenderPipeline,
     sky_1x: wgpu::RenderPipeline,
     sky_4x: wgpu::RenderPipeline,
     post_pipeline: wgpu::RenderPipeline,
@@ -152,8 +183,9 @@ pub struct HeadlessRenderer {
     white_tex_view: wgpu::TextureView,
     flat_normal_view: wgpu::TextureView,
 
-    mesh_cache: HashMap<MeshId, GpuMesh>,
+    mesh_cache: HashMap<(MeshId, Option<ObjectId>), GpuMesh>,
     tex_cache: HashMap<TextureId, GpuTex>,
+    cached_targets: Option<CachedTargets>,
 }
 
 impl std::fmt::Debug for HeadlessRenderer {
@@ -230,6 +262,7 @@ impl HeadlessRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                bgl_tex_2d(6),
             ],
         });
 
@@ -308,8 +341,10 @@ impl HeadlessRenderer {
         let pbr_blend_1x = create_pbr_pipeline(dev, &pbr_layout, &pbr_sm, 1, None, true);
         let pbr_blend_4x = create_pbr_pipeline(dev, &pbr_layout, &pbr_sm, 4, None, true);
         let shadow_pipeline = create_shadow_pipeline(dev, &shadow_layout, &shadow_sm);
+        let depth_prepass_pipeline = create_depth_prepass_pipeline(dev, &shadow_layout, &shadow_sm);
         let outline_1x = create_outline_pipeline(dev, &outline_layout, &outline_sm, 1);
         let outline_4x = create_outline_pipeline(dev, &outline_layout, &outline_sm, 4);
+        let wireframe_pipeline = create_wireframe_pipeline(dev, &outline_layout, &outline_sm);
         let sky_1x = create_sky_pipeline(dev, &sky_layout, &sky_sm, 1);
         let sky_4x = create_sky_pipeline(dev, &sky_layout, &sky_sm, 4);
         let post_pipeline = create_post_pipeline(dev, &post_layout, &post_sm);
@@ -376,8 +411,10 @@ impl HeadlessRenderer {
             pbr_blend_1x,
             pbr_blend_4x,
             shadow_pipeline,
+            depth_prepass_pipeline,
             outline_1x,
             outline_4x,
+            wireframe_pipeline,
             sky_1x,
             sky_4x,
             post_pipeline,
@@ -388,7 +425,30 @@ impl HeadlessRenderer {
             flat_normal_view: flat_normal_tex.create_view(&Default::default()),
             mesh_cache: HashMap::new(),
             tex_cache: HashMap::new(),
+            cached_targets: None,
         })
+    }
+
+    /// Release all cached GPU meshes, textures, and offscreen targets to bound VRAM usage.
+    pub fn clear_caches(&mut self) {
+        self.mesh_cache.clear();
+        self.tex_cache.clear();
+        self.cached_targets = None;
+    }
+
+    #[must_use]
+    pub fn cached_mesh_count(&self) -> usize {
+        self.mesh_cache.len()
+    }
+
+    #[must_use]
+    pub fn cached_mesh_bytes(&self) -> usize {
+        self.mesh_cache.values().map(|m| m.bytes).sum()
+    }
+
+    #[must_use]
+    pub fn cached_texture_bytes(&self) -> usize {
+        self.tex_cache.values().map(|t| t.bytes).sum()
     }
 
     /// Render the active camera of `scene` offscreen and read back an `RgbaImage` + `RenderMetadata`.
@@ -449,7 +509,7 @@ impl HeadlessRenderer {
 
         // Collect draw items with frustum culling, uploading/caching meshes & textures.
         struct DrawItem {
-            mesh_id: MeshId,
+            mesh_key: (MeshId, Option<ObjectId>),
             index_offset: u32,
             index_count: u32,
             mat: MaterialDefinition,
@@ -463,6 +523,7 @@ impl HeadlessRenderer {
         let mut draws: Vec<DrawItem> = Vec::new();
         let mut total_tris = 0usize;
         let mut total_instances = 0usize;
+        let need_wireframe = config.pass == RenderPassKind::Wireframe;
 
         let obj_ids: Vec<_> = scene.objects.keys().copied().collect();
         for (obj_idx, oid) in obj_ids.iter().enumerate() {
@@ -473,7 +534,12 @@ impl HeadlessRenderer {
                 continue;
             }
             let mesh_id = obj.mesh.unwrap();
-            self.ensure_gpu_mesh(mesh_id, &rm);
+            let mesh_key = if obj.modifiers.is_empty() {
+                (mesh_id, None)
+            } else {
+                (mesh_id, Some(*oid))
+            };
+            self.ensure_gpu_mesh(mesh_key, &rm, need_wireframe);
 
             let local_bb = rm.aabb();
             let mut inst_buf = Vec::new();
@@ -526,18 +592,19 @@ impl HeadlessRenderer {
                     .and_then(|mid| scene.materials.resolve(mid).ok())
                     .unwrap_or_else(|| MaterialDefinition::new("default"));
 
-                // Upload referenced textures if present in scene.
+                // Upload referenced textures if present in scene (including emissive maps + full mipmaps).
                 for tid in [
                     mat.textures.base_color,
                     mat.textures.normal,
                     mat.textures.metallic_roughness,
                     mat.textures.occlusion,
+                    mat.textures.emissive,
                 ]
                 .into_iter()
                 .flatten()
                 {
                     if let Some(tex) = scene.textures.get(&tid) {
-                        self.ensure_gpu_texture(tid, tex);
+                        self.ensure_gpu_texture(tid, tex, budgets);
                     }
                 }
 
@@ -551,7 +618,7 @@ impl HeadlessRenderer {
                 });
 
                 draws.push(DrawItem {
-                    mesh_id,
+                    mesh_key,
                     index_offset: sub.index_offset,
                     index_count: sub.index_count,
                     is_transparent: mat.alpha_mode == AlphaMode::Blend || mat.opacity < 0.99,
@@ -569,126 +636,22 @@ impl HeadlessRenderer {
             draws.into_iter().partition(|d| d.is_transparent);
         transparent_draws.sort_by(|a, b| b.distance_sq.total_cmp(&a.distance_sq));
 
+        // Reuse cached offscreen shadow, HDR, depth, output, and staging resources across frames.
+        let target_key = TargetKey {
+            width: config.width,
+            height: config.height,
+            msaa,
+            shadow_res,
+        };
+        self.ensure_targets(target_key);
+        let targets = self.cached_targets.as_ref().unwrap();
         let dev = &self.ctx.device;
         let queue = &self.ctx.queue;
 
-        // Allocate offscreen shadow, HDR, depth, and final display targets.
-        let shadow_tex = dev.create_texture(&wgpu::TextureDescriptor {
-            label: Some("shadow_map"),
-            size: wgpu::Extent3d {
-                width: shadow_res,
-                height: shadow_res,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let shadow_view = shadow_tex.create_view(&Default::default());
-
-        let hdr_tex = dev.create_texture(&wgpu::TextureDescriptor {
-            label: Some("hdr_color"),
-            size: wgpu::Extent3d {
-                width: config.width,
-                height: config.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let hdr_view = hdr_tex.create_view(&Default::default());
-
-        let msaa_tex = (msaa > 1).then(|| {
-            dev.create_texture(&wgpu::TextureDescriptor {
-                label: Some("hdr_msaa"),
-                size: wgpu::Extent3d {
-                    width: config.width,
-                    height: config.height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: msaa,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba16Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        });
-        let msaa_view = msaa_tex
-            .as_ref()
-            .map(|t| t.create_view(&Default::default()));
-
-        let depth_tex = dev.create_texture(&wgpu::TextureDescriptor {
-            label: Some("main_depth"),
-            size: wgpu::Extent3d {
-                width: config.width,
-                height: config.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: msaa,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let depth_view = depth_tex.create_view(&Default::default());
-
-        // Separate 1x depth buffer for screen-space AO when MSAA > 1.
-        let depth_1x_tex = (msaa > 1).then(|| {
-            dev.create_texture(&wgpu::TextureDescriptor {
-                label: Some("ssao_depth_1x"),
-                size: wgpu::Extent3d {
-                    width: config.width,
-                    height: config.height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Depth32Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        });
-        let depth_1x_view = depth_1x_tex
-            .as_ref()
-            .map(|t| t.create_view(&Default::default()));
-
-        let out_tex = dev.create_texture(&wgpu::TextureDescriptor {
-            label: Some("final_rgba8"),
-            size: wgpu::Extent3d {
-                width: config.width,
-                height: config.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let out_view = out_tex.create_view(&Default::default());
-
-        // Prepare SceneUniform
-        let mut gpu_lights = [LightGpu::default(); 8];
+        // Prepare SceneUniform (up to 16 lights per ADR-004)
+        let mut gpu_lights = [LightGpu::default(); 16];
         let mut lcount = 0usize;
-        for light in scene.lights.iter().filter(|l| l.enabled).take(8) {
+        for light in scene.lights.iter().filter(|l| l.enabled).take(16) {
             let ci = [
                 light.color.r * light.intensity,
                 light.color.g * light.intensity,
@@ -780,7 +743,7 @@ impl HeadlessRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                    resource: wgpu::BindingResource::TextureView(&targets.shadow_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -838,6 +801,19 @@ impl HeadlessRenderer {
                     .occlusion
                     .and_then(|t| self.tex_cache.get(&t).map(|gt| &gt.view))
                     .unwrap_or(&self.white_tex_view);
+                let has_em = item
+                    .mat
+                    .textures
+                    .emissive
+                    .is_some_and(|t| self.tex_cache.contains_key(&t));
+                let em_view = item
+                    .mat
+                    .textures
+                    .emissive
+                    .and_then(|t| self.tex_cache.get(&t).map(|gt| &gt.view))
+                    .unwrap_or(&self.white_tex_view);
+                let tex_flags =
+                    u32::from(has_mr) | (u32::from(has_ao) << 1) | (u32::from(has_em) << 2);
 
                 let mat_gpu = MaterialGpu {
                     base_color: item.mat.base_color.to_array(),
@@ -909,12 +885,7 @@ impl HeadlessRenderer {
                         item.mat.uv_offset.x,
                         item.mat.uv_offset.y,
                     ],
-                    ids_and_flags: [
-                        item.object_slot,
-                        item.mat_slot_id,
-                        u32::from(has_mr),
-                        u32::from(has_ao),
-                    ],
+                    ids_and_flags: [item.object_slot, item.mat_slot_id, tex_flags, 0],
                 };
                 let m_ubo = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("mat_ubo"),
@@ -949,6 +920,10 @@ impl HeadlessRenderer {
                             binding: 5,
                             resource: wgpu::BindingResource::Sampler(&self.mat_sampler),
                         },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: wgpu::BindingResource::TextureView(em_view),
+                        },
                     ],
                 });
 
@@ -978,7 +953,7 @@ impl HeadlessRenderer {
                 };
 
                 let entry = (
-                    item.mesh_id,
+                    item.mesh_key,
                     item.index_offset,
                     item.index_count,
                     item.instances.len() as u32,
@@ -1022,7 +997,7 @@ impl HeadlessRenderer {
                 label: Some("shadow_pass"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &shadow_view,
+                    view: &targets.shadow_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -1033,8 +1008,8 @@ impl HeadlessRenderer {
             });
             rpass.set_pipeline(&self.shadow_pipeline);
             rpass.set_bind_group(0, &sbg, &[]);
-            for (mid, ioff, icnt, inst_cnt, _, ibuf, _, _) in &prepared_opaque {
-                let gm = &self.mesh_cache[mid];
+            for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _) in &prepared_opaque {
+                let gm = &self.mesh_cache[mkey];
                 rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
                 rpass.set_vertex_buffer(1, ibuf.slice(..));
                 rpass.set_index_buffer(gm.ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -1043,8 +1018,11 @@ impl HeadlessRenderer {
             }
         }
 
-        // Pass 1b: Optional 1x Depth prepass for SSAO when MSAA > 1
-        if let Some(ref d1x_view) = depth_1x_view {
+        // Pass 1b: Optional 1x Depth prepass for SSAO when MSAA > 1 (front-facing back-face-culled depth, zero shadow bias)
+        if config.ssao_strength > 0.01
+            && !is_diag
+            && let Some(ref d1x_view) = targets.depth_1x_view
+        {
             let du = ShadowUniformGpu {
                 light_view_proj: view_proj.to_cols_array_2d(),
             };
@@ -1074,14 +1052,15 @@ impl HeadlessRenderer {
                 }),
                 ..Default::default()
             });
-            rpass.set_pipeline(&self.shadow_pipeline);
+            rpass.set_pipeline(&self.depth_prepass_pipeline);
             rpass.set_bind_group(0, &dbg, &[]);
-            for (mid, ioff, icnt, inst_cnt, _, ibuf, _, _) in &prepared_opaque {
-                let gm = &self.mesh_cache[mid];
+            for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _) in &prepared_opaque {
+                let gm = &self.mesh_cache[mkey];
                 rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
                 rpass.set_vertex_buffer(1, ibuf.slice(..));
                 rpass.set_index_buffer(gm.ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 rpass.draw_indexed(*ioff..(*ioff + *icnt), 0, 0..*inst_cnt);
+                draw_calls += 1;
             }
         }
 
@@ -1160,12 +1139,32 @@ impl HeadlessRenderer {
             }],
         });
 
+        let wire_mat_bg = need_wireframe.then(|| {
+            let wu = OutlineParamsGpu {
+                color: [0.06, 0.78, 0.98, 1.0],
+                width_pad: [0.0006, 0.0, 0.0, 0.0],
+            };
+            let wbuf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("wire_ubo"),
+                contents: bytemuck::bytes_of(&wu),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("wire_mat_bg"),
+                layout: &self.outline_mat_bgl,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wbuf.as_entire_binding(),
+                }],
+            })
+        });
+
         {
-            let color_att = if let Some(ref mv) = msaa_view {
+            let color_att = if let Some(ref mv) = targets.msaa_view {
                 wgpu::RenderPassColorAttachment {
                     view: mv,
                     depth_slice: None,
-                    resolve_target: Some(&hdr_view),
+                    resolve_target: Some(&targets.hdr_view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         store: wgpu::StoreOp::Discard,
@@ -1173,7 +1172,7 @@ impl HeadlessRenderer {
                 }
             } else {
                 wgpu::RenderPassColorAttachment {
-                    view: &hdr_view,
+                    view: &targets.hdr_view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1187,7 +1186,7 @@ impl HeadlessRenderer {
                 label: Some("main_hdr_pass"),
                 color_attachments: &[Some(color_att)],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth_view,
+                    view: &targets.depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -1203,7 +1202,7 @@ impl HeadlessRenderer {
             rpass.draw(0..3, 0..1);
 
             // Opaque geometry
-            for (mid, ioff, icnt, inst_cnt, double_sided, ibuf, mbg, _) in &prepared_opaque {
+            for (mkey, ioff, icnt, inst_cnt, double_sided, ibuf, mbg, _) in &prepared_opaque {
                 let pipe = match (msaa > 1, *double_sided) {
                     (true, false) => &self.pbr_opaque_4x,
                     (false, false) => &self.pbr_opaque_1x,
@@ -1213,7 +1212,7 @@ impl HeadlessRenderer {
                 rpass.set_pipeline(pipe);
                 rpass.set_bind_group(0, &scene_bg, &[]);
                 rpass.set_bind_group(1, mbg, &[]);
-                let gm = &self.mesh_cache[mid];
+                let gm = &self.mesh_cache[mkey];
                 rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
                 rpass.set_vertex_buffer(1, ibuf.slice(..));
                 rpass.set_index_buffer(gm.ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -1228,12 +1227,12 @@ impl HeadlessRenderer {
                 } else {
                     &self.outline_1x
                 };
-                for (mid, ioff, icnt, inst_cnt, _, ibuf, _, outline_opt) in &prepared_opaque {
+                for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, outline_opt) in &prepared_opaque {
                     if let Some(obg) = outline_opt {
                         rpass.set_pipeline(opipe);
                         rpass.set_bind_group(0, &outline_scene_bg, &[]);
                         rpass.set_bind_group(1, obg, &[]);
-                        let gm = &self.mesh_cache[mid];
+                        let gm = &self.mesh_cache[mkey];
                         rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
                         rpass.set_vertex_buffer(1, ibuf.slice(..));
                         rpass.set_index_buffer(gm.ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -1249,16 +1248,41 @@ impl HeadlessRenderer {
             } else {
                 &self.pbr_blend_1x
             };
-            for (mid, ioff, icnt, inst_cnt, _, ibuf, mbg, _) in &prepared_trans {
+            for (mkey, ioff, icnt, inst_cnt, _, ibuf, mbg, _) in &prepared_trans {
                 rpass.set_pipeline(tpipe);
                 rpass.set_bind_group(0, &scene_bg, &[]);
                 rpass.set_bind_group(1, mbg, &[]);
-                let gm = &self.mesh_cache[mid];
+                let gm = &self.mesh_cache[mkey];
                 rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
                 rpass.set_vertex_buffer(1, ibuf.slice(..));
                 rpass.set_index_buffer(gm.ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 rpass.draw_indexed(*ioff..(*ioff + *icnt), 0, 0..*inst_cnt);
                 draw_calls += 1;
+            }
+
+            // True triangle-edge LineList wireframe overlay for Wireframe diagnostic pass
+            if let Some(ref wbg) = wire_mat_bg {
+                rpass.set_pipeline(&self.wireframe_pipeline);
+                rpass.set_bind_group(0, &outline_scene_bg, &[]);
+                rpass.set_bind_group(1, wbg, &[]);
+                for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _) in
+                    prepared_opaque.iter().chain(prepared_trans.iter())
+                {
+                    let gm = &self.mesh_cache[mkey];
+                    if let Some(ref wib) = gm.wire_ibuf
+                        && gm.wire_index_count > 0
+                    {
+                        let w_start = (*ioff / 3) * 6;
+                        let w_end = ((*ioff + *icnt) / 3) * 6;
+                        if w_end <= gm.wire_index_count && w_end > w_start {
+                            rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
+                            rpass.set_vertex_buffer(1, ibuf.slice(..));
+                            rpass.set_index_buffer(wib.slice(..), wgpu::IndexFormat::Uint32);
+                            rpass.draw_indexed(w_start..w_end, 0, 0..*inst_cnt);
+                            draw_calls += 1;
+                        }
+                    }
+                }
             }
         }
 
@@ -1296,7 +1320,10 @@ impl HeadlessRenderer {
             contents: bytemuck::bytes_of(&post_uniform),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let ssao_depth_ref = depth_1x_view.as_ref().unwrap_or(&depth_view);
+        let ssao_depth_ref = targets
+            .depth_1x_view
+            .as_ref()
+            .unwrap_or(&targets.depth_view);
         let post_bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post_bg"),
             layout: &self.post_bgl,
@@ -1307,7 +1334,7 @@ impl HeadlessRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&hdr_view),
+                    resource: wgpu::BindingResource::TextureView(&targets.hdr_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -1324,7 +1351,7 @@ impl HeadlessRenderer {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("post_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &out_view,
+                    view: &targets.out_view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1339,27 +1366,19 @@ impl HeadlessRenderer {
             rpass.draw(0..3, 0..1);
         }
 
-        // Copy final RGBA8 texture to staging buffer with 256-byte row alignment.
+        // Copy final RGBA8 texture to cached staging buffer with 256-byte row alignment.
         let unpadded_bpr = config.width * 4;
-        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let padded_bpr = unpadded_bpr.div_ceil(align) * align;
-        let readback_size = (padded_bpr * config.height) as u64;
-        let staging = dev.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback_staging"),
-            size: readback_size,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let padded_bpr = targets.padded_bpr;
 
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &out_tex,
+                texture: &targets.out_tex,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &staging,
+                buffer: &targets.staging,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(padded_bpr),
@@ -1373,9 +1392,11 @@ impl HeadlessRenderer {
             },
         );
 
+        let cpu_prepare_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let t_gpu = Instant::now();
         queue.submit(Some(encoder.finish()));
 
-        let slice = staging.slice(..);
+        let slice = targets.staging.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
@@ -1394,7 +1415,9 @@ impl HeadlessRenderer {
                     format!("buffer map failed: {e}"),
                 )
             })?;
+        let gpu_wait_ms = t_gpu.elapsed().as_secs_f64() * 1000.0;
 
+        let t_copy = Instant::now();
         let mapped = slice.get_mapped_range().map_err(|e| {
             BleshyError::new(
                 ErrorCode::GpuExecutionFailed,
@@ -1407,7 +1430,8 @@ impl HeadlessRenderer {
             pixels.extend_from_slice(&mapped[start..start + unpadded_bpr as usize]);
         }
         drop(mapped);
-        staging.unmap();
+        targets.staging.unmap();
+        let readback_copy_ms = t_copy.elapsed().as_secs_f64() * 1000.0;
 
         let img = RgbaImage::from_raw(config.width, config.height, pixels).ok_or_else(|| {
             BleshyError::new(
@@ -1425,6 +1449,10 @@ impl HeadlessRenderer {
             camera_position: camera.position,
             camera_target: camera.target,
             render_duration_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            cpu_prepare_ms,
+            gpu_wait_ms,
+            readback_copy_ms,
+            png_encode_ms: 0.0,
             triangle_count: total_tris,
             draw_calls,
             instance_count: total_instances,
@@ -1437,7 +1465,7 @@ impl HeadlessRenderer {
         Ok((img, meta))
     }
 
-    /// Render directly to a PNG file on disk and populate `metadata.output_path`.
+    /// Render directly to a PNG file on disk and populate `metadata.output_path` and `png_encode_ms`.
     pub fn render_to_png(
         &mut self,
         scene: &mut Scene,
@@ -1446,6 +1474,7 @@ impl HeadlessRenderer {
         path: &Path,
     ) -> BleshyResult<(RgbaImage, RenderMetadata)> {
         let (img, mut meta) = self.render_scene(scene, config, budgets)?;
+        let t_png = Instant::now();
         if let Some(p) = path.parent()
             && !p.as_os_str().is_empty()
         {
@@ -1453,8 +1482,94 @@ impl HeadlessRenderer {
         }
         img.save_with_format(path, ImageFormat::Png)
             .map_err(|e| BleshyError::new(ErrorCode::IoError, format!("PNG save failed: {e}")))?;
+        meta.png_encode_ms = t_png.elapsed().as_secs_f64() * 1000.0;
         meta.output_path = Some(path.to_path_buf());
         Ok((img, meta))
+    }
+
+    /// Render linear HDR radiance directly to a Radiance `.hdr` file (reads back `Rgba16Float` HDR target).
+    pub fn render_to_hdr(
+        &mut self,
+        scene: &mut Scene,
+        config: &RenderConfig,
+        budgets: &ResourceBudgets,
+        path: &Path,
+    ) -> BleshyResult<RenderMetadata> {
+        let (_, mut meta) = self.render_scene(scene, config, budgets)?;
+        let targets = self.cached_targets.as_ref().unwrap();
+        let dev = &self.ctx.device;
+        let unpadded = config.width * 8; // Rgba16Float = 8 bytes/pixel
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded = unpadded.div_ceil(align) * align;
+        let hdr_staging = dev.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hdr_readback"),
+            size: (padded * config.height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = dev.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &targets.hdr_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &hdr_staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(config.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: config.width,
+                height: config.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.ctx.queue.submit(Some(enc.finish()));
+        let slice = hdr_staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv()
+            .map_err(|_| BleshyError::new(ErrorCode::GpuExecutionFailed, "HDR readback dropped"))?
+            .map_err(|e| {
+                BleshyError::new(ErrorCode::GpuExecutionFailed, format!("HDR map: {e}"))
+            })?;
+        let mapped = slice.get_mapped_range().map_err(|e| {
+            BleshyError::new(ErrorCode::GpuExecutionFailed, format!("HDR map range: {e}"))
+        })?;
+        let mut rgb32: Vec<image::Rgb<f32>> =
+            Vec::with_capacity((config.width * config.height) as usize);
+        for y in 0..config.height as usize {
+            let row = &mapped[y * padded as usize..y * padded as usize + unpadded as usize];
+            for px in row.chunks_exact(8) {
+                let r = f16_bits_to_f32(u16::from_le_bytes([px[0], px[1]])).max(0.0);
+                let g = f16_bits_to_f32(u16::from_le_bytes([px[2], px[3]])).max(0.0);
+                let b = f16_bits_to_f32(u16::from_le_bytes([px[4], px[5]])).max(0.0);
+                rgb32.push(image::Rgb([r, g, b]));
+            }
+        }
+        drop(mapped);
+        hdr_staging.unmap();
+
+        if let Some(p) = path.parent()
+            && !p.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(p)?;
+        }
+        let mut file = std::fs::File::create(path)?;
+        let encoder = image::codecs::hdr::HdrEncoder::new(&mut file);
+        encoder
+            .encode(&rgb32, config.width as usize, config.height as usize)
+            .map_err(|e| BleshyError::new(ErrorCode::IoError, format!("HDR encode failed: {e}")))?;
+        meta.output_path = Some(path.to_path_buf());
+        Ok(meta)
     }
 
     /// Render multiple standard inspection angles, saving individual PNGs and an optional contact sheet.
@@ -1512,11 +1627,179 @@ impl HeadlessRenderer {
         })
     }
 
-    fn ensure_gpu_mesh(&mut self, id: MeshId, mesh: &RenderMesh) {
-        if self.mesh_cache.get(&id).is_some_and(|gm| {
-            gm.revision == mesh.revision && gm.index_count == mesh.indices.len() as u32
-        }) {
+    fn ensure_targets(&mut self, key: TargetKey) {
+        if self.cached_targets.as_ref().is_some_and(|t| t.key == key) {
             return;
+        }
+        let dev = &self.ctx.device;
+        let shadow_tex = dev.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shadow_map"),
+            size: wgpu::Extent3d {
+                width: key.shadow_res,
+                height: key.shadow_res,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let shadow_view = shadow_tex.create_view(&Default::default());
+
+        let hdr_tex = dev.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hdr_color"),
+            size: wgpu::Extent3d {
+                width: key.width,
+                height: key.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let hdr_view = hdr_tex.create_view(&Default::default());
+
+        let msaa_tex = (key.msaa > 1).then(|| {
+            dev.create_texture(&wgpu::TextureDescriptor {
+                label: Some("hdr_msaa"),
+                size: wgpu::Extent3d {
+                    width: key.width,
+                    height: key.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: key.msaa,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        });
+        let msaa_view = msaa_tex
+            .as_ref()
+            .map(|t| t.create_view(&Default::default()));
+
+        let depth_tex = dev.create_texture(&wgpu::TextureDescriptor {
+            label: Some("main_depth"),
+            size: wgpu::Extent3d {
+                width: key.width,
+                height: key.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: key.msaa,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let depth_view = depth_tex.create_view(&Default::default());
+
+        let depth_1x_tex = (key.msaa > 1).then(|| {
+            dev.create_texture(&wgpu::TextureDescriptor {
+                label: Some("ssao_depth_1x"),
+                size: wgpu::Extent3d {
+                    width: key.width,
+                    height: key.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        });
+        let depth_1x_view = depth_1x_tex
+            .as_ref()
+            .map(|t| t.create_view(&Default::default()));
+
+        let out_tex = dev.create_texture(&wgpu::TextureDescriptor {
+            label: Some("final_rgba8"),
+            size: wgpu::Extent3d {
+                width: key.width,
+                height: key.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let out_view = out_tex.create_view(&Default::default());
+
+        let unpadded_bpr = key.width * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+        let staging = dev.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback_staging"),
+            size: (padded_bpr * key.height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        self.cached_targets = Some(CachedTargets {
+            key,
+            _shadow_tex: shadow_tex,
+            shadow_view,
+            hdr_tex,
+            hdr_view,
+            _msaa_tex: msaa_tex,
+            msaa_view,
+            _depth_tex: depth_tex,
+            depth_view,
+            _depth_1x_tex: depth_1x_tex,
+            depth_1x_view,
+            out_tex,
+            out_view,
+            staging,
+            padded_bpr,
+        });
+    }
+
+    fn ensure_gpu_mesh(
+        &mut self,
+        key: (MeshId, Option<ObjectId>),
+        mesh: &RenderMesh,
+        need_wireframe: bool,
+    ) {
+        if let Some(gm) = self.mesh_cache.get_mut(&key)
+            && gm.revision == mesh.revision
+            && gm.index_count == mesh.indices.len() as u32
+        {
+            if need_wireframe && gm.wire_ibuf.is_none() {
+                let wire_indices = build_wireframe_indices(&mesh.indices);
+                gm.wire_index_count = wire_indices.len() as u32;
+                gm.wire_ibuf = Some(self.ctx.device.create_buffer_init(
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some("mesh_wire_ibuf"),
+                        contents: bytemuck::cast_slice(&wire_indices),
+                        usage: wgpu::BufferUsages::INDEX,
+                    },
+                ));
+            }
+            return;
+        }
+        // Bound GPU mesh cache size under sustained multi-scene workloads.
+        if self.mesh_cache.len() >= 512 {
+            self.mesh_cache.clear();
         }
         let verts = mesh.to_gpu_vertices();
         let vbuf = self
@@ -1535,18 +1818,37 @@ impl HeadlessRenderer {
                 contents: bytemuck::cast_slice(&mesh.indices),
                 usage: wgpu::BufferUsages::INDEX,
             });
+        let (wire_ibuf, wire_index_count) = if need_wireframe {
+            let wi = build_wireframe_indices(&mesh.indices);
+            let count = wi.len() as u32;
+            let buf = self
+                .ctx
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("mesh_wire_ibuf"),
+                    contents: bytemuck::cast_slice(&wi),
+                    usage: wgpu::BufferUsages::INDEX,
+                });
+            (Some(buf), count)
+        } else {
+            (None, 0)
+        };
+        let bytes = verts.len() * std::mem::size_of::<GpuVertex>() + mesh.indices.len() * 4;
         self.mesh_cache.insert(
-            id,
+            key,
             GpuMesh {
                 revision: mesh.revision,
                 vbuf,
                 ibuf,
+                wire_ibuf,
                 index_count: mesh.indices.len() as u32,
+                wire_index_count,
+                bytes,
             },
         );
     }
 
-    fn ensure_gpu_texture(&mut self, id: TextureId, tex: &Texture) {
+    fn ensure_gpu_texture(&mut self, id: TextureId, tex: &Texture, budgets: &ResourceBudgets) {
         if self
             .tex_cache
             .get(&id)
@@ -1554,19 +1856,16 @@ impl HeadlessRenderer {
         {
             return;
         }
+        let incoming = tex.memory_bytes().saturating_mul(4) / 3;
+        if self.cached_texture_bytes().saturating_add(incoming) > budgets.max_scene_texture_bytes {
+            self.tex_cache.clear();
+        }
         let fmt = match tex.color_space {
             bleshy_core::ColorSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
             bleshy_core::ColorSpace::Linear => wgpu::TextureFormat::Rgba8Unorm,
         };
-        let gpu_tex = upload_rgba_tex(
-            &self.ctx.device,
-            &self.ctx.queue,
-            &tex.name,
-            tex.width,
-            tex.height,
-            &tex.data,
-            fmt,
-        );
+        let (gpu_tex, total_bytes) =
+            upload_rgba_tex_mipmapped(&self.ctx.device, &self.ctx.queue, tex, fmt);
         let view = gpu_tex.create_view(&Default::default());
         self.tex_cache.insert(
             id,
@@ -1574,10 +1873,119 @@ impl HeadlessRenderer {
                 revision: tex.revision,
                 _texture: gpu_tex,
                 view,
-                bytes: tex.memory_bytes(),
+                bytes: total_bytes,
             },
         );
     }
+}
+
+fn build_wireframe_indices(tri_indices: &[u32]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(tri_indices.len() * 2);
+    for tri in tri_indices.chunks_exact(3) {
+        out.extend_from_slice(&[tri[0], tri[1], tri[1], tri[2], tri[2], tri[0]]);
+    }
+    out
+}
+
+/// IEEE 754 binary16 -> binary32 decoder for Rgba16Float HDR readback.
+fn f16_bits_to_f32(bits: u16) -> f32 {
+    let sign = ((bits >> 15) as u32) << 31;
+    let exp = ((bits >> 10) & 0x1F) as u32;
+    let mant = (bits & 0x03FF) as u32;
+    let f32_bits = if exp == 0 {
+        if mant == 0 {
+            sign
+        } else {
+            let mut m = mant;
+            let mut e = 127 - 14;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            m &= 0x03FF;
+            sign | (e << 23) | (m << 13)
+        }
+    } else if exp == 31 {
+        sign | (0xFF << 23) | (mant << 13)
+    } else {
+        sign | ((exp + (127 - 15)) << 23) | (mant << 13)
+    };
+    f32::from_bits(f32_bits)
+}
+
+fn upload_rgba_tex_mipmapped(
+    dev: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tex: &Texture,
+    format: wgpu::TextureFormat,
+) -> (wgpu::Texture, usize) {
+    let owned_mips;
+    let mips: &[bleshy_texture::texture::MipLevel] = if !tex.mipmaps.is_empty() {
+        &tex.mipmaps
+    } else if tex.width.max(tex.height) >= 4 {
+        let mut copy = tex.clone();
+        copy.generate_mipmaps();
+        owned_mips = copy.mipmaps;
+        &owned_mips
+    } else {
+        &[]
+    };
+    let mip_level_count = (1 + mips.len()) as u32;
+    let size = wgpu::Extent3d {
+        width: tex.width,
+        height: tex.height,
+        depth_or_array_layers: 1,
+    };
+    let gpu_tex = dev.create_texture(&wgpu::TextureDescriptor {
+        label: Some(&tex.name),
+        size,
+        mip_level_count,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &gpu_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &tex.data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(tex.width * 4),
+            rows_per_image: Some(tex.height),
+        },
+        size,
+    );
+    let mut total_bytes = tex.data.len();
+    for (idx, level) in mips.iter().enumerate() {
+        total_bytes += level.data.len();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &gpu_tex,
+                mip_level: (idx + 1) as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &level.data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(level.width * 4),
+                rows_per_image: Some(level.height),
+            },
+            wgpu::Extent3d {
+                width: level.width,
+                height: level.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    (gpu_tex, total_bytes)
 }
 
 /// Arrange equal-sized renders into a tidy dark-bordered multi-view contact sheet.
@@ -1795,6 +2203,83 @@ fn create_shadow_pipeline(
                 slope_scale: 2.0,
                 clamp: 0.0,
             },
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_depth_prepass_pipeline(
+    dev: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    sm: &wgpu::ShaderModule,
+) -> wgpu::RenderPipeline {
+    dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("depth_prepass_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: sm,
+            entry_point: Some("vs_shadow"),
+            buffers: &[Some(vertex_layout()), Some(instance_layout())],
+            compilation_options: Default::default(),
+        },
+        fragment: None,
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_wireframe_pipeline(
+    dev: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    sm: &wgpu::ShaderModule,
+) -> wgpu::RenderPipeline {
+    dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("wireframe_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: sm,
+            entry_point: Some("vs_outline"),
+            buffers: &[Some(vertex_layout()), Some(instance_layout())],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: sm,
+            entry_point: Some("fs_outline"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba16Float,
+                blend: Some(wgpu::BlendState::REPLACE),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::LineList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
         }),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,

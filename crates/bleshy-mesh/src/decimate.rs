@@ -13,6 +13,12 @@ pub struct DecimateOptions {
     pub max_quadric_error: f64,
     pub preserve_boundaries: bool,
     pub boundary_weight: f64,
+    #[serde(default = "default_crease_angle")]
+    pub crease_angle_deg: f32,
+}
+
+fn default_crease_angle() -> f32 {
+    45.0
 }
 
 impl Default for DecimateOptions {
@@ -22,6 +28,7 @@ impl Default for DecimateOptions {
             max_quadric_error: 1.0,
             preserve_boundaries: true,
             boundary_weight: 100.0,
+            crease_angle_deg: 45.0,
         }
     }
 }
@@ -246,11 +253,23 @@ pub fn decimate_qem(mesh: &RenderMesh, options: DecimateOptions) -> (RenderMesh,
         }
     }
 
-    // Add perpendicular boundary penalty planes so open edges and UV seams resist collapse.
+    // Add perpendicular boundary penalty planes so open edges, material borders, and UV seams resist collapse.
     let mut is_boundary = vec![false; input_verts];
+    let mut vert_mat_slot: Vec<Option<u32>> = vec![None; input_verts];
+    let mut is_mat_border = vec![false; input_verts];
+    for t in &tris {
+        for &vi in &t.v {
+            match vert_mat_slot[vi] {
+                None => vert_mat_slot[vi] = Some(t.mat_slot),
+                Some(prev) if prev != t.mat_slot => is_mat_border[vi] = true,
+                _ => {}
+            }
+        }
+    }
     if options.preserve_boundaries {
         for (&(u, v), &cnt) in &edge_counts {
-            if cnt == 1 {
+            let mat_seam = is_mat_border[u] && is_mat_border[v];
+            if cnt == 1 || mat_seam {
                 is_boundary[u] = true;
                 is_boundary[v] = true;
                 if let Some(&ti) = vert_tris[u].iter().find(|&&ti| tris[ti].v.contains(&v)) {
@@ -329,6 +348,45 @@ pub fn decimate_qem(mesh: &RenderMesh, options: DecimateOptions) -> (RenderMesh,
             || stamps[v0] != cand.stamp0
             || stamps[v1] != cand.stamp1
         {
+            continue;
+        }
+
+        // Topological link condition: prevent creating non-manifold fin edges or pinching closed shells.
+        let mut n0 = Vec::new();
+        let mut shared_tris = 0usize;
+        for &ti in &vert_tris[v0] {
+            let t = &tris[ti];
+            if t.deleted {
+                continue;
+            }
+            if t.v.contains(&v1) {
+                shared_tris += 1;
+            }
+            for &u in &t.v {
+                if u != v0 && u != v1 && !n0.contains(&u) {
+                    n0.push(u);
+                }
+            }
+        }
+        let mut common_neighbors = 0usize;
+        let mut seen_common = Vec::new();
+        for &ti in &vert_tris[v1] {
+            let t = &tris[ti];
+            if t.deleted {
+                continue;
+            }
+            for &u in &t.v {
+                if u != v0 && u != v1 && n0.contains(&u) && !seen_common.contains(&u) {
+                    seen_common.push(u);
+                    common_neighbors += 1;
+                }
+            }
+        }
+        if shared_tris == 0 || common_neighbors != shared_tris {
+            continue;
+        }
+        // Prevent collapsing across distinct material borders when boundary preservation is enabled.
+        if options.preserve_boundaries && (is_mat_border[v0] ^ is_mat_border[v1]) {
             continue;
         }
 
@@ -482,7 +540,11 @@ pub fn decimate_qem(mesh: &RenderMesh, options: DecimateOptions) -> (RenderMesh,
         }
     }
 
-    out.recompute_smooth_normals();
+    if options.crease_angle_deg < 179.0 {
+        recompute_crease_normals(&mut out, options.crease_angle_deg);
+    } else {
+        out.recompute_smooth_normals();
+    }
     out.generate_tangents();
 
     let report = DecimateReport {
@@ -494,4 +556,89 @@ pub fn decimate_qem(mesh: &RenderMesh, options: DecimateOptions) -> (RenderMesh,
         max_error_incurred: max_err,
     };
     (out, report)
+}
+
+/// Split sharp creases exceeding `crease_angle_deg` while keeping smooth patches welded.
+fn recompute_crease_normals(mesh: &mut RenderMesh, crease_angle_deg: f32) {
+    let tcount = mesh.triangle_count();
+    if tcount == 0 {
+        return;
+    }
+    let cos_thresh = crease_angle_deg.clamp(1.0, 179.0).to_radians().cos();
+    let face_normals: Vec<Vec3> = (0..tcount)
+        .map(|t| {
+            let a = mesh.positions[mesh.indices[t * 3] as usize];
+            let b = mesh.positions[mesh.indices[t * 3 + 1] as usize];
+            let c = mesh.positions[mesh.indices[t * 3 + 2] as usize];
+            bleshy_math::normalize_safe((b - a).cross(c - a), Vec3::Y)
+        })
+        .collect();
+
+    let mut vert_tris: Vec<Vec<usize>> = vec![Vec::new(); mesh.positions.len()];
+    for t in 0..tcount {
+        for k in 0..3 {
+            vert_tris[mesh.indices[t * 3 + k] as usize].push(t);
+        }
+    }
+
+    // Check if any vertex actually has a sharp crease; if smooth everywhere, keep compact indexing.
+    let mut has_crease = false;
+    'outer: for tris in &vert_tris {
+        if tris.len() < 2 {
+            continue;
+        }
+        let n0 = face_normals[tris[0]];
+        for &t in &tris[1..] {
+            if n0.dot(face_normals[t]) < cos_thresh {
+                has_crease = true;
+                break 'outer;
+            }
+        }
+    }
+    if !has_crease {
+        mesh.recompute_smooth_normals();
+        return;
+    }
+
+    let mut new_pos = Vec::with_capacity(mesh.positions.len());
+    let mut new_norm = Vec::with_capacity(mesh.positions.len());
+    let mut new_uv = Vec::with_capacity(mesh.positions.len());
+    let mut new_col = Vec::with_capacity(mesh.positions.len());
+    let mut new_idx = Vec::with_capacity(mesh.indices.len());
+    let mut corner_map: HashMap<(u32, i32, i32, i32), u32> = HashMap::new();
+
+    for t in 0..tcount {
+        let fn_t = face_normals[t];
+        for k in 0..3 {
+            let vi = mesh.indices[t * 3 + k];
+            let mut accum = Vec3::ZERO;
+            for &nt in &vert_tris[vi as usize] {
+                if face_normals[nt].dot(fn_t) >= cos_thresh {
+                    accum += face_normals[nt];
+                }
+            }
+            let n = bleshy_math::normalize_safe(accum, fn_t);
+            let qkey = (
+                vi,
+                (n.x * 200.0).round() as i32,
+                (n.y * 200.0).round() as i32,
+                (n.z * 200.0).round() as i32,
+            );
+            let nid = *corner_map.entry(qkey).or_insert_with(|| {
+                let id = new_pos.len() as u32;
+                new_pos.push(mesh.positions[vi as usize]);
+                new_norm.push(n);
+                new_uv.push(mesh.uvs.get(vi as usize).copied().unwrap_or(Vec2::ZERO));
+                new_col.push(mesh.colors.get(vi as usize).copied().unwrap_or([1.0; 4]));
+                id
+            });
+            new_idx.push(nid);
+        }
+    }
+    mesh.positions = new_pos;
+    mesh.normals = new_norm;
+    mesh.uvs = new_uv;
+    mesh.colors = new_col;
+    mesh.indices = new_idx;
+    mesh.revision = mesh.revision.next();
 }

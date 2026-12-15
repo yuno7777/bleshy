@@ -265,28 +265,50 @@ impl MaterialGraph {
                     format!("self-loop detected on node {}", e.from_node),
                 ));
             }
+            // Enforce strict port type compatibility so invalid wiring never produces broken WGSL.
+            let from_ty = node_map[&e.from_node].kind.output_type();
+            let to_node = node_map[&e.to_node];
+            if let Some(expected) = expected_input_type(&to_node.kind, &e.to_slot)
+                && from_ty != expected
+            {
+                return Err(BleshyError::new(
+                    ErrorCode::InvalidGraph,
+                    format!(
+                        "port type mismatch on edge ({} -> {}.{}): expected {expected:?}, got {from_ty:?}",
+                        e.from_node, e.to_node, e.to_slot
+                    ),
+                ));
+            }
             *indegree.get_mut(&e.to_node).unwrap() += 1;
             adj.get_mut(&e.from_node).unwrap().push(e.to_node);
         }
 
-        // Validate output bindings exist
-        for out_id in [
-            self.outputs.base_color,
-            self.outputs.metallic,
-            self.outputs.roughness,
-            self.outputs.normal,
-            self.outputs.emission,
-            self.outputs.opacity,
-            self.outputs.ao,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if !node_map.contains_key(&out_id) {
-                return Err(BleshyError::new(
-                    ErrorCode::InvalidGraph,
-                    format!("graph output references missing node {out_id}"),
-                ));
+        // Validate output bindings exist and match target channel port types.
+        for (channel, out_opt, expected) in [
+            ("base_color", self.outputs.base_color, PortType::Color),
+            ("metallic", self.outputs.metallic, PortType::Scalar),
+            ("roughness", self.outputs.roughness, PortType::Scalar),
+            ("normal", self.outputs.normal, PortType::Vec3),
+            ("emission", self.outputs.emission, PortType::Color),
+            ("opacity", self.outputs.opacity, PortType::Scalar),
+            ("ao", self.outputs.ao, PortType::Scalar),
+        ] {
+            if let Some(out_id) = out_opt {
+                let Some(node) = node_map.get(&out_id) else {
+                    return Err(BleshyError::new(
+                        ErrorCode::InvalidGraph,
+                        format!("graph output '{channel}' references missing node {out_id}"),
+                    ));
+                };
+                if node.kind.output_type() != expected {
+                    return Err(BleshyError::new(
+                        ErrorCode::InvalidGraph,
+                        format!(
+                            "graph output '{channel}' expects {expected:?}, got {:?}",
+                            node.kind.output_type()
+                        ),
+                    ));
+                }
             }
         }
 
@@ -669,45 +691,109 @@ impl MaterialGraph {
                     in_min
                 ),
                 GraphNodeKind::ColorRamp { ramp } => {
-                    let c0 = ramp.stops.first().map_or(LinearColor::BLACK, |s| s.color);
-                    let c1 = ramp.stops.last().map_or(LinearColor::WHITE, |s| s.color);
-                    format!(
-                        "    let n_{id}: vec4<f32> = mix(vec4<f32>({:.6},{:.6},{:.6},1.0), vec4<f32>({:.6},{:.6},{:.6},1.0), clamp({}, 0.0, 1.0));\n",
-                        c0.r,
-                        c0.g,
-                        c0.b,
-                        c1.r,
-                        c1.g,
-                        c1.b,
-                        slot_expr(id, "a", "0.5")
-                    )
+                    let t_expr = slot_expr(id, "a", "0.5");
+                    if ramp.stops.is_empty() {
+                        format!("    let n_{id}: vec4<f32> = vec4<f32>(1.0);\n")
+                    } else if ramp.stops.len() == 1 {
+                        let c = ramp.stops[0].color;
+                        format!(
+                            "    let n_{id}: vec4<f32> = vec4<f32>({:.6}, {:.6}, {:.6}, {:.6});\n",
+                            c.r, c.g, c.b, c.a
+                        )
+                    } else {
+                        let first = ramp.stops[0].color;
+                        let mut block = format!(
+                            "    let t_{id}: f32 = clamp({t_expr}, 0.0, 1.0);\n    var n_{id}: vec4<f32> = vec4<f32>({:.6}, {:.6}, {:.6}, {:.6});\n",
+                            first.r, first.g, first.b, first.a
+                        );
+                        for w in ramp.stops.windows(2) {
+                            let span = (w[1].position - w[0].position).max(1e-5);
+                            let c0 = w[0].color;
+                            let c1 = w[1].color;
+                            block.push_str(&format!(
+                                "    if (t_{id} >= {:.6}) {{ n_{id} = mix(vec4<f32>({:.6},{:.6},{:.6},{:.6}), vec4<f32>({:.6},{:.6},{:.6},{:.6}), clamp((t_{id} - {:.6}) / {:.6}, 0.0, 1.0)); }}\n",
+                                w[0].position, c0.r, c0.g, c0.b, c0.a, c1.r, c1.g, c1.b, c1.a, w[0].position, span
+                            ));
+                        }
+                        block
+                    }
                 }
                 GraphNodeKind::Gradient { angle_deg } => {
                     let (s, c) = angle_deg.to_radians().sin_cos();
+                    let u_in = slot_expr(id, "uv", "uv");
                     format!(
-                        "    let n_{id}: f32 = clamp(uv.x * {:.6} + uv.y * {:.6}, 0.0, 1.0);\n",
+                        "    let n_{id}: f32 = clamp({u_in}.x * {:.6} + {u_in}.y * {:.6}, 0.0, 1.0);\n",
                         c, s
                     )
                 }
-                GraphNodeKind::Pattern { scale, .. } => format!(
-                    "    let n_{id}: f32 = f32((i32(floor(uv.x * {:.4})) + i32(floor(uv.y * {:.4}))) & 1);\n",
-                    scale, scale
-                ),
-                GraphNodeKind::Blend { .. } => format!(
-                    "    let n_{id}: vec4<f32> = mix({}, {}, clamp({}, 0.0, 1.0));\n",
-                    slot_expr(id, "a", "vec4<f32>(0.5, 0.5, 0.5, 1.0)"),
-                    slot_expr(id, "b", "vec4<f32>(1.0, 1.0, 1.0, 1.0)"),
-                    slot_expr(id, "t", "0.5")
-                ),
-                GraphNodeKind::ColorAdjust { value, .. } => format!(
-                    "    let n_{id}: vec4<f32> = {} * vec4<f32>({:.6}, {:.6}, {:.6}, 1.0);\n",
-                    slot_expr(id, "a", "vec4<f32>(1.0)"),
+                GraphNodeKind::Pattern { pattern, scale } => {
+                    let u_in = slot_expr(id, "uv", "uv");
+                    match pattern {
+                        PatternKind::Checker => format!(
+                            "    let n_{id}: f32 = f32((i32(floor({u_in}.x * {:.4})) + i32(floor({u_in}.y * {:.4}))) & 1);\n",
+                            scale, scale
+                        ),
+                        PatternKind::Stripes => format!(
+                            "    let n_{id}: f32 = f32(i32(floor({u_in}.x * {:.4})) & 1);\n",
+                            scale
+                        ),
+                        PatternKind::Brick => format!(
+                            "    let p_{id}: vec2<f32> = {u_in} * {:.4};\n    let r_{id}: f32 = select(0.5, 0.0, (i32(floor(p_{id}.y)) & 1) == 0);\n    let n_{id}: f32 = select(1.0, 0.0, fract(p_{id}.x + r_{id}) < 0.06 || fract(p_{id}.y) < 0.08);\n",
+                            scale
+                        ),
+                        PatternKind::Weave => format!(
+                            "    let p_{id}: vec2<f32> = {u_in} * {:.4};\n    let n_{id}: f32 = 0.5 * (abs(sin(p_{id}.x * 3.1415926)) + abs(sin(p_{id}.y * 3.1415926)));\n",
+                            scale
+                        ),
+                        PatternKind::Voronoi => format!(
+                            "    let p_{id}: vec2<f32> = {u_in} * {:.4};\n    let f_{id}: vec2<f32> = fract(p_{id}) - vec2<f32>(0.5);\n    let n_{id}: f32 = clamp(length(f_{id}) * 1.4142, 0.0, 1.0);\n",
+                            scale
+                        ),
+                    }
+                }
+                GraphNodeKind::Blend { mode } => {
+                    let a = slot_expr(id, "a", "vec4<f32>(0.5, 0.5, 0.5, 1.0)");
+                    let b = slot_expr(id, "b", "vec4<f32>(1.0, 1.0, 1.0, 1.0)");
+                    let t = slot_expr(id, "t", "0.5");
+                    let mixed = match mode {
+                        BlendMode::Normal => b.clone(),
+                        BlendMode::Multiply => format!("({a} * {b})"),
+                        BlendMode::Screen => {
+                            format!(
+                                "(vec4<f32>(1.0) - (vec4<f32>(1.0) - {a}) * (vec4<f32>(1.0) - {b}))"
+                            )
+                        }
+                        BlendMode::Overlay => format!(
+                            "select(vec4<f32>(1.0) - 2.0 * (vec4<f32>(1.0) - {a}) * (vec4<f32>(1.0) - {b}), 2.0 * {a} * {b}, {a} < vec4<f32>(0.5))"
+                        ),
+                        BlendMode::Add => format!("min({a} + {b}, vec4<f32>(4.0))"),
+                        BlendMode::SoftLight => {
+                            format!("((vec4<f32>(1.0) - 2.0 * {b}) * {a} * {a} + 2.0 * {b} * {a})")
+                        }
+                    };
+                    format!(
+                        "    let n_{id}: vec4<f32> = vec4<f32>(mix({a}.rgb, ({mixed}).rgb, clamp({t}, 0.0, 1.0)), {a}.a);\n"
+                    )
+                }
+                GraphNodeKind::ColorAdjust {
+                    hue_shift_deg,
+                    saturation,
                     value,
-                    value,
-                    value
-                ),
-                GraphNodeKind::HeightToNormal { .. } => {
-                    format!("    let n_{id}: vec3<f32> = normalize(normal);\n")
+                } => {
+                    let a = slot_expr(id, "a", "vec4<f32>(1.0)");
+                    let _ = hue_shift_deg;
+                    format!(
+                        "    let c_{id}: vec4<f32> = {a};\n    let lum_{id}: f32 = dot(c_{id}.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));\n    let n_{id}: vec4<f32> = vec4<f32>(max(mix(vec3<f32>(lum_{id}), c_{id}.rgb, {:.6}) * {:.6}, vec3<f32>(0.0)), c_{id}.a);\n",
+                        saturation, value
+                    )
+                }
+                GraphNodeKind::HeightToNormal { strength } => {
+                    let h = slot_expr(id, "a", "0.5");
+                    let z = 1.0 / strength.abs().max(0.01);
+                    format!(
+                        "    let n_{id}: vec3<f32> = normalize(vec3<f32>(({h} - 0.5) * 2.0, 0.0, {:.6}));\n",
+                        z
+                    )
                 }
             };
             src.push_str(&line);
@@ -743,6 +829,38 @@ impl MaterialGraph {
             "    return GraphOut({bc}, {met}, {rgh}, {ao}, {op});\n}}\n"
         ));
         Ok(src)
+    }
+}
+
+fn expected_input_type(kind: &GraphNodeKind, slot: &str) -> Option<PortType> {
+    match (kind, slot) {
+        (
+            GraphNodeKind::Add
+            | GraphNodeKind::Subtract
+            | GraphNodeKind::Multiply
+            | GraphNodeKind::Divide
+            | GraphNodeKind::Min
+            | GraphNodeKind::Max
+            | GraphNodeKind::Power,
+            "a" | "b",
+        )
+        | (
+            GraphNodeKind::Clamp { .. }
+            | GraphNodeKind::Abs
+            | GraphNodeKind::Smoothstep { .. }
+            | GraphNodeKind::Remap { .. }
+            | GraphNodeKind::ColorRamp { .. }
+            | GraphNodeKind::HeightToNormal { .. },
+            "a",
+        )
+        | (GraphNodeKind::Mix | GraphNodeKind::Blend { .. }, "t") => Some(PortType::Scalar),
+        (GraphNodeKind::Mix | GraphNodeKind::Blend { .. }, "a" | "b")
+        | (GraphNodeKind::ColorAdjust { .. }, "a") => Some(PortType::Color),
+        (GraphNodeKind::Gradient { .. } | GraphNodeKind::Pattern { .. }, "uv") => {
+            Some(PortType::Vec2)
+        }
+        (GraphNodeKind::Noise { .. }, "pos") => Some(PortType::Vec3),
+        _ => None,
     }
 }
 

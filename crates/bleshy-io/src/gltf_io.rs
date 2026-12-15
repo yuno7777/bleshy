@@ -173,6 +173,11 @@ fn build_gltf_payload(scene: &mut Scene, _is_glb: bool) -> BleshyResult<(Value, 
             {
                 mjson["occlusionTexture"] = json!({ "index": tidx, "strength": mat.ao_strength });
             }
+            if let Some(tid) = mat.textures.emissive
+                && let Some(&tidx) = tex_map.get(&tid)
+            {
+                mjson["emissiveTexture"] = json!({ "index": tidx });
+            }
             let idx = materials.len();
             materials.push(mjson);
             mat_map.insert(mid, idx);
@@ -326,48 +331,126 @@ fn build_gltf_payload(scene: &mut Scene, _is_glb: bool) -> BleshyResult<(Value, 
     Ok((root, bin))
 }
 
-/// Import a glTF 2.0 or GLB file into a validated `Scene` respecting `ResourceBudgets`.
+/// Import a glTF 2.0 or GLB file into a validated `Scene` respecting `ResourceBudgets`
+/// and strictly preventing external URI path traversal or image decompression bombs.
 pub fn import_gltf_or_glb(path: &Path, budgets: &ResourceBudgets) -> BleshyResult<Scene> {
-    let _ = read_bounded_bytes(path, budgets)?;
-    let (doc, buffers, images) = gltf::import(path)
-        .map_err(|e| BleshyError::new(ErrorCode::IoError, format!("glTF import failed: {e}")))?;
+    let bytes = read_bounded_bytes(path, budgets)?;
+    let base_dir = path.parent();
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("imported_gltf");
+    import_gltf_from_bytes(&bytes, base_dir, name, budgets)
+}
 
-    let mut scene = Scene::new(
-        path.file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("imported_gltf"),
-    );
+/// Parse an in-memory glTF 2.0 / GLB byte slice securely with full budget & URI guards.
+pub fn import_gltf_from_bytes(
+    bytes: &[u8],
+    base_dir: Option<&Path>,
+    scene_name: &str,
+    budgets: &ResourceBudgets,
+) -> BleshyResult<Scene> {
+    budgets.check_file_size(bytes.len())?;
+    let parsed = gltf::Gltf::from_slice(bytes)
+        .map_err(|e| BleshyError::new(ErrorCode::IoError, format!("glTF parse failed: {e}")))?;
+    let doc = parsed.document;
 
-    // Import embedded/external images with texture budget checks.
-    let mut imported_tex = Vec::with_capacity(images.len());
-    for (i, img) in images.iter().enumerate() {
-        let rgba: Vec<u8> = match img.format {
-            gltf::image::Format::R8G8B8A8 => img.pixels.clone(),
-            gltf::image::Format::R8G8B8 => img
-                .pixels
-                .chunks_exact(3)
-                .flat_map(|c| [c[0], c[1], c[2], 255])
-                .collect(),
-            gltf::image::Format::R8 => img.pixels.iter().flat_map(|&v| [v, v, v, 255]).collect(),
-            gltf::image::Format::R8G8 => img
-                .pixels
-                .chunks_exact(2)
-                .flat_map(|c| [c[0], c[1], 0, 255])
-                .collect(),
-            _ => vec![255u8; (img.width * img.height * 4) as usize],
+    // Resolve all buffers safely (GLB blob, base64 data URI, or traversal-checked relative path).
+    let mut buffers: Vec<Vec<u8>> = Vec::new();
+    let mut total_buf_bytes = 0usize;
+    for buf in doc.buffers() {
+        let data = match buf.source() {
+            gltf::buffer::Source::Bin => parsed
+                .blob
+                .as_ref()
+                .ok_or_else(|| {
+                    BleshyError::new(ErrorCode::SerializationError, "GLB missing BIN chunk")
+                })?
+                .clone(),
+            gltf::buffer::Source::Uri(uri) => resolve_safe_uri_bytes(uri, base_dir, budgets)?,
         };
-        let tex = Texture::new_rgba8(
-            format!("gltf_tex_{i}"),
-            TextureRole::BaseColor,
-            img.width,
-            img.height,
-            rgba,
-            budgets,
-        )?;
-        imported_tex.push(scene.add_texture(tex));
+        total_buf_bytes = total_buf_bytes.saturating_add(data.len());
+        budgets.check_file_size(total_buf_bytes)?;
+        buffers.push(data);
     }
 
-    // Import PBR materials.
+    let mut scene = Scene::new(scene_name);
+
+    // Pre-scan image roles so normal / metallicRoughness / occlusion maps load as Linear, not sRGB.
+    let mut image_roles: HashMap<usize, TextureRole> = HashMap::new();
+    for gm in doc.materials() {
+        let pbr = gm.pbr_metallic_roughness();
+        if let Some(info) = gm.normal_texture() {
+            image_roles.insert(info.texture().source().index(), TextureRole::Normal);
+        }
+        if let Some(info) = pbr.metallic_roughness_texture() {
+            image_roles.insert(
+                info.texture().source().index(),
+                TextureRole::MetallicRoughness,
+            );
+        }
+        if let Some(info) = gm.occlusion_texture() {
+            image_roles.insert(info.texture().source().index(), TextureRole::Occlusion);
+        }
+        if let Some(info) = gm.emissive_texture() {
+            image_roles.insert(info.texture().source().index(), TextureRole::Emissive);
+        }
+        if let Some(info) = pbr.base_color_texture() {
+            image_roles.insert(info.texture().source().index(), TextureRole::BaseColor);
+        }
+    }
+
+    // Decode embedded/external images with strict `image::Limits` and `ResourceBudgets`.
+    let mut imported_tex = Vec::new();
+    for (i, img) in doc.images().enumerate() {
+        let raw_img_bytes = match img.source() {
+            gltf::image::Source::View { view, .. } => {
+                let b = buffers.get(view.buffer().index()).ok_or_else(|| {
+                    BleshyError::new(ErrorCode::SerializationError, "image buffer index OOB")
+                })?;
+                let start = view.offset();
+                let end = start
+                    .checked_add(view.length())
+                    .filter(|&e| e <= b.len())
+                    .ok_or_else(|| {
+                        BleshyError::new(ErrorCode::SerializationError, "image bufferView OOB")
+                    })?;
+                b[start..end].to_vec()
+            }
+            gltf::image::Source::Uri { uri, .. } => resolve_safe_uri_bytes(uri, base_dir, budgets)?,
+        };
+        let mut reader = image::ImageReader::new(Cursor::new(&raw_img_bytes))
+            .with_guessed_format()
+            .map_err(|e| {
+                BleshyError::new(ErrorCode::IoError, format!("image format error: {e}"))
+            })?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(budgets.max_texture_dimension);
+        limits.max_image_height = Some(budgets.max_texture_dimension);
+        limits.max_alloc = Some(budgets.max_texture_bytes as u64);
+        reader.limits(limits);
+        let decoded = reader
+            .decode()
+            .map_err(|e| BleshyError::new(ErrorCode::IoError, format!("image decode failed: {e}")))?
+            .to_rgba8();
+        let role = image_roles
+            .get(&i)
+            .copied()
+            .unwrap_or(TextureRole::BaseColor);
+        let tex = Texture::new_rgba8(
+            img.name()
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("gltf_tex_{i}")),
+            role,
+            decoded.width(),
+            decoded.height(),
+            decoded.into_raw(),
+            budgets,
+        )?;
+        imported_tex.push(scene.add_texture_checked(tex, budgets)?);
+    }
+
+    // Import PBR materials including MR, occlusion, and emissive textures.
     let mut imported_mats = Vec::new();
     for (i, gm) in doc.materials().enumerate() {
         let pbr = gm.pbr_metallic_roughness();
@@ -387,23 +470,37 @@ pub fn import_gltf_or_glb(path: &Path, budgets: &ResourceBudgets) -> BleshyResul
             gltf::material::AlphaMode::Mask => AlphaMode::Mask,
             gltf::material::AlphaMode::Blend => AlphaMode::Blend,
         };
+        if let Some(c) = gm.alpha_cutoff() {
+            def.alpha_cutoff = c;
+        }
         if let Some(info) = pbr.base_color_texture() {
             def.textures.base_color = imported_tex.get(info.texture().source().index()).copied();
+        }
+        if let Some(info) = pbr.metallic_roughness_texture() {
+            def.textures.metallic_roughness =
+                imported_tex.get(info.texture().source().index()).copied();
         }
         if let Some(info) = gm.normal_texture() {
             def.textures.normal = imported_tex.get(info.texture().source().index()).copied();
             def.normal_strength = info.scale();
         }
+        if let Some(info) = gm.occlusion_texture() {
+            def.textures.occlusion = imported_tex.get(info.texture().source().index()).copied();
+            def.ao_strength = info.strength();
+        }
+        if let Some(info) = gm.emissive_texture() {
+            def.textures.emissive = imported_tex.get(info.texture().source().index()).copied();
+        }
         imported_mats.push(scene.materials.insert_definition(def));
     }
 
-    // Import meshes and scene nodes.
+    // Import meshes.
     let mut mesh_ids = Vec::new();
     for (mi, gm) in doc.meshes().enumerate() {
         let mut rm = RenderMesh::empty();
         rm.material_slots.clear();
         for (pi, prim) in gm.primitives().enumerate() {
-            let reader = prim.reader(|b| Some(&buffers[b.index()]));
+            let reader = prim.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
             let Some(pos_iter) = reader.read_positions() else {
                 continue;
             };
@@ -470,7 +567,22 @@ pub fn import_gltf_or_glb(path: &Path, budgets: &ResourceBudgets) -> BleshyResul
         mesh_ids.push(mid);
     }
 
-    for node in doc.nodes() {
+    // Preserve parent-child hierarchy via recursive traversal from scene root nodes.
+    let mut visited_nodes = std::collections::HashSet::new();
+    fn visit_node(
+        node: gltf::Node<'_>,
+        parent: Option<bleshy_core::ObjectId>,
+        mesh_ids: &[bleshy_core::MeshId],
+        scene: &mut Scene,
+        budgets: &ResourceBudgets,
+        visited: &mut std::collections::HashSet<usize>,
+    ) -> BleshyResult<()> {
+        if !visited.insert(node.index()) {
+            return Err(BleshyError::new(
+                ErrorCode::HierarchyCycle,
+                format!("glTF node {} forms a hierarchy cycle", node.index()),
+            ));
+        }
         let (t, r, s) = node.transform().decomposed();
         let tf = Transform {
             translation: Vec3::from_array(t),
@@ -478,16 +590,81 @@ pub fn import_gltf_or_glb(path: &Path, budgets: &ResourceBudgets) -> BleshyResul
             scale: Vec3::from_array(s),
         };
         let mesh = node.mesh().and_then(|m| mesh_ids.get(m.index()).copied());
-        if mesh.is_some() {
-            let name = node
-                .name()
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("node_{}", node.index()));
-            let _ = scene.create_object(name, mesh, tf, None, budgets)?;
+        let name = node
+            .name()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("node_{}", node.index()));
+        let oid = scene.create_object(name, mesh, tf, parent, budgets)?;
+        for child in node.children() {
+            visit_node(child, Some(oid), mesh_ids, scene, budgets, visited)?;
+        }
+        Ok(())
+    }
+
+    if let Some(default_scene) = doc.default_scene().or_else(|| doc.scenes().next()) {
+        for root in default_scene.nodes() {
+            visit_node(
+                root,
+                None,
+                &mesh_ids,
+                &mut scene,
+                budgets,
+                &mut visited_nodes,
+            )?;
+        }
+    } else {
+        for node in doc.nodes() {
+            if !visited_nodes.contains(&node.index()) {
+                visit_node(
+                    node,
+                    None,
+                    &mesh_ids,
+                    &mut scene,
+                    budgets,
+                    &mut visited_nodes,
+                )?;
+            }
         }
     }
     scene.update_world_transforms();
     Ok(scene)
+}
+
+fn resolve_safe_uri_bytes(
+    uri: &str,
+    base_dir: Option<&Path>,
+    budgets: &ResourceBudgets,
+) -> BleshyResult<Vec<u8>> {
+    if let Some(rest) = uri.strip_prefix("data:") {
+        let (_, payload) = rest.split_once(',').ok_or_else(|| {
+            BleshyError::new(ErrorCode::SerializationError, "malformed data URI in glTF")
+        })?;
+        budgets.check_file_size(payload.len())?;
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(payload.trim())
+            .map_err(|e| {
+                BleshyError::new(
+                    ErrorCode::SerializationError,
+                    format!("base64 decode failed: {e}"),
+                )
+            })?;
+        budgets.check_file_size(decoded.len())?;
+        return Ok(decoded);
+    }
+    if uri.contains("://") || uri.starts_with('/') || uri.starts_with('\\') {
+        return Err(BleshyError::security(format!(
+            "disallowed external/absolute glTF URI '{uri}'"
+        )));
+    }
+    let rel = Path::new(uri);
+    validate_safe_path(rel)?;
+    let Some(dir) = base_dir else {
+        return Err(BleshyError::security(
+            "external relative glTF URI rejected in memory-only parse mode",
+        ));
+    };
+    let full = dir.join(rel);
+    read_bounded_bytes(&full, budgets)
 }
 
 #[cfg(test)]

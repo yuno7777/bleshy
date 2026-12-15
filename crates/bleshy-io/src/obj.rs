@@ -160,11 +160,45 @@ pub fn parse_obj_str(text: &str, budgets: &ResourceBudgets) -> BleshyResult<Rend
                     });
                     face_verts.push(id);
                 }
-                if face_verts.len() >= 3 {
-                    for i in 1..(face_verts.len() - 1) {
-                        mesh.indices.push(face_verts[0]);
-                        mesh.indices.push(face_verts[i]);
-                        mesh.indices.push(face_verts[i + 1]);
+                if face_verts.len() == 3 {
+                    mesh.indices
+                        .extend_from_slice(&[face_verts[0], face_verts[1], face_verts[2]]);
+                    budgets.check_triangles(mesh.triangle_count())?;
+                } else if face_verts.len() > 3 {
+                    // Project polygon onto Newell normal plane and triangulate with earcutr (handles concave n-gons).
+                    let k = face_verts.len();
+                    let mut normal = Vec3::ZERO;
+                    for i in 0..k {
+                        let p0 = mesh.positions[face_verts[i] as usize];
+                        let p1 = mesh.positions[face_verts[(i + 1) % k] as usize];
+                        normal.x += (p0.y - p1.y) * (p0.z + p1.z);
+                        normal.y += (p0.z - p1.z) * (p0.x + p1.x);
+                        normal.z += (p0.x - p1.x) * (p0.y + p1.y);
+                    }
+                    let n = bleshy_math::normalize_safe(normal, Vec3::Y);
+                    let (u_ax, v_ax) = bleshy_math::orthonormal_basis(n);
+                    let origin = mesh.positions[face_verts[0] as usize];
+                    let mut coords = Vec::with_capacity(k * 2);
+                    for &vi in &face_verts {
+                        let d = mesh.positions[vi as usize] - origin;
+                        coords.push(d.dot(u_ax) as f64);
+                        coords.push(d.dot(v_ax) as f64);
+                    }
+                    match earcutr::earcut(&coords, &[], 2) {
+                        Ok(tris) if tris.len() >= 3 => {
+                            for tri in tris.chunks_exact(3) {
+                                mesh.indices.push(face_verts[tri[0]]);
+                                mesh.indices.push(face_verts[tri[1]]);
+                                mesh.indices.push(face_verts[tri[2]]);
+                            }
+                        }
+                        _ => {
+                            for i in 1..(k - 1) {
+                                mesh.indices.push(face_verts[0]);
+                                mesh.indices.push(face_verts[i]);
+                                mesh.indices.push(face_verts[i + 1]);
+                            }
+                        }
                     }
                     budgets.check_triangles(mesh.triangle_count())?;
                 }

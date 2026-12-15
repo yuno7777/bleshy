@@ -185,6 +185,14 @@ pub struct RenderMetadata {
     pub camera_position: Vec3,
     pub camera_target: Vec3,
     pub render_duration_ms: f64,
+    #[serde(default)]
+    pub cpu_prepare_ms: f64,
+    #[serde(default)]
+    pub gpu_wait_ms: f64,
+    #[serde(default)]
+    pub readback_copy_ms: f64,
+    #[serde(default)]
+    pub png_encode_ms: f64,
     pub triangle_count: usize,
     pub draw_calls: usize,
     pub instance_count: usize,

@@ -16,6 +16,7 @@ members = [
     "crates/bleshy-testkit",
     "crates/bleshy-cli",
 ]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"

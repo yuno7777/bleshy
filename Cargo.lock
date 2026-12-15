@@ -192,6 +192,9 @@ dependencies = [
  "bleshy-render",
  "bleshy-scene",
  "bleshy-texture",
+ "image",
+ "rand",
+ "rand_chacha",
  "serde",
  "serde_json",
 ]
@@ -248,6 +251,7 @@ dependencies = [
  "bleshy-scene",
  "bleshy-texture",
  "bytemuck",
+ "earcutr",
  "gltf",
  "image",
  "serde",

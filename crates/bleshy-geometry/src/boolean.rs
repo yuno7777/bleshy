@@ -87,6 +87,8 @@ pub fn execute_boolean(
 ) -> BleshyResult<(EditableMesh, BooleanReport)> {
     let l_rm = lhs.to_render_mesh();
     let r_rm = rhs.to_render_mesh();
+    l_rm.validate_basic(budgets)?;
+    r_rm.validate_basic(budgets)?;
     let l_stats = l_rm.compute_stats();
     let r_stats = r_rm.compute_stats();
 
@@ -133,35 +135,37 @@ pub fn execute_boolean(
     let polys_a = mesh_to_bsp_polys(&l_rm);
     let polys_b = mesh_to_bsp_polys(&r_rm);
 
-    let mut a = BspNode::build(polys_a, 0);
-    let mut b = BspNode::build(polys_b, 0);
+    let max_polys = budgets.max_triangles.min(250_000);
+    let mut poly_count = polys_a.len() + polys_b.len();
+    let mut a = BspNode::build(polys_a, 0, &mut poly_count, max_polys)?;
+    let mut b = BspNode::build(polys_b, 0, &mut poly_count, max_polys)?;
 
     match op {
         BooleanOp::Union => {
-            a.clip_to(&b);
-            b.clip_to(&a);
+            a.clip_to(&b, &mut poly_count, max_polys)?;
+            b.clip_to(&a, &mut poly_count, max_polys)?;
             b.invert();
-            b.clip_to(&a);
+            b.clip_to(&a, &mut poly_count, max_polys)?;
             b.invert();
-            a.extend_polys(b.all_polygons());
+            a.extend_polys(b.all_polygons(), &mut poly_count, max_polys)?;
         }
         BooleanOp::Difference => {
             a.invert();
-            a.clip_to(&b);
-            b.clip_to(&a);
+            a.clip_to(&b, &mut poly_count, max_polys)?;
+            b.clip_to(&a, &mut poly_count, max_polys)?;
             b.invert();
-            b.clip_to(&a);
+            b.clip_to(&a, &mut poly_count, max_polys)?;
             b.invert();
-            a.extend_polys(b.all_polygons());
+            a.extend_polys(b.all_polygons(), &mut poly_count, max_polys)?;
             a.invert();
         }
         BooleanOp::Intersection => {
             a.invert();
-            b.clip_to(&a);
+            b.clip_to(&a, &mut poly_count, max_polys)?;
             b.invert();
-            a.clip_to(&b);
-            b.clip_to(&a);
-            a.extend_polys(b.all_polygons());
+            a.clip_to(&b, &mut poly_count, max_polys)?;
+            b.clip_to(&a, &mut poly_count, max_polys)?;
+            a.extend_polys(b.all_polygons(), &mut poly_count, max_polys)?;
             a.invert();
         }
     }
@@ -354,36 +358,60 @@ impl BspNode {
         }
     }
 
-    fn build(polygons: Vec<BspPolygon>, depth: usize) -> Self {
+    fn build(
+        polygons: Vec<BspPolygon>,
+        depth: usize,
+        poly_count: &mut usize,
+        max_polys: usize,
+    ) -> BleshyResult<Self> {
         let mut node = Self::empty();
-        node.insert(polygons, depth);
-        node
+        node.insert(polygons, depth, poly_count, max_polys)?;
+        Ok(node)
     }
 
-    fn insert(&mut self, polygons: Vec<BspPolygon>, depth: usize) {
+    fn insert(
+        &mut self,
+        polygons: Vec<BspPolygon>,
+        depth: usize,
+        poly_count: &mut usize,
+        max_polys: usize,
+    ) -> BleshyResult<()> {
         if polygons.is_empty() {
-            return;
+            return Ok(());
+        }
+        if *poly_count > max_polys {
+            return Err(BleshyError::budget_exceeded(
+                format!("BSP boolean split exceeded budget ({max_polys} polygons)"),
+                "simplify operands or use SDF boolean fallback",
+            ));
         }
         if depth >= MAX_BSP_DEPTH {
             self.polygons.extend(polygons);
-            return;
+            return Ok(());
         }
         let plane = *self.plane.get_or_insert(polygons[0].plane);
         let mut front = Vec::new();
         let mut back = Vec::new();
+        let in_len = polygons.len();
+        let pre_coplanar = self.polygons.len();
         for p in polygons {
             plane.split_polygon(p, Some(&mut self.polygons), &mut front, &mut back);
+        }
+        let out_len = (self.polygons.len() - pre_coplanar) + front.len() + back.len();
+        if out_len > in_len {
+            *poly_count += out_len - in_len;
         }
         if !front.is_empty() {
             self.front
                 .get_or_insert_with(|| Box::new(Self::empty()))
-                .insert(front, depth + 1);
+                .insert(front, depth + 1, poly_count, max_polys)?;
         }
         if !back.is_empty() {
             self.back
                 .get_or_insert_with(|| Box::new(Self::empty()))
-                .insert(back, depth + 1);
+                .insert(back, depth + 1, poly_count, max_polys)?;
         }
+        Ok(())
     }
 
     fn invert(&mut self) {
@@ -402,41 +430,69 @@ impl BspNode {
         std::mem::swap(&mut self.front, &mut self.back);
     }
 
-    fn clip_polygons(&self, polygons: Vec<BspPolygon>) -> Vec<BspPolygon> {
+    fn clip_polygons(
+        &self,
+        polygons: Vec<BspPolygon>,
+        poly_count: &mut usize,
+        max_polys: usize,
+    ) -> BleshyResult<Vec<BspPolygon>> {
+        if *poly_count > max_polys {
+            return Err(BleshyError::budget_exceeded(
+                format!("BSP boolean clipping exceeded budget ({max_polys} polygons)"),
+                "simplify operands or use SDF boolean fallback",
+            ));
+        }
         let Some(plane) = self.plane else {
-            return polygons;
+            return Ok(polygons);
         };
         let mut front = Vec::new();
         let mut back = Vec::new();
+        let in_len = polygons.len();
         for p in polygons {
             plane.split_polygon(p, None, &mut front, &mut back);
         }
+        let split_len = front.len() + back.len();
+        if split_len > in_len {
+            *poly_count += split_len - in_len;
+        }
         let mut front_out = if let Some(ref f) = self.front {
-            f.clip_polygons(front)
+            f.clip_polygons(front, poly_count, max_polys)?
         } else {
             front
         };
         let back_out = if let Some(ref b) = self.back {
-            b.clip_polygons(back)
+            b.clip_polygons(back, poly_count, max_polys)?
         } else {
             Vec::new()
         };
         front_out.extend(back_out);
-        front_out
+        Ok(front_out)
     }
 
-    fn clip_to(&mut self, other: &BspNode) {
-        self.polygons = other.clip_polygons(std::mem::take(&mut self.polygons));
+    fn clip_to(
+        &mut self,
+        other: &BspNode,
+        poly_count: &mut usize,
+        max_polys: usize,
+    ) -> BleshyResult<()> {
+        self.polygons =
+            other.clip_polygons(std::mem::take(&mut self.polygons), poly_count, max_polys)?;
         if let Some(ref mut f) = self.front {
-            f.clip_to(other);
+            f.clip_to(other, poly_count, max_polys)?;
         }
         if let Some(ref mut b) = self.back {
-            b.clip_to(other);
+            b.clip_to(other, poly_count, max_polys)?;
         }
+        Ok(())
     }
 
-    fn extend_polys(&mut self, polygons: Vec<BspPolygon>) {
-        self.insert(polygons, 0);
+    fn extend_polys(
+        &mut self,
+        polygons: Vec<BspPolygon>,
+        poly_count: &mut usize,
+        max_polys: usize,
+    ) -> BleshyResult<()> {
+        self.insert(polygons, 0, poly_count, max_polys)
     }
 
     fn all_polygons(&self) -> Vec<BspPolygon> {

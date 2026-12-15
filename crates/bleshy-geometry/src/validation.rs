@@ -301,12 +301,23 @@ pub fn repair_mesh(mesh: &mut RenderMesh, options: &RepairOptions) -> BleshyResu
         };
     }
 
+    // Snapshot per-triangle material slot & region so repairs never erase multi-material assignments.
+    let mut tri_meta: Vec<(u32, String)> = vec![(0, "default".to_string()); initial_tris];
+    for sub in &mesh.submeshes {
+        let start_t = sub.index_offset as usize / 3;
+        let end_t = ((sub.index_offset + sub.index_count) as usize / 3).min(initial_tris);
+        for slot in &mut tri_meta[start_t..end_t] {
+            *slot = (sub.material_slot, sub.region.clone());
+        }
+    }
+
     // Filter degenerate and duplicate faces.
     let vcount = mesh.positions.len();
     let mut kept = Vec::with_capacity(mesh.indices.len());
+    let mut kept_meta: Vec<(u32, String)> = Vec::with_capacity(initial_tris);
     let mut seen: HashSet<[u32; 3]> = HashSet::new();
 
-    for tri in mesh.indices.chunks_exact(3) {
+    for (ti, tri) in mesh.indices.chunks_exact(3).enumerate() {
         let (i0, i1, i2) = (tri[0], tri[1], tri[2]);
         let valid_bounds =
             (i0 as usize) < vcount && (i1 as usize) < vcount && (i2 as usize) < vcount;
@@ -314,6 +325,9 @@ pub fn repair_mesh(mesh: &mut RenderMesh, options: &RepairOptions) -> BleshyResu
             || i0 == i1
             || i1 == i2
             || i2 == i0
+            || !bleshy_math::is_finite_vec3(mesh.positions[i0 as usize])
+            || !bleshy_math::is_finite_vec3(mesh.positions[i1 as usize])
+            || !bleshy_math::is_finite_vec3(mesh.positions[i2 as usize])
             || triangle_area(
                 mesh.positions[i0 as usize],
                 mesh.positions[i1 as usize],
@@ -330,6 +344,12 @@ pub fn repair_mesh(mesh: &mut RenderMesh, options: &RepairOptions) -> BleshyResu
             continue;
         }
         kept.extend_from_slice(&[i0, i1, i2]);
+        kept_meta.push(
+            tri_meta
+                .get(ti)
+                .cloned()
+                .unwrap_or_else(|| (0, "default".to_string())),
+        );
     }
 
     let removed_total = report.degenerate_faces_removed + report.duplicate_faces_removed;
@@ -356,6 +376,9 @@ pub fn repair_mesh(mesh: &mut RenderMesh, options: &RepairOptions) -> BleshyResu
         let (holes, added) = fill_small_boundary_holes(mesh, options.fill_small_holes_max_edges);
         report.holes_filled = holes;
         report.hole_triangles_added = added;
+        for _ in 0..added {
+            kept_meta.push((0, "repaired_hole".to_string()));
+        }
     }
 
     // Compact unreferenced vertices.
@@ -368,7 +391,36 @@ pub fn repair_mesh(mesh: &mut RenderMesh, options: &RepairOptions) -> BleshyResu
         report.normals_recalculated = true;
     }
 
+    // Rebuild contiguous submeshes grouped by preserved (material_slot, region).
+    let mut groups: std::collections::BTreeMap<(u32, String), Vec<[u32; 3]>> =
+        std::collections::BTreeMap::new();
+    for (ti, tri) in mesh.indices.chunks_exact(3).enumerate() {
+        let key = kept_meta
+            .get(ti)
+            .cloned()
+            .unwrap_or_else(|| (0, "default".to_string()));
+        groups
+            .entry(key)
+            .or_default()
+            .push([tri[0], tri[1], tri[2]]);
+    }
+    mesh.indices.clear();
     mesh.submeshes.clear();
+    for ((mat_slot, region), group) in groups {
+        let offset = mesh.indices.len() as u32;
+        for tri in group {
+            mesh.indices.extend_from_slice(&tri);
+        }
+        let count = mesh.indices.len() as u32 - offset;
+        if count > 0 {
+            mesh.submeshes.push(bleshy_mesh::Submesh {
+                index_offset: offset,
+                index_count: count,
+                material_slot: mat_slot,
+                region,
+            });
+        }
+    }
     mesh.ensure_consistent_attributes();
     mesh.revision = mesh.revision.next();
     Ok(report)
@@ -421,12 +473,31 @@ fn count_connected_components(mesh: &RenderMesh) -> usize {
     if tcount == 0 {
         return 0;
     }
-    let mut vert_tris: Vec<Vec<usize>> = vec![Vec::new(); mesh.positions.len()];
+    // Weld coincident positions (e.g., flat-shaded split normals) before computing connected shells.
+    let mut pos_keys: HashMap<[i64; 3], usize> = HashMap::with_capacity(mesh.positions.len());
+    let vert_pid: Vec<usize> = mesh
+        .positions
+        .iter()
+        .map(|p| {
+            let key = if is_finite_vec3(*p) {
+                [
+                    (p.x * 1e4).round() as i64,
+                    (p.y * 1e4).round() as i64,
+                    (p.z * 1e4).round() as i64,
+                ]
+            } else {
+                [i64::MIN, i64::MIN, pos_keys.len() as i64]
+            };
+            let next_id = pos_keys.len();
+            *pos_keys.entry(key).or_insert(next_id)
+        })
+        .collect();
+    let mut vert_tris: Vec<Vec<usize>> = vec![Vec::new(); pos_keys.len()];
     for t in 0..tcount {
         for k in 0..3 {
             let v = mesh.indices[t * 3 + k] as usize;
-            if v < vert_tris.len() {
-                vert_tris[v].push(t);
+            if v < vert_pid.len() {
+                vert_tris[vert_pid[v]].push(t);
             }
         }
     }
@@ -443,8 +514,8 @@ fn count_connected_components(mesh: &RenderMesh) -> usize {
         while let Some(t) = q.pop_front() {
             for k in 0..3 {
                 let v = mesh.indices[t * 3 + k] as usize;
-                if v < vert_tris.len() {
-                    for &nt in &vert_tris[v] {
+                if v < vert_pid.len() {
+                    for &nt in &vert_tris[vert_pid[v]] {
                         if !visited[nt] {
                             visited[nt] = true;
                             q.push_back(nt);
@@ -507,10 +578,18 @@ fn fix_consistent_winding(indices: &mut [u32]) -> usize {
 
 fn fill_small_boundary_holes(mesh: &mut RenderMesh, max_edges: usize) -> (usize, usize) {
     let mut dir_counts: HashMap<(u32, u32), usize> = HashMap::new();
+    let mut existing_tris: HashSet<[u32; 3]> = HashSet::new();
     for tri in mesh.indices.chunks_exact(3) {
+        let mut s = [tri[0], tri[1], tri[2]];
+        s.sort_unstable();
+        existing_tris.insert(s);
         for (u, v) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
             *dir_counts.entry((u, v)).or_insert(0) += 1;
         }
+    }
+    // Skip filling tiny standalone 1-2 triangle open sheets so we don't duplicate them into zero-volume pillows.
+    if existing_tris.len() < 3 {
+        return (0, 0);
     }
     let mut next_boundary: HashMap<u32, u32> = HashMap::new();
     for (&(u, v), &c) in &dir_counts {
@@ -547,6 +626,13 @@ fn fill_small_boundary_holes(mesh: &mut RenderMesh, max_edges: usize) -> (usize,
             }
         }
         if closed && loop_verts.len() <= max_edges {
+            if loop_verts.len() == 3 {
+                let mut s = [loop_verts[0], loop_verts[1], loop_verts[2]];
+                s.sort_unstable();
+                if existing_tris.contains(&s) {
+                    continue;
+                }
+            }
             let centroid: bleshy_math::Vec3 = loop_verts
                 .iter()
                 .map(|&vi| mesh.positions[vi as usize])

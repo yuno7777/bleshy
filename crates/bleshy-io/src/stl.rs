@@ -41,13 +41,19 @@ pub fn export_stl_binary(mesh: &RenderMesh, path: &Path) -> BleshyResult<()> {
 /// Import binary or ASCII STL with upfront triangle-count and finiteness validation.
 pub fn import_stl(path: &Path, budgets: &ResourceBudgets) -> BleshyResult<RenderMesh> {
     let bytes = read_bounded_bytes(path, budgets)?;
+    import_stl_from_bytes(&bytes, budgets)
+}
+
+/// Parse an in-memory binary or ASCII STL slice enforcing `ResourceBudgets`.
+pub fn import_stl_from_bytes(bytes: &[u8], budgets: &ResourceBudgets) -> BleshyResult<RenderMesh> {
+    budgets.check_file_size(bytes.len())?;
     if bytes.len() >= 84 {
         let tri_count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
         if 84usize.saturating_add(tri_count.saturating_mul(50)) == bytes.len() {
-            return parse_stl_binary(&bytes, tri_count, budgets);
+            return parse_stl_binary(bytes, tri_count, budgets);
         }
     }
-    let text = std::str::from_utf8(&bytes)
+    let text = std::str::from_utf8(bytes)
         .map_err(|_| BleshyError::new(ErrorCode::SerializationError, "malformed STL file"))?;
     parse_stl_ascii(text, budgets)
 }
@@ -58,11 +64,12 @@ fn parse_stl_binary(
     budgets: &ResourceBudgets,
 ) -> BleshyResult<RenderMesh> {
     budgets.check_triangles(tri_count)?;
-    budgets.check_vertices(tri_count.saturating_mul(3))?;
     let mut mesh = RenderMesh::empty();
-    mesh.positions.reserve(tri_count * 3);
-    mesh.normals.reserve(tri_count * 3);
-    mesh.indices.reserve(tri_count * 3);
+    mesh.positions
+        .reserve(tri_count.saturating_mul(3).min(budgets.max_vertices));
+    mesh.normals
+        .reserve(tri_count.saturating_mul(3).min(budgets.max_vertices));
+    mesh.indices.reserve(tri_count.saturating_mul(3));
 
     let read_vec = |off: usize| -> BleshyResult<Vec3> {
         let x = f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
@@ -90,11 +97,18 @@ fn parse_stl_binary(
         mesh.indices.extend_from_slice(&[idx, idx + 1, idx + 2]);
     }
     mesh.deduplicate_vertices(1e-6);
+    budgets.check_vertices(mesh.vertex_count())?;
     mesh.ensure_consistent_attributes();
     Ok(mesh)
 }
 
 fn parse_stl_ascii(text: &str, budgets: &ResourceBudgets) -> BleshyResult<RenderMesh> {
+    if text.contains('\0') || !text.trim_start().starts_with("solid") {
+        return Err(BleshyError::new(
+            ErrorCode::SerializationError,
+            "malformed STL: not valid binary size and missing ASCII 'solid' header",
+        ));
+    }
     let mut mesh = RenderMesh::empty();
     let mut tri_buf = Vec::with_capacity(3);
     for line in text.lines() {
@@ -133,6 +147,7 @@ fn parse_stl_ascii(text: &str, budgets: &ResourceBudgets) -> BleshyResult<Render
         }
     }
     mesh.deduplicate_vertices(1e-6);
+    budgets.check_vertices(mesh.vertex_count())?;
     mesh.ensure_consistent_attributes();
     Ok(mesh)
 }

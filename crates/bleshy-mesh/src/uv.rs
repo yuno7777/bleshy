@@ -371,7 +371,7 @@ fn pack_uv_vertex_groups(
 
     // Grow atlas_side until shelf layout fits cleanly inside [0, 1]^2 with padding.
     let mut placements: Vec<(usize, Vec2, bool)> = Vec::with_capacity(boxes.len());
-    for _ in 0..16 {
+    for _ in 0..48 {
         placements.clear();
         let scale = (1.0 - pad * 2.0) / atlas_side;
         let mut cursor_x = pad;
@@ -387,7 +387,7 @@ fn pack_uv_vertex_groups(
                 cursor_y += shelf_h + pad;
                 shelf_h = 0.0;
             }
-            if cursor_y + ph + pad > 1.0 {
+            if cursor_x + pw + pad > 1.0 || cursor_y + ph + pad > 1.0 {
                 fits = false;
                 break;
             }
@@ -436,7 +436,7 @@ fn pack_uv_vertex_groups(
                 overlapping_triangle_pairs: overlaps,
             };
         }
-        atlas_side *= 1.15;
+        atlas_side *= 1.25;
     }
 
     AtlasPackReport {
@@ -449,77 +449,139 @@ fn pack_uv_vertex_groups(
     }
 }
 
-/// Detect UV-space overlapping triangle pairs (excluding triangles sharing a vertex).
+/// Detect UV-space overlapping triangle pairs using a 2D spatial grid (`O(T)` average)
+/// with exact 2D segment-crossing and interior-point tests (excluding triangles sharing a vertex).
 #[must_use]
 pub fn detect_uv_overlaps(mesh: &RenderMesh, max_report: usize) -> usize {
     let tcount = mesh.triangle_count();
-    if tcount < 2 || mesh.uvs.len() != mesh.positions.len() {
+    if tcount < 2 || max_report == 0 || mesh.uvs.len() != mesh.positions.len() {
         return 0;
     }
-    let bbs: Vec<(Vec2, Vec2)> = (0..tcount)
-        .map(|t| {
-            let u0 = mesh.uvs[mesh.indices[t * 3] as usize];
-            let u1 = mesh.uvs[mesh.indices[t * 3 + 1] as usize];
-            let u2 = mesh.uvs[mesh.indices[t * 3 + 2] as usize];
-            (u0.min(u1).min(u2), u0.max(u1).max(u2))
-        })
-        .collect();
+    const GRID: usize = 64;
+    let mut bbs: Vec<(Vec2, Vec2)> = Vec::with_capacity(tcount);
+    let mut uv_min = Vec2::splat(f32::INFINITY);
+    let mut uv_max = Vec2::splat(f32::NEG_INFINITY);
 
-    let mut count = 0usize;
-    for i in 0..tcount {
-        if count >= max_report {
-            break;
+    for t in 0..tcount {
+        let u0 = mesh.uvs[mesh.indices[t * 3] as usize];
+        let u1 = mesh.uvs[mesh.indices[t * 3 + 1] as usize];
+        let u2 = mesh.uvs[mesh.indices[t * 3 + 2] as usize];
+        let lo = u0.min(u1).min(u2);
+        let hi = u0.max(u1).max(u2);
+        uv_min = uv_min.min(lo);
+        uv_max = uv_max.max(hi);
+        bbs.push((lo, hi));
+    }
+    let span = (uv_max - uv_min).max(Vec2::splat(1e-4));
+    let mut cells: Vec<Vec<usize>> = vec![Vec::new(); GRID * GRID];
+
+    for (t, &(lo, hi)) in bbs.iter().enumerate() {
+        let x0 = (((lo.x - uv_min.x) / span.x * GRID as f32).floor() as isize)
+            .clamp(0, GRID as isize - 1) as usize;
+        let x1 = (((hi.x - uv_min.x) / span.x * GRID as f32).floor() as isize)
+            .clamp(0, GRID as isize - 1) as usize;
+        let y0 = (((lo.y - uv_min.y) / span.y * GRID as f32).floor() as isize)
+            .clamp(0, GRID as isize - 1) as usize;
+        let y1 = (((hi.y - uv_min.y) / span.y * GRID as f32).floor() as isize)
+            .clamp(0, GRID as isize - 1) as usize;
+        for gy in y0..=y1 {
+            for gx in x0..=x1 {
+                cells[gy * GRID + gx].push(t);
+            }
         }
-        let a0 = mesh.indices[i * 3];
-        let a1 = mesh.indices[i * 3 + 1];
-        let a2 = mesh.indices[i * 3 + 2];
-        let (min_a, max_a) = bbs[i];
-        let ua = [
-            mesh.uvs[a0 as usize],
-            mesh.uvs[a1 as usize],
-            mesh.uvs[a2 as usize],
-        ];
-        for j in (i + 1)..tcount {
-            let (min_b, max_b) = bbs[j];
-            if max_a.x <= min_b.x + 1e-5
-                || min_a.x >= max_b.x - 1e-5
-                || max_a.y <= min_b.y + 1e-5
-                || min_a.y >= max_b.y - 1e-5
-            {
-                continue;
-            }
-            let b0 = mesh.indices[j * 3];
-            let b1 = mesh.indices[j * 3 + 1];
-            let b2 = mesh.indices[j * 3 + 2];
-            if a0 == b0
-                || a0 == b1
-                || a0 == b2
-                || a1 == b0
-                || a1 == b1
-                || a1 == b2
-                || a2 == b0
-                || a2 == b1
-                || a2 == b2
-            {
-                continue;
-            }
-            let ub = [
-                mesh.uvs[b0 as usize],
-                mesh.uvs[b1 as usize],
-                mesh.uvs[b2 as usize],
+    }
+
+    let mut seen_pairs: std::collections::HashSet<(usize, usize)> =
+        std::collections::HashSet::new();
+    let mut count = 0usize;
+
+    'cells: for cell in &cells {
+        if cell.len() < 2 {
+            continue;
+        }
+        // Cap per-cell comparisons on degenerate UV piles where all UVs collapse to (0,0).
+        let cap = cell.len().min(96);
+        for a_idx in 0..cap {
+            let i = cell[a_idx];
+            let a0 = mesh.indices[i * 3];
+            let a1 = mesh.indices[i * 3 + 1];
+            let a2 = mesh.indices[i * 3 + 2];
+            let (min_a, max_a) = bbs[i];
+            let ua = [
+                mesh.uvs[a0 as usize],
+                mesh.uvs[a1 as usize],
+                mesh.uvs[a2 as usize],
             ];
-            let ca = (ua[0] + ua[1] + ua[2]) / 3.0;
-            let cb = (ub[0] + ub[1] + ub[2]) / 3.0;
-            if point_in_tri_2d(ca, ub[0], ub[1], ub[2]) || point_in_tri_2d(cb, ua[0], ua[1], ua[2])
-            {
-                count += 1;
-                if count >= max_report {
-                    break;
+            for &j in &cell[(a_idx + 1)..cap] {
+                let pair = if i < j { (i, j) } else { (j, i) };
+                if !seen_pairs.insert(pair) {
+                    continue;
+                }
+                let (min_b, max_b) = bbs[j];
+                if max_a.x <= min_b.x + 1e-5
+                    || min_a.x >= max_b.x - 1e-5
+                    || max_a.y <= min_b.y + 1e-5
+                    || min_a.y >= max_b.y - 1e-5
+                {
+                    continue;
+                }
+                let b0 = mesh.indices[j * 3];
+                let b1 = mesh.indices[j * 3 + 1];
+                let b2 = mesh.indices[j * 3 + 2];
+                if a0 == b0
+                    || a0 == b1
+                    || a0 == b2
+                    || a1 == b0
+                    || a1 == b1
+                    || a1 == b2
+                    || a2 == b0
+                    || a2 == b1
+                    || a2 == b2
+                {
+                    continue;
+                }
+                let ub = [
+                    mesh.uvs[b0 as usize],
+                    mesh.uvs[b1 as usize],
+                    mesh.uvs[b2 as usize],
+                ];
+                if triangles_overlap_2d(ua, ub) {
+                    count += 1;
+                    if count >= max_report {
+                        break 'cells;
+                    }
                 }
             }
         }
     }
     count
+}
+
+fn triangles_overlap_2d(a: [Vec2; 3], b: [Vec2; 3]) -> bool {
+    let ca = (a[0] + a[1] + a[2]) / 3.0;
+    let cb = (b[0] + b[1] + b[2]) / 3.0;
+    if point_in_tri_2d(ca, b[0], b[1], b[2]) || point_in_tri_2d(cb, a[0], a[1], a[2]) {
+        return true;
+    }
+    for i in 0..3 {
+        for j in 0..3 {
+            if segments_strictly_intersect_2d(a[i], a[(i + 1) % 3], b[j], b[(j + 1) % 3]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn segments_strictly_intersect_2d(p1: Vec2, p2: Vec2, q1: Vec2, q2: Vec2) -> bool {
+    let orient = |a: Vec2, b: Vec2, c: Vec2| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let o1 = orient(p1, p2, q1);
+    let o2 = orient(p1, p2, q2);
+    let o3 = orient(q1, q2, p1);
+    let o4 = orient(q1, q2, p2);
+    const EPS: f32 = 1e-6;
+    ((o1 > EPS && o2 < -EPS) || (o1 < -EPS && o2 > EPS))
+        && ((o3 > EPS && o4 < -EPS) || (o3 < -EPS && o4 > EPS))
 }
 
 fn point_in_tri_2d(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {

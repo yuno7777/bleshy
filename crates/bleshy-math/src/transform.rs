@@ -79,6 +79,12 @@ impl Transform {
                 "transform scale contains non-finite values",
             ));
         }
+        if self.is_singular() {
+            return Err(BleshyError::invalid_param(
+                "scale",
+                format!("transform has singular near-zero scale {:?}", self.scale),
+            ));
+        }
         let q = self.rotation;
         if !q.x.is_finite() || !q.y.is_finite() || !q.z.is_finite() || !q.w.is_finite() {
             return Err(BleshyError::invalid_param(

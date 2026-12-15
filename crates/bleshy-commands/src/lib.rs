@@ -28,10 +28,11 @@ use bleshy_mesh::{
     unwrap_angle_charts,
 };
 use bleshy_render::{BackgroundMode, HeadlessRenderer, RenderConfig, RenderPassKind};
-use bleshy_scene::{InspectionView, LightingPreset, MeshAsset, Scene, SceneHistory};
+use bleshy_scene::{InspectionView, Light, LightingPreset, MeshAsset, Scene, SceneHistory};
 use bleshy_texture::{
-    BakeOptions, ProceduralTextureKind, ProceduralTextureSpec, bake_material_maps,
-    generate_procedural_texture, height_to_normal_texture,
+    BakeOptions, ProceduralTextureKind, ProceduralTextureSpec, bake_ambient_occlusion,
+    bake_high_to_low_normal, bake_material_maps, generate_procedural_texture,
+    height_to_normal_texture,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -75,6 +76,14 @@ pub enum Command {
     TransformObject {
         object_id: ObjectId,
         transform: Transform,
+    },
+    SetParent {
+        object_id: ObjectId,
+        parent_id: Option<ObjectId>,
+    },
+    SetInstances {
+        object_id: ObjectId,
+        transforms: Vec<Transform>,
     },
     DeleteObject {
         object_id: ObjectId,
@@ -202,6 +211,21 @@ pub enum Command {
         #[serde(default = "default_tex_res")]
         resolution: u32,
     },
+    BakeHighToLowNormal {
+        low_object_id: ObjectId,
+        high_object_id: ObjectId,
+        material_id: MaterialId,
+        #[serde(default = "default_tex_res")]
+        resolution: u32,
+    },
+    BakeAmbientOcclusion {
+        object_id: ObjectId,
+        material_id: MaterialId,
+        #[serde(default = "default_tex_res")]
+        resolution: u32,
+        #[serde(default = "default_ao_samples")]
+        samples: u32,
+    },
     InspectMaterial {
         material_id: MaterialId,
     },
@@ -224,6 +248,9 @@ pub enum Command {
     },
     SetLightingPreset {
         preset: LightingPreset,
+    },
+    AddLight {
+        light: Light,
     },
     RenderView {
         output_path: PathBuf,
@@ -272,6 +299,9 @@ pub enum Command {
         label: String,
     },
     RestoreCheckpoint {
+        checkpoint_id: CheckpointId,
+    },
+    DeleteCheckpoint {
         checkpoint_id: CheckpointId,
     },
     ListHistory,
@@ -324,6 +354,9 @@ fn default_margin() -> f32 {
 }
 fn default_palette_k() -> usize {
     3
+}
+fn default_ao_samples() -> u32 {
+    24
 }
 
 /// Compact machine-readable envelope returned for every executed `Command`.
@@ -399,9 +432,11 @@ impl CommandEngine {
                 | Command::RepairMesh { .. }
         );
         let t0 = Instant::now();
+        let mem_before = scene_approx_memory_bytes(&self.scene) as i64;
 
         let res = self.dispatch(cmd);
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let mem_delta = scene_approx_memory_bytes(&self.scene) as i64 - mem_before;
 
         let resp = match res {
             Ok((summary, data, warnings, tris)) => CommandResponse {
@@ -414,7 +449,7 @@ impl CommandEngine {
                 error: None,
                 metrics: ExecutionMetrics {
                     duration_ms: elapsed_ms,
-                    memory_delta_bytes: 0,
+                    memory_delta_bytes: mem_delta,
                     triangles_processed: tris,
                 },
             },
@@ -428,7 +463,7 @@ impl CommandEngine {
                 error: Some(err),
                 metrics: ExecutionMetrics {
                     duration_ms: elapsed_ms,
-                    memory_delta_bytes: 0,
+                    memory_delta_bytes: mem_delta,
                     triangles_processed: None,
                 },
             },
@@ -614,6 +649,42 @@ impl CommandEngine {
                     None,
                 ))
             }
+            Command::SetParent {
+                object_id,
+                parent_id,
+            } => {
+                self.history.record_snapshot("set_parent", &self.scene);
+                self.scene.set_parent(object_id, parent_id, &self.budgets)?;
+                Ok((
+                    format!("Updated parent of {}", object_id.short()),
+                    json!({ "object_id": object_id, "parent_id": parent_id }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::SetInstances {
+                object_id,
+                transforms,
+            } => {
+                for tf in &transforms {
+                    tf.validate()?;
+                }
+                self.history.record_snapshot("set_instances", &self.scene);
+                let count = transforms.len();
+                let obj = self
+                    .scene
+                    .objects
+                    .get_mut(&object_id)
+                    .ok_or_else(|| BleshyError::not_found("object", object_id))?;
+                obj.instances = transforms;
+                self.scene.revision = self.scene.revision.next();
+                Ok((
+                    format!("Set {count} instances on {}", object_id.short()),
+                    json!({ "object_id": object_id, "instance_count": count }),
+                    vec![],
+                    None,
+                ))
+            }
             Command::DeleteObject { object_id } => {
                 self.history.record_snapshot("delete_object", &self.scene);
                 self.scene.delete_object(object_id)?;
@@ -667,6 +738,7 @@ impl CommandEngine {
                 obj.mesh = Some(new_mid);
                 obj.modifiers = bleshy_geometry::ModifierStack::new();
                 obj.evaluated_mesh = None;
+                obj.evaluated_mesh_key = None;
                 Ok((
                     format!("Applied modifier stack permanently ({tris} tris)"),
                     json!({ "object_id": object_id, "mesh_id": new_mid, "triangles": tris }),
@@ -777,6 +849,7 @@ impl CommandEngine {
                 obj.mesh = Some(new_mid);
                 obj.modifiers = bleshy_geometry::ModifierStack::new();
                 obj.evaluated_mesh = None;
+                obj.evaluated_mesh_key = None;
                 Ok((
                     format!(
                         "Decimated {} -> {} tris",
@@ -1108,10 +1181,14 @@ impl CommandEngine {
 
                 self.history
                     .record_snapshot("apply_procedural_texture", &self.scene);
-                let bc_id = self.scene.add_texture(color_tex);
-                let nm_id = normal_tex.map(|nt| self.scene.add_texture(nt));
+                let bc_id = self.scene.add_texture_checked(color_tex, &self.budgets)?;
+                let nm_id = match normal_tex {
+                    Some(nt) => Some(self.scene.add_texture_checked(nt, &self.budgets)?),
+                    None => None,
+                };
                 let mat = self.scene.materials.get_definition_mut(material_id)?;
                 mat.textures.base_color = Some(bc_id);
+                mat.base_color = LinearColor::WHITE;
                 if let Some(nid) = nm_id {
                     mat.textures.normal = Some(nid);
                 }
@@ -1145,10 +1222,20 @@ impl CommandEngine {
                     bake_material_maps(&rm, &mat, &opts, &self.budgets, &CancellationToken::new())?;
                 let rep = baked.report.clone();
                 self.history.record_snapshot("bake_material", &self.scene);
-                let bc_id = self.scene.add_texture(baked.base_color);
-                let mr_id = self.scene.add_texture(baked.metallic_roughness);
-                let nm_id = self.scene.add_texture(baked.normal);
+                let bc_id = self
+                    .scene
+                    .add_texture_checked(baked.base_color, &self.budgets)?;
+                let mr_id = self
+                    .scene
+                    .add_texture_checked(baked.metallic_roughness, &self.budgets)?;
+                let nm_id = self
+                    .scene
+                    .add_texture_checked(baked.normal, &self.budgets)?;
                 let mdef = self.scene.materials.get_definition_mut(material_id)?;
+                // Neutralize scalar multipliers so baked PBR textures are not double-multiplied in shader.
+                mdef.base_color = LinearColor::WHITE;
+                mdef.metallic = 1.0;
+                mdef.roughness = 1.0;
                 mdef.textures.base_color = Some(bc_id);
                 mdef.textures.metallic_roughness = Some(mr_id);
                 mdef.textures.normal = Some(nm_id);
@@ -1161,6 +1248,82 @@ impl CommandEngine {
                     json!({ "material_id": material_id, "base_color": bc_id, "metallic_roughness": mr_id, "normal": nm_id, "report": rep }),
                     vec![],
                     None,
+                ))
+            }
+            Command::BakeHighToLowNormal {
+                low_object_id,
+                high_object_id,
+                material_id,
+                resolution,
+            } => {
+                let low_rm = self
+                    .scene
+                    .resolve_object_render_mesh(low_object_id, &self.budgets)?
+                    .ok_or_else(|| {
+                        BleshyError::new(ErrorCode::NotFound, "low object has no mesh")
+                    })?;
+                let high_rm = self
+                    .scene
+                    .resolve_object_render_mesh(high_object_id, &self.budgets)?
+                    .ok_or_else(|| {
+                        BleshyError::new(ErrorCode::NotFound, "high object has no mesh")
+                    })?;
+                let opts = BakeOptions {
+                    width: resolution,
+                    height: resolution,
+                    ..Default::default()
+                };
+                let (nm_tex, rep) = bake_high_to_low_normal(
+                    &low_rm,
+                    &high_rm,
+                    &opts,
+                    &self.budgets,
+                    &CancellationToken::new(),
+                )?;
+                self.history
+                    .record_snapshot("bake_high_to_low", &self.scene);
+                let nm_id = self.scene.add_texture_checked(nm_tex, &self.budgets)?;
+                let mdef = self.scene.materials.get_definition_mut(material_id)?;
+                mdef.textures.normal = Some(nm_id);
+                mdef.revision = mdef.revision.next();
+                Ok((
+                    format!(
+                        "Baked {resolution}x{resolution} tangent normal map (missed={})",
+                        rep.missed_rays
+                    ),
+                    json!({ "material_id": material_id, "normal": nm_id, "report": rep }),
+                    vec![],
+                    Some(low_rm.triangle_count()),
+                ))
+            }
+            Command::BakeAmbientOcclusion {
+                object_id,
+                material_id,
+                resolution,
+                samples,
+            } => {
+                let rm = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?
+                    .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
+                let opts = BakeOptions {
+                    width: resolution,
+                    height: resolution,
+                    ao_samples: samples,
+                    ..Default::default()
+                };
+                let (ao_tex, rep) =
+                    bake_ambient_occlusion(&rm, &opts, &self.budgets, &CancellationToken::new())?;
+                self.history.record_snapshot("bake_ao", &self.scene);
+                let ao_id = self.scene.add_texture_checked(ao_tex, &self.budgets)?;
+                let mdef = self.scene.materials.get_definition_mut(material_id)?;
+                mdef.textures.occlusion = Some(ao_id);
+                mdef.revision = mdef.revision.next();
+                Ok((
+                    format!("Baked {resolution}x{resolution} AO map ({samples} spp)"),
+                    json!({ "material_id": material_id, "occlusion": ao_id, "report": rep }),
+                    vec![],
+                    Some(rm.triangle_count()),
                 ))
             }
             Command::InspectMaterial { material_id } => {
@@ -1242,6 +1405,18 @@ impl CommandEngine {
                 Ok((
                     format!("Applied lighting preset {preset:?}"),
                     json!({ "preset": preset, "light_count": self.scene.lights.len() }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::AddLight { light } => {
+                self.history.record_snapshot("add_light", &self.scene);
+                let name = light.name.clone();
+                self.scene.lights.push(light);
+                self.scene.revision = self.scene.revision.next();
+                Ok((
+                    format!("Added light '{name}' (total {})", self.scene.lights.len()),
+                    json!({ "light_count": self.scene.lights.len() }),
                     vec![],
                     None,
                 ))
@@ -1425,6 +1600,15 @@ impl CommandEngine {
                     None,
                 ))
             }
+            Command::DeleteCheckpoint { checkpoint_id } => {
+                let label = self.history.delete_checkpoint(checkpoint_id)?;
+                Ok((
+                    format!("Deleted checkpoint '{label}'"),
+                    json!({ "checkpoint_id": checkpoint_id, "remaining": self.history.checkpoint_count() }),
+                    vec![],
+                    None,
+                ))
+            }
             Command::ListHistory => {
                 let entries = self.history.entries();
                 Ok((
@@ -1565,6 +1749,7 @@ impl CommandEngine {
         let obj = self.scene.objects.get_mut(&object_id).unwrap();
         obj.mesh = Some(mid);
         obj.evaluated_mesh = None;
+        obj.evaluated_mesh_key = None;
         Ok(tris)
     }
 
@@ -1580,6 +1765,12 @@ impl CommandEngine {
         obj.mesh = Some(mid);
         obj.modifiers = bleshy_geometry::ModifierStack::new();
         obj.evaluated_mesh = None;
+        obj.evaluated_mesh_key = None;
         Ok(())
     }
+}
+
+fn scene_approx_memory_bytes(scene: &Scene) -> usize {
+    let mesh_bytes: usize = scene.meshes.values().map(|a| a.render.memory_bytes()).sum();
+    mesh_bytes + scene.total_texture_bytes()
 }

@@ -14,6 +14,6 @@ pub use color_analysis::{
 pub use telemetry::AgentTelemetry;
 pub use visual::{
     Bbox2D, ImageStats, VisualCompareReport, VisualRegressionThresholds, assert_visual_regression,
-    compare_images, compute_mask_iou, crop_image, extract_silhouette_mask, load_rgba_image,
-    resize_image, save_difference_heatmap,
+    compare_images, compare_images_with_masks, compute_mask_iou, crop_image,
+    extract_silhouette_mask, load_rgba_image, resize_image, save_difference_heatmap,
 };

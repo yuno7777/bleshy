@@ -1,0 +1,137 @@
+//! Security, untrusted-input, hierarchy, and format fidelity tests for `bleshy-io`
+//! (regression coverage for AUD-01, AUD-02, concave OBJ earcutr, and malformed STL).
+
+use bleshy_core::{ColorSpace, ErrorCode, ResourceBudgets, TextureRole};
+use bleshy_geometry::primitives::{PrimitiveOptions, PrimitiveSpec, generate_primitive};
+use bleshy_io::{
+    export_glb, import_gltf_from_bytes, import_gltf_or_glb, import_stl_from_bytes,
+    load_native_scene_from_bytes, parse_obj_str,
+};
+use bleshy_material::MaterialDefinition;
+use bleshy_math::{Transform, Vec3};
+use bleshy_scene::{MeshAsset, Scene};
+use bleshy_texture::Texture;
+
+#[test]
+fn gltf_rejects_external_traversal_and_remote_uris() {
+    let budgets = ResourceBudgets::default();
+    let traversal_gltf = br#"{
+        "asset": { "version": "2.0" },
+        "buffers": [{ "uri": "../../../../etc/passwd", "byteLength": 16 }]
+    }"#;
+    let err = import_gltf_from_bytes(traversal_gltf, None, "bad", &budgets).unwrap_err();
+    assert_eq!(err.code, ErrorCode::SecurityViolation);
+
+    let remote_gltf = br#"{
+        "asset": { "version": "2.0" },
+        "buffers": [{ "uri": "https://evil.example/payload.bin", "byteLength": 16 }]
+    }"#;
+    let err2 = import_gltf_from_bytes(remote_gltf, None, "bad_remote", &budgets).unwrap_err();
+    assert_eq!(err2.code, ErrorCode::SecurityViolation);
+}
+
+#[test]
+fn native_scene_rejects_deserialized_hierarchy_cycle_and_oob_editable_indices() {
+    let budgets = ResourceBudgets::default();
+    let mut scene = Scene::new("cycle_test");
+    let a = scene
+        .create_object("a", None, Transform::IDENTITY, None, &budgets)
+        .unwrap();
+    let b = scene
+        .create_object("b", None, Transform::IDENTITY, Some(a), &budgets)
+        .unwrap();
+    // Forge a cycle directly in serialized JSON (bypassing `set_parent`).
+    scene.objects.get_mut(&a).unwrap().parent = Some(b);
+    let bytes = serde_json::to_vec(&scene).unwrap();
+    let err = load_native_scene_from_bytes(&bytes, &budgets).unwrap_err();
+    assert_eq!(err.code, ErrorCode::HierarchyCycle);
+
+    // Forge out-of-bounds EditableMesh face index.
+    let mut scene2 = Scene::new("oob_test");
+    let mut em = bleshy_mesh::EditableMesh::empty();
+    em.add_vertex(bleshy_mesh::EditVertex::new(Vec3::ZERO));
+    em.add_face(bleshy_mesh::EditFace::new(vec![0, 1, 99]));
+    scene2.add_mesh(MeshAsset {
+        id: bleshy_core::MeshId::new(),
+        name: "bad".into(),
+        editable: Some(std::sync::Arc::new(em)),
+        render: std::sync::Arc::new(bleshy_mesh::RenderMesh::empty()),
+        revision: bleshy_core::RevisionId::ZERO,
+    });
+    let bytes2 = serde_json::to_vec(&scene2).unwrap();
+    let err2 = load_native_scene_from_bytes(&bytes2, &budgets).unwrap_err();
+    assert_eq!(err2.code, ErrorCode::InvalidGeometry);
+}
+
+#[test]
+fn glb_roundtrip_preserves_linear_normal_map_role() {
+    let budgets = ResourceBudgets::default();
+    let mut scene = Scene::new("norm_roundtrip");
+    let em = generate_primitive(
+        &PrimitiveSpec::Cube { size: 1.0 },
+        &PrimitiveOptions::default(),
+        &budgets,
+    )
+    .unwrap();
+    let mid = scene.add_mesh(MeshAsset::from_editable("cube", em));
+    let oid = scene
+        .create_object("cube", Some(mid), Transform::IDENTITY, None, &budgets)
+        .unwrap();
+    let nm = Texture::new_rgba8(
+        "normal_test",
+        TextureRole::Normal,
+        4,
+        4,
+        [128, 128, 255, 255].repeat(16),
+        &budgets,
+    )
+    .unwrap();
+    let nm_id = scene.add_texture(nm);
+    let mut mat = MaterialDefinition::new("with_normal");
+    mat.textures.normal = Some(nm_id);
+    let mat_id = scene.materials.insert_definition(mat);
+    scene.assign_material(oid, 0, mat_id).unwrap();
+
+    let path = std::env::temp_dir().join("bleshy_normal_role_test.glb");
+    export_glb(&mut scene, &path).unwrap();
+    let re = import_gltf_or_glb(&path, &budgets).unwrap();
+    assert_eq!(re.textures.len(), 1);
+    let tex = re.textures.values().next().unwrap();
+    assert_eq!(tex.role, TextureRole::Normal);
+    assert_eq!(tex.color_space, ColorSpace::Linear);
+}
+
+#[test]
+fn obj_concave_ngon_uses_earcutr_without_overshoot() {
+    let budgets = ResourceBudgets::default();
+    // L-shaped concave 6-gon in XY plane: area = 3.0 (not 4.0!).
+    let obj = "\
+v 0 0 0
+v 2 0 0
+v 2 1 0
+v 1 1 0
+v 1 2 0
+v 0 2 0
+f 1 2 3 4 5 6
+";
+    let rm = parse_obj_str(obj, &budgets).unwrap();
+    assert_eq!(rm.triangle_count(), 4);
+    let area = rm.compute_stats().surface_area;
+    assert!(
+        (area - 3.0).abs() < 1e-4,
+        "concave L-shape area must be 3.0, got {area}"
+    );
+}
+
+#[test]
+fn stl_rejects_malformed_and_nan_inputs_cleanly() {
+    let budgets = ResourceBudgets::default();
+    // Bogus huge binary triangle count with truncated buffer.
+    let mut bad_bin = vec![0u8; 90];
+    bad_bin[80..84].copy_from_slice(&999_999u32.to_le_bytes());
+    assert!(import_stl_from_bytes(&bad_bin, &budgets).is_err());
+
+    // ASCII STL with NaN coordinate.
+    let nan_ascii = b"solid bad\nfacet normal 0 0 1\nouter loop\nvertex NaN 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n";
+    assert!(import_stl_from_bytes(nan_ascii, &budgets).is_err());
+}

@@ -33,7 +33,16 @@ pub fn save_native_scene(scene: &Scene, path: &Path) -> BleshyResult<()> {
 
 pub fn load_native_scene(path: &Path, budgets: &ResourceBudgets) -> BleshyResult<Scene> {
     let bytes = read_bounded_bytes(path, budgets)?;
-    let mut scene: Scene = serde_json::from_slice(&bytes)?;
+    load_native_scene_from_bytes(&bytes, budgets)
+}
+
+/// Deserialize and strictly validate an in-memory `.bscene.json` byte slice.
+pub fn load_native_scene_from_bytes(
+    bytes: &[u8],
+    budgets: &ResourceBudgets,
+) -> BleshyResult<Scene> {
+    budgets.check_file_size(bytes.len())?;
+    let mut scene: Scene = serde_json::from_slice(bytes)?;
     if scene.format_version > FORMAT_VERSION {
         return Err(BleshyError::new(
             ErrorCode::UnsupportedFormat,
@@ -45,9 +54,71 @@ pub fn load_native_scene(path: &Path, budgets: &ResourceBudgets) -> BleshyResult
     }
     for asset in scene.meshes.values() {
         asset.render.validate_basic(budgets)?;
+        if let Some(ref em) = asset.editable {
+            validate_editable_bounds(em, budgets)?;
+        }
     }
+    let mut total_tex_bytes = 0usize;
+    for tex in scene.textures.values() {
+        budgets.check_texture_dimensions(tex.width, tex.height, 4)?;
+        let expected = (tex.width as usize)
+            .checked_mul(tex.height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| BleshyError::budget_exceeded("texture byte overflow", "check file"))?;
+        if tex.data.len() != expected {
+            return Err(BleshyError::new(
+                ErrorCode::SerializationError,
+                format!(
+                    "texture '{}' byte buffer length {} does not match {}x{} RGBA8 ({expected})",
+                    tex.name,
+                    tex.data.len(),
+                    tex.width,
+                    tex.height
+                ),
+            ));
+        }
+        total_tex_bytes = total_tex_bytes.saturating_add(tex.memory_bytes());
+        if total_tex_bytes > budgets.max_scene_texture_bytes {
+            return Err(BleshyError::budget_exceeded(
+                "deserialized scene exceeds max_scene_texture_bytes",
+                "reduce texture resolutions",
+            ));
+        }
+    }
+    for def in scene.materials.definitions.values() {
+        def.validate()?;
+        if let Some(ref graph) = def.graph {
+            let _ = graph.validate(budgets)?;
+        }
+    }
+    scene.validate_hierarchy(budgets)?;
     scene.update_world_transforms();
     Ok(scene)
+}
+
+fn validate_editable_bounds(em: &EditableMesh, budgets: &ResourceBudgets) -> BleshyResult<()> {
+    budgets.check_vertices(em.vertices.len())?;
+    budgets.check_triangles(em.faces.len().saturating_mul(2))?;
+    let vlen = em.vertices.len() as u32;
+    for (vi, v) in em.vertices.iter().enumerate() {
+        if !bleshy_math::is_finite_vec3(v.position) {
+            return Err(BleshyError::new(
+                ErrorCode::InvalidGeometry,
+                format!("editable vertex[{vi}] has non-finite position"),
+            ));
+        }
+    }
+    for (fi, f) in em.faces.iter().enumerate() {
+        for &idx in &f.vertices {
+            if idx >= vlen {
+                return Err(BleshyError::new(
+                    ErrorCode::InvalidGeometry,
+                    format!("editable face[{fi}] references out-of-bounds vertex {idx}"),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn save_native_asset(asset: &NativeAsset, path: &Path) -> BleshyResult<()> {

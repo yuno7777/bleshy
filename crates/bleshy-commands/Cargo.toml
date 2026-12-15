@@ -21,3 +21,8 @@ bleshy-scene.workspace = true
 bleshy-texture.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true

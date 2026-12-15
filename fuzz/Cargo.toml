@@ -1,0 +1,58 @@
+[package]
+name = "bleshy-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1.0"
+bleshy-core = { path = "../crates/bleshy-core" }
+bleshy-math = { path = "../crates/bleshy-math" }
+bleshy-mesh = { path = "../crates/bleshy-mesh" }
+bleshy-geometry = { path = "../crates/bleshy-geometry" }
+bleshy-io = { path = "../crates/bleshy-io" }
+bleshy-commands = { path = "../crates/bleshy-commands" }
+
+[[bin]]
+name = "fuzz_gltf_glb"
+path = "fuzz_targets/fuzz_gltf_glb.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_obj"
+path = "fuzz_targets/fuzz_obj.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_stl"
+path = "fuzz_targets/fuzz_stl.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_native_scene"
+path = "fuzz_targets/fuzz_native_scene.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_command_json"
+path = "fuzz_targets/fuzz_command_json.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_validate_mesh"
+path = "fuzz_targets/fuzz_validate_mesh.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_repair_mesh"
+path = "fuzz_targets/fuzz_repair_mesh.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_boolean_ops"
+path = "fuzz_targets/fuzz_boolean_ops.rs"
+doc = false

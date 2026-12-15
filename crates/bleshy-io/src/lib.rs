@@ -13,10 +13,13 @@ use bleshy_math::Transform;
 use bleshy_mesh::RenderMesh;
 use std::path::{Component, Path};
 
-pub use gltf_io::{export_glb, export_gltf, import_gltf_or_glb};
-pub use native::{load_native_asset, load_native_scene, save_native_asset, save_native_scene};
-pub use obj::{export_obj, import_obj};
-pub use stl::{export_stl_binary, import_stl};
+pub use gltf_io::{export_glb, export_gltf, import_gltf_from_bytes, import_gltf_or_glb};
+pub use native::{
+    load_native_asset, load_native_scene, load_native_scene_from_bytes, save_native_asset,
+    save_native_scene,
+};
+pub use obj::{export_obj, import_obj, parse_obj_str};
+pub use stl::{export_stl_binary, import_stl, import_stl_from_bytes};
 
 /// Reject null bytes and parent-directory (`..`) path traversal components on untrusted paths.
 pub fn validate_safe_path(path: &Path) -> BleshyResult<()> {

@@ -19,7 +19,7 @@ struct SceneUniform {
     sky_zenith: vec4<f32>,         // rgb, w = env_intensity
     sky_horizon: vec4<f32>,        // rgb, w = ambient_fill
     ground_color: vec4<f32>,       // rgb, w = light_count (as f32)
-    lights: array<LightUniform, 8>,
+    lights: array<LightUniform, 16>,
 };
 
 struct MaterialUniform {
@@ -44,7 +44,7 @@ struct MaterialUniform {
     toon_spec_flags: vec4<f32>,
     // xy = uv_scale, zw = uv_offset
     uv_transform: vec4<f32>,
-    // x = object_id_u32, y = material_id_u32, z = has_mr_map, w = has_ao_map
+    // x = object_id_u32, y = material_id_u32, z = tex_flags (bit0=mr, bit1=ao, bit2=emissive), w = reserved
     ids_and_flags: vec4<u32>,
 };
 
@@ -58,6 +58,7 @@ struct MaterialUniform {
 @group(1) @binding(3) var mr_tex: texture_2d<f32>;
 @group(1) @binding(4) var ao_tex: texture_2d<f32>;
 @group(1) @binding(5) var mat_sampler: sampler;
+@group(1) @binding(6) var emissive_tex: texture_2d<f32>;
 
 struct VertexIn {
     @location(0) position: vec3<f32>,
@@ -156,15 +157,20 @@ fn sample_environment_ibl(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
         env = mix(scene.sky_horizon.rgb * 0.65, scene.ground_color.rgb, pow(clamp(-d.y, 0.0, 1.0), 0.45));
     }
 
-    // Two studio softbox reflections blurred progressively by roughness so metals shine crisply.
+    // Three studio softbox reflections blurred progressively by roughness so metals & clearcoats shine crisply.
     let box1_dir = normalize(vec3<f32>(0.55, 0.68, 0.48));
     let box2_dir = normalize(vec3<f32>(-0.72, 0.35, -0.58));
-    let sharp = mix(48.0, 2.0, roughness * roughness);
-    let l1 = pow(max(dot(d, box1_dir), 0.0), sharp) * mix(2.4, 0.35, roughness);
-    let l2 = pow(max(dot(d, box2_dir), 0.0), sharp * 0.7) * mix(1.3, 0.25, roughness);
-    let horizon_strip = exp(-abs(d.y - 0.06) * mix(14.0, 2.5, roughness)) * 0.42;
+    let box3_dir = normalize(vec3<f32>(0.05, 0.92, -0.38));
+    let sharp = mix(64.0, 2.0, roughness * roughness);
+    let l1 = pow(max(dot(d, box1_dir), 0.0), sharp) * mix(2.6, 0.35, roughness);
+    let l2 = pow(max(dot(d, box2_dir), 0.0), sharp * 0.7) * mix(1.4, 0.25, roughness);
+    let l3 = pow(max(dot(d, box3_dir), 0.0), sharp * 0.85) * mix(1.1, 0.20, roughness);
+    let horizon_strip = exp(-abs(d.y - 0.06) * mix(16.0, 2.5, roughness)) * 0.45;
 
-    env += vec3<f32>(1.0, 0.97, 0.92) * l1 + vec3<f32>(0.78, 0.88, 1.0) * l2 + scene.sky_horizon.rgb * horizon_strip;
+    env += vec3<f32>(1.0, 0.97, 0.92) * l1
+        + vec3<f32>(0.78, 0.88, 1.0) * l2
+        + vec3<f32>(0.96, 0.98, 1.0) * l3
+        + scene.sky_horizon.rgb * horizon_strip;
     let avg_fill = mix(scene.ground_color.rgb, scene.sky_horizon.rgb, up);
     return mix(env, avg_fill, roughness * roughness * 0.55) * scene.sky_zenith.w;
 }
@@ -225,15 +231,21 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
     }
 
     let mr_sample = textureSample(mr_tex, mat_sampler, in.uv);
+    let ao_sample = textureSample(ao_tex, mat_sampler, in.uv);
+    let em_sample = textureSample(emissive_tex, mat_sampler, in.uv);
     var roughness = clamp(mat.pbr_params.y, 0.04, 1.0);
     var metallic = clamp(mat.pbr_params.x, 0.0, 1.0);
-    if (mat.ids_and_flags.z > 0u) {
+    if ((mat.ids_and_flags.z & 1u) != 0u) {
         roughness = clamp(roughness * mr_sample.g, 0.04, 1.0);
         metallic = clamp(metallic * mr_sample.b, 0.0, 1.0);
     }
     var ao = 1.0;
-    if (mat.ids_and_flags.w > 0u) {
-        ao = mix(1.0, textureSample(ao_tex, mat_sampler, in.uv).r, mat.pbr_params.w);
+    if ((mat.ids_and_flags.z & 2u) != 0u) {
+        ao = mix(1.0, ao_sample.r, mat.pbr_params.w);
+    }
+    var emissive = mat.emissive_opacity.rgb;
+    if ((mat.ids_and_flags.z & 4u) != 0u) {
+        emissive *= em_sample.rgb;
     }
 
     let render_mode = i32(round(scene.camera_params.y));
@@ -261,13 +273,9 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
         return vec4<f32>(1.0, 1.0, 1.0, 1.0);
     }
     if (render_mode == 7) {
-        // Wireframe clay + screen-space normal discontinuity edges
-        let v = normalize(scene.camera_pos.xyz - in.world_pos);
-        let shade = 0.28 + 0.55 * max(dot(n, normalize(vec3<f32>(0.4, 0.8, 0.5))), 0.0);
-        let edge = clamp((length(dpdx(n)) + length(dpdy(n))) * 1.8, 0.0, 1.0);
-        let col = mix(vec3<f32>(shade), vec3<f32>(0.05, 0.72, 0.96), edge);
-        let _unused = v;
-        return vec4<f32>(col, 1.0);
+        // Wireframe clay backdrop (true triangle edges are overlaid by the LineList wireframe pipeline)
+        let shade = 0.24 + 0.42 * max(dot(n, normalize(vec3<f32>(0.4, 0.8, 0.5))), 0.0);
+        return vec4<f32>(shade, shade * 1.02, shade * 1.06, 1.0);
     }
     if (render_mode == 8) {
         // Ambient occlusion pass (baked AO * hemisphere cavity)
@@ -278,13 +286,13 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
 
     let shading_model = i32(round(mat.mode_clearcoat.x));
     if (shading_model == 2) {
-        return vec4<f32>(albedo_rgba.rgb + mat.emissive_opacity.rgb, alpha);
+        return vec4<f32>(albedo_rgba.rgb + emissive, alpha);
     }
 
     let v = normalize(scene.camera_pos.xyz - in.world_pos);
     let n_dot_v = max(dot(n, v), 1e-4);
     let shadow = sample_shadow_pcf(in.shadow_pos);
-    let light_count = min(i32(round(scene.ground_color.w)), 8);
+    let light_count = min(i32(round(scene.ground_color.w)), 16);
 
     // Stylised Toon / Cel Shading pipeline (Section 38)
     if (shading_model == 1) {
@@ -321,7 +329,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
             total_lit += (toon_col + vec3<f32>(spec_band)) * light.color_intensity.rgb * (0.36 * atten);
         }
         let rim = pow(clamp(1.0 - n_dot_v, 0.0, 1.0), max(mat.toon_spec_flags.x, 1.0)) * mat.toon_rim.w;
-        let out_rgb = total_lit + albedo_rgba.rgb * scene.sky_horizon.w * 0.65 + mat.toon_rim.rgb * rim + mat.emissive_opacity.rgb;
+        let out_rgb = total_lit + albedo_rgba.rgb * scene.sky_horizon.w * 0.65 + mat.toon_rim.rgb * rim + emissive;
         return vec4<f32>(out_rgb * ao, alpha);
     }
 
@@ -420,7 +428,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
         ambient += cc_refl * f_cc_ibl * ao;
     }
 
-    var final_rgb = lo + ambient + mat.emissive_opacity.rgb;
+    var final_rgb = lo + ambient + emissive;
     var final_alpha = alpha;
 
     // Fresnel glass transmission approximation

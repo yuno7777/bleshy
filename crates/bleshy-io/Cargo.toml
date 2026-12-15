@@ -17,6 +17,7 @@ bleshy-mesh.workspace = true
 bleshy-scene.workspace = true
 bleshy-texture.workspace = true
 bytemuck.workspace = true
+earcutr.workspace = true
 gltf.workspace = true
 image.workspace = true
 serde.workspace = true

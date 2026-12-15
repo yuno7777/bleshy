@@ -88,12 +88,19 @@ pub struct ModifierStack {
     cache: Vec<Option<Arc<EditableMesh>>>,
     #[serde(skip)]
     cached_base_revision: Option<u64>,
+    #[serde(skip)]
+    version: u64,
 }
 
 impl ModifierStack {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     #[must_use]
@@ -128,6 +135,7 @@ impl ModifierStack {
             modifier,
         });
         self.cache.push(None);
+        self.version = self.version.wrapping_add(1);
         Ok(self.entries.len() - 1)
     }
 
@@ -139,6 +147,7 @@ impl ModifierStack {
         if entry.enabled != enabled {
             entry.enabled = enabled;
             self.invalidate_from(index);
+            self.version = self.version.wrapping_add(1);
         }
         Ok(())
     }
@@ -151,6 +160,7 @@ impl ModifierStack {
             .ok_or_else(|| BleshyError::invalid_param("index", "modifier index out of bounds"))?;
         entry.modifier = modifier;
         self.invalidate_from(index);
+        self.version = self.version.wrapping_add(1);
         Ok(())
     }
 
@@ -166,6 +176,7 @@ impl ModifierStack {
             self.cache.remove(index);
         }
         self.invalidate_from(index);
+        self.version = self.version.wrapping_add(1);
         Ok(removed)
     }
 

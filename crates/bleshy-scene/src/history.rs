@@ -29,9 +29,11 @@ pub struct SceneHistory {
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
     checkpoints: BTreeMap<CheckpointId, (String, Scene)>,
+    checkpoint_order: Vec<CheckpointId>,
     active_tx: Option<(String, Scene)>,
     best_candidate: Option<(f64, String, Scene)>,
     max_history: usize,
+    max_checkpoints: usize,
 }
 
 impl Default for SceneHistory {
@@ -47,9 +49,11 @@ impl SceneHistory {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             checkpoints: BTreeMap::new(),
+            checkpoint_order: Vec::new(),
             active_tx: None,
             best_candidate: None,
             max_history: max_history.max(4),
+            max_checkpoints: 64,
         }
     }
 
@@ -140,10 +144,31 @@ impl SceneHistory {
     }
 
     /// Save a named immutable checkpoint returning its stable `CheckpointId`.
+    /// Evicts the oldest checkpoint when `max_checkpoints` is reached to bound memory growth.
     pub fn create_checkpoint(&mut self, label: impl Into<String>, scene: &Scene) -> CheckpointId {
+        while self.checkpoints.len() >= self.max_checkpoints && !self.checkpoint_order.is_empty() {
+            let oldest = self.checkpoint_order.remove(0);
+            self.checkpoints.remove(&oldest);
+        }
         let id = CheckpointId::new();
         self.checkpoints.insert(id, (label.into(), scene.clone()));
+        self.checkpoint_order.push(id);
         id
+    }
+
+    /// Delete a stored checkpoint to reclaim retained scene references.
+    pub fn delete_checkpoint(&mut self, id: CheckpointId) -> BleshyResult<String> {
+        let (label, _) = self
+            .checkpoints
+            .remove(&id)
+            .ok_or_else(|| BleshyError::not_found("checkpoint", id))?;
+        self.checkpoint_order.retain(|&cid| cid != id);
+        Ok(label)
+    }
+
+    #[must_use]
+    pub fn checkpoint_count(&self) -> usize {
+        self.checkpoints.len()
     }
 
     /// Restore scene state from a previously saved checkpoint (recording current state onto undo stack).

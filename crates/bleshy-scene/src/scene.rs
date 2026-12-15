@@ -71,6 +71,8 @@ pub struct SceneObject {
     /// Optional evaluated render mesh when non-empty modifier stack overrides base mesh.
     #[serde(skip)]
     pub evaluated_mesh: Option<Arc<RenderMesh>>,
+    #[serde(skip)]
+    pub evaluated_mesh_key: Option<(MeshId, RevisionId, u64)>,
     /// Optional additional instance transforms sharing this object's geometry/material.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub instances: Vec<Transform>,
@@ -140,11 +142,63 @@ impl Scene {
         id
     }
 
+    #[must_use]
+    pub fn total_texture_bytes(&self) -> usize {
+        self.textures.values().map(|t| t.memory_bytes()).sum()
+    }
+
     pub fn add_texture(&mut self, texture: Texture) -> TextureId {
         let id = texture.id;
         self.textures.insert(id, Arc::new(texture));
         self.revision = self.revision.next();
         id
+    }
+
+    /// Insert a texture while enforcing `ResourceBudgets::max_scene_texture_bytes`.
+    pub fn add_texture_checked(
+        &mut self,
+        texture: Texture,
+        budgets: &ResourceBudgets,
+    ) -> BleshyResult<TextureId> {
+        let next_bytes = self
+            .total_texture_bytes()
+            .saturating_add(texture.memory_bytes());
+        if next_bytes > budgets.max_scene_texture_bytes {
+            return Err(BleshyError::budget_exceeded(
+                format!(
+                    "scene texture memory ({next_bytes} B) exceeds max_scene_texture_bytes ({} B)",
+                    budgets.max_scene_texture_bytes
+                ),
+                "reduce texture resolutions or remove unused textures",
+            ));
+        }
+        Ok(self.add_texture(texture))
+    }
+
+    /// Validate that deserialized parent-child links contain no cycles, dangling references, or excessive depth.
+    pub fn validate_hierarchy(&self, budgets: &ResourceBudgets) -> BleshyResult<()> {
+        for (&id, obj) in &self.objects {
+            obj.local_transform.validate()?;
+            let mut cur = obj.parent;
+            let mut depth = 1usize;
+            let mut visited = std::collections::HashSet::new();
+            visited.insert(id);
+            while let Some(pid) = cur {
+                if !visited.insert(pid) {
+                    return Err(BleshyError::new(
+                        ErrorCode::HierarchyCycle,
+                        format!("cycle detected in scene hierarchy involving object {id}"),
+                    ));
+                }
+                let Some(parent_obj) = self.objects.get(&pid) else {
+                    return Err(BleshyError::not_found("parent object", pid));
+                };
+                depth += 1;
+                budgets.check_scene_depth(depth)?;
+                cur = parent_obj.parent;
+            }
+        }
+        Ok(())
     }
 
     /// Create a new object in the scene (optionally parented with cycle & depth validation).
@@ -178,6 +232,7 @@ impl Scene {
             material_overrides: BTreeMap::new(),
             modifiers: ModifierStack::new(),
             evaluated_mesh: None,
+            evaluated_mesh_key: None,
             instances: Vec::new(),
             metadata: BTreeMap::new(),
         };
@@ -378,10 +433,26 @@ impl Scene {
                 )
             })?;
         let obj = self.objects.get_mut(&id).unwrap();
+        let cache_key = (mid, editable.revision, obj.modifiers.version());
+        if obj.evaluated_mesh_key == Some(cache_key)
+            && let Some(ref cached_rm) = obj.evaluated_mesh
+        {
+            return Ok(Some(Arc::clone(cached_rm)));
+        }
         let eval_em = obj.modifiers.evaluate(&editable, budgets)?;
-        let rm = Arc::new(eval_em.to_render_mesh());
-        obj.evaluated_mesh = Some(Arc::clone(&rm));
-        Ok(Some(rm))
+        let mut rm = eval_em.to_render_mesh();
+        rm.revision = RevisionId(
+            editable
+                .revision
+                .value()
+                .wrapping_mul(31)
+                .wrapping_add(obj.modifiers.version())
+                .wrapping_add(1),
+        );
+        let rm_arc = Arc::new(rm);
+        obj.evaluated_mesh = Some(Arc::clone(&rm_arc));
+        obj.evaluated_mesh_key = Some(cache_key);
+        Ok(Some(rm_arc))
     }
 
     /// Compute combined world-space AABB across foreground subject objects (excluding `backdrop` / `studio_floor`),

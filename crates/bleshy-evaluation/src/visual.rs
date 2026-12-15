@@ -233,7 +233,8 @@ pub fn image_stats(img: &RgbaImage, mask: &[bool]) -> ImageStats {
     }
 }
 
-/// Compare `rendered` against `reference` (resizing `reference` if dimensions differ).
+/// Compare `rendered` against `reference` (resizing `reference` if dimensions differ)
+/// using windowed 8×8 local-patch SSIM, RMSE, PSNR, and silhouette mask IoU.
 #[must_use]
 pub fn compare_images(rendered: &RgbaImage, reference: &RgbaImage) -> VisualCompareReport {
     let (w, h) = rendered.dimensions();
@@ -242,32 +243,46 @@ pub fn compare_images(rendered: &RgbaImage, reference: &RgbaImage) -> VisualComp
     } else {
         resize_image(reference, w, h)
     };
-
     let mask_r = extract_silhouette_mask(rendered, 0.06);
     let mask_ref = extract_silhouette_mask(&ref_aligned, 0.06);
-    let iou = compute_mask_iou(&mask_r, &mask_ref);
-    let stats_r = image_stats(rendered, &mask_r);
-    let stats_ref = image_stats(&ref_aligned, &mask_ref);
+    compare_images_with_masks(rendered, &ref_aligned, &mask_r, &mask_ref)
+}
 
-    // Per-pixel MSE & luminance SSIM
+/// Compare `rendered` against `reference` using explicit binary foreground silhouette masks
+/// (recommended whenever renders use opaque gradient backgrounds).
+#[must_use]
+pub fn compare_images_with_masks(
+    rendered: &RgbaImage,
+    reference: &RgbaImage,
+    mask_r: &[bool],
+    mask_ref: &[bool],
+) -> VisualCompareReport {
+    let (w, h) = rendered.dimensions();
+    let ref_aligned = if reference.dimensions() == (w, h) {
+        reference.clone()
+    } else {
+        resize_image(reference, w, h)
+    };
+
+    let iou = compute_mask_iou(mask_r, mask_ref);
+    let stats_r = image_stats(rendered, mask_r);
+    let stats_ref = image_stats(&ref_aligned, mask_ref);
+
+    // Per-pixel MSE & luminance buffers for windowed 8x8 SSIM.
     let mut mse_sum = 0.0_f64;
-    let n = (w * h).max(1) as f64;
-    let mut lx_sum = 0.0_f64;
-    let mut ly_sum = 0.0_f64;
-    let mut lums = Vec::with_capacity((w * h) as usize);
+    let total_px = (w * h).max(1) as usize;
+    let mut lum_r = Vec::with_capacity(total_px);
+    let mut lum_f = Vec::with_capacity(total_px);
 
     for (pr, pf) in rendered.pixels().zip(ref_aligned.pixels()) {
         for c in 0..3 {
             let d = (pr[c] as f64 - pf[c] as f64) / 255.0;
             mse_sum += d * d;
         }
-        let lr = (0.299 * pr[0] as f64 + 0.587 * pr[1] as f64 + 0.114 * pr[2] as f64) / 255.0;
-        let lf = (0.299 * pf[0] as f64 + 0.587 * pf[1] as f64 + 0.114 * pf[2] as f64) / 255.0;
-        lx_sum += lr;
-        ly_sum += lf;
-        lums.push((lr, lf));
+        lum_r.push((0.299 * pr[0] as f64 + 0.587 * pr[1] as f64 + 0.114 * pr[2] as f64) / 255.0);
+        lum_f.push((0.299 * pf[0] as f64 + 0.587 * pf[1] as f64 + 0.114 * pf[2] as f64) / 255.0);
     }
-    let mse = (mse_sum / (n * 3.0)).max(0.0);
+    let mse = (mse_sum / (total_px as f64 * 3.0)).max(0.0);
     let rmse = mse.sqrt() as f32;
     let psnr_db = if mse < 1e-10 {
         99.9
@@ -275,26 +290,7 @@ pub fn compare_images(rendered: &RgbaImage, reference: &RgbaImage) -> VisualComp
         (10.0 * (1.0 / mse).log10()) as f32
     };
 
-    let mu_x = lx_sum / n;
-    let mu_y = ly_sum / n;
-    let mut var_x = 0.0_f64;
-    let mut var_y = 0.0_f64;
-    let mut cov_xy = 0.0_f64;
-    for (x, y) in lums {
-        let dx = x - mu_x;
-        let dy = y - mu_y;
-        var_x += dx * dx;
-        var_y += dy * dy;
-        cov_xy += dx * dy;
-    }
-    var_x /= n;
-    var_y /= n;
-    cov_xy /= n;
-    const C1: f64 = 0.01 * 0.01;
-    const C2: f64 = 0.03 * 0.03;
-    let ssim = (((2.0 * mu_x * mu_y + C1) * (2.0 * cov_xy + C2))
-        / ((mu_x * mu_x + mu_y * mu_y + C1) * (var_x + var_y + C2)))
-        .clamp(-1.0, 1.0) as f32;
+    let ssim = compute_windowed_ssim(&lum_r, &lum_f, w as usize, h as usize, 8);
 
     let cr = stats_r.foreground_bbox.center();
     let cf = stats_ref.foreground_bbox.center();
@@ -315,8 +311,71 @@ pub fn compare_images(rendered: &RgbaImage, reference: &RgbaImage) -> VisualComp
         rendered_stats: stats_r,
         reference_stats: stats_ref,
         caveats: vec![
-            "Deterministic image-space comparison; requires aligned camera pose and lighting for reliable 3D interpretation.".into(),
+            "Deterministic image-space comparison (windowed 8x8 SSIM); requires aligned camera pose and lighting for reliable 3D interpretation.".into(),
         ],
+    }
+}
+
+/// True local-patch windowed SSIM averaged over non-overlapping `win x win` blocks.
+fn compute_windowed_ssim(x: &[f64], y: &[f64], w: usize, h: usize, win: usize) -> f32 {
+    if w == 0 || h == 0 || x.len() != y.len() {
+        return 0.0;
+    }
+    const C1: f64 = 0.01 * 0.01;
+    const C2: f64 = 0.03 * 0.03;
+    let step = win.max(1);
+    let mut ssim_sum = 0.0_f64;
+    let mut blocks = 0usize;
+
+    let mut by = 0;
+    while by < h {
+        let y_end = (by + step).min(h);
+        let mut bx = 0;
+        while bx < w {
+            let x_end = (bx + step).min(w);
+            let mut n = 0.0_f64;
+            let mut sx = 0.0_f64;
+            let mut sy = 0.0_f64;
+            for py in by..y_end {
+                let row = py * w;
+                for px in bx..x_end {
+                    let i = row + px;
+                    sx += x[i];
+                    sy += y[i];
+                    n += 1.0;
+                }
+            }
+            let mu_x = sx / n;
+            let mu_y = sy / n;
+            let mut vx = 0.0_f64;
+            let mut vy = 0.0_f64;
+            let mut cxy = 0.0_f64;
+            for py in by..y_end {
+                let row = py * w;
+                for px in bx..x_end {
+                    let i = row + px;
+                    let dx = x[i] - mu_x;
+                    let dy = y[i] - mu_y;
+                    vx += dx * dx;
+                    vy += dy * dy;
+                    cxy += dx * dy;
+                }
+            }
+            vx /= n;
+            vy /= n;
+            cxy /= n;
+            let block_ssim = ((2.0 * mu_x * mu_y + C1) * (2.0 * cxy + C2))
+                / ((mu_x * mu_x + mu_y * mu_y + C1) * (vx + vy + C2));
+            ssim_sum += block_ssim.clamp(-1.0, 1.0);
+            blocks += 1;
+            bx += step;
+        }
+        by += step;
+    }
+    if blocks == 0 {
+        0.0
+    } else {
+        (ssim_sum / blocks as f64) as f32
     }
 }
 
