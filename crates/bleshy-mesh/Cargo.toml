@@ -1,0 +1,16 @@
+[package]
+name = "bleshy-mesh"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bleshy-core.workspace = true
+bleshy-math.workspace = true
+bytemuck.workspace = true
+earcutr.workspace = true
+serde.workspace = true
