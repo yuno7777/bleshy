@@ -104,6 +104,8 @@ enum CliCmd {
         #[arg(short, long, default_value = "out/validation")]
         out: PathBuf,
     },
+    /// Run native JSON-RPC 2.0 stdio MCP server exposing Bleshy's 8 compact agent tools.
+    Mcp,
 }
 
 fn main() {
@@ -274,6 +276,15 @@ fn run(cli: Cli) -> bleshy_core::BleshyResult<Value> {
             )),
         },
         CliCmd::ValidateSuite { stage, out } => validation::run_validation_suite(&stage, &out),
+        CliCmd::Mcp => {
+            bleshy_commands::mcp::serve_stdio(budgets).map_err(|e| {
+                bleshy_core::BleshyError::new(
+                    bleshy_core::ErrorCode::IoError,
+                    format!("MCP stdio server error: {e}"),
+                )
+            })?;
+            Ok(json!({ "ok": true }))
+        }
     }
 }
 

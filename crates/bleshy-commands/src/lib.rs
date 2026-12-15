@@ -4,7 +4,10 @@
 #![forbid(unsafe_code)]
 
 pub mod dsl;
+pub mod mcp;
+pub mod research;
 pub mod skills;
+pub mod workflow;
 
 use bleshy_core::{
     BleshyError, BleshyResult, CancellationToken, CheckpointId, ErrorCode, ExecutionMetrics,
