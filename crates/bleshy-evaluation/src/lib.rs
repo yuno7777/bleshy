@@ -1,0 +1,19 @@
+//! Deterministic visual evaluation foundations, reference-driven CIE Lab/Delta-E 2000
+//! colour analysis, golden-image regression utilities, and agent efficiency telemetry.
+
+#![forbid(unsafe_code)]
+
+pub mod color_analysis;
+pub mod telemetry;
+pub mod visual;
+
+pub use color_analysis::{
+    ColorAnalysisReport, ColorCluster, ReferenceDescriptor, analyze_region_color,
+    extract_reference_descriptor,
+};
+pub use telemetry::AgentTelemetry;
+pub use visual::{
+    Bbox2D, ImageStats, VisualCompareReport, VisualRegressionThresholds, assert_visual_regression,
+    compare_images, compute_mask_iou, crop_image, extract_silhouette_mask, load_rgba_image,
+    resize_image, save_difference_heatmap,
+};

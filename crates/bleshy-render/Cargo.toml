@@ -1,0 +1,26 @@
+[package]
+name = "bleshy-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bleshy-core.workspace = true
+bleshy-material.workspace = true
+bleshy-math.workspace = true
+bleshy-mesh.workspace = true
+bleshy-scene.workspace = true
+bleshy-texture.workspace = true
+bytemuck.workspace = true
+image.workspace = true
+naga.workspace = true
+pollster.workspace = true
+serde.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+bleshy-geometry.workspace = true
