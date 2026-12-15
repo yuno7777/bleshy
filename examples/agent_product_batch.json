@@ -1,0 +1,16 @@
+[
+  { "op": "create_scene", "name": "agent_batch_example" },
+  {
+    "op": "create_primitive",
+    "name": "studio_sphere",
+    "spec": { "kind": "uv_sphere", "radius": 0.55, "segments": 32, "rings": 20 }
+  },
+  {
+    "op": "create_material_from_preset",
+    "name": "brushed_copper",
+    "preset": "copper"
+  },
+  { "op": "set_lighting_preset", "preset": "studio_product" },
+  { "op": "frame_camera", "view": "three_quarter", "margin": 1.3 },
+  { "op": "inspect_scene" }
+]

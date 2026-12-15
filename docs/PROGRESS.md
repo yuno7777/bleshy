@@ -1,0 +1,22 @@
+# Bleshy Milestone I Progress Tracker
+
+> **Verified Hardware:** Windows 11 (`10.0.26300`), Intel Core i7-13620H, NVIDIA GeForce RTX 4060 Laptop GPU (8,188 MiB VRAM, Vulkan), 16 GB RAM, `rustc 1.98.1`
+> **Unverified Platforms:** Linux (`Vulkan`) and macOS (`Metal`) are configured in `.github/workflows/ci.yml` but not physically hardware-tested yet.
+
+| Phase | Description | Status | Verification Evidence |
+|---|---|---|---|
+| **Phase 1** | Research, Architecture, ADRs, Workspace, CI & Benchmark Infrastructure | **Complete** | All research docs, architecture specs, 5 ADRs, dependency matrix, Apache-2.0 repo config, CI workflow, Criterion harness |
+| **Phase 2** | Native Rust Geometry Engine (Math, Mesh, Spatial, 21 Primitives, Curves, Modeling, 13 Modifiers, BSP+SDF CSG, SDF Dual Contouring, Subdivision, Validation/Repair, QEM Decimation, Scene, Transactions, IO, CLI) | **Complete** | 29/29 workspace tests pass (`proptest`, topology, CSG, SDF, validation, round-trip GLB/OBJ/STL), 7 procedural Phase 2 assets exported, Criterion benchmarks recorded |
+| **Phase 3** | Native `wgpu 31` + WGSL Headless GPU Rendering Engine (PBR, Lighting, PCF Shadows, SSAO, Transparency, HDR Color Management, Bloom/FXAA/MSAA, Stylised Toon/Outlines, 9 Diagnostic Passes, Visual Eval) | **Complete** | `naga` shader validation + RTX 4060 GPU integration test pass; Phase 3 gallery & turnaround contact sheets visually verified (2.4–7.6 ms @ 768² 4x MSAA) |
+| **Phase 4** | Materials, Colouring, 16 Procedural Textures, Typed `MaterialGraph`, UV Unwrap & MaxRects Atlas Packing, MikkTSpace Tangents, BVH Texture Baking, Displacement, Layered Materials, 22 Presets, CIE Lab Reference Analysis, 11 Agent Skills & 19-Step Milestone I Demo | **Complete** | Phase 4 gallery (22 presets, fabric/wood, gold lattice, SDF ceramic, 0-missed-ray high-to-low normal bake) + 19-step Milestone I integration pipeline verified (`RMSE = 0.0`, `SSIM = 1.0` rollback) |
+
+## Completed Implementation Batches
+- **Batch 1.1:** Ecosystem/competitor audit, computational geometry algorithm survey, future neural 3D integration spec, Rust dependency & license matrix, architecture specifications, 5 ADRs.
+- **Batch 1.2:** Root workspace (`Cargo.toml`, `rust-toolchain.toml`, `.rustfmt.toml`, `clippy.toml`, `deny.toml`, `.github/workflows/ci.yml`, `LICENSE`, `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`), `bleshy-core`, `bleshy-math` + Criterion `math_bench`.
+- **Batch 2.1:** `bleshy-spatial` (binned SAH BVH, ray/closest/kNN/region/self-intersection/sampling) and `bleshy-mesh` (`RenderMesh`, `EditableMesh` + `HalfEdgeTopology`, MikkTSpace-compatible tangents, Tipsify cache opt, UV projection/charting/MaxRects atlas packing, `f64` QEM decimation).
+- **Batch 2.2:** `bleshy-geometry` — 21 primitives, curves/RMF sweep/loft/revolve/extrude/patches, modeling ops, 13 cached non-destructive modifiers, Catmull-Clark/Loop/Laplacian/Taubin smoothing, SDF + Dual Contouring/Marching Tetrahedra, BSP+SDF CSG booleans, 14-defect validator & guarded repair + Criterion `geometry_bench`.
+- **Batch 2.3:** `bleshy-material` (instances, layering, detailed coloring, typed `MaterialGraph` with validation/cycle check/folding/CPU eval/WGSL codegen, 22 starter presets) and `bleshy-texture` (color-space textures, mipmaps, 16 seamless `rayon` procedural textures, BVH baking, vertex displacement).
+- **Batch 2.4:** `bleshy-scene` (hierarchy, cycle/depth guards, framing cameras, 6 lighting presets, CoW `SceneHistory` transactions/undo/checkpoints), `bleshy-io` (Native `.bscene.json`/`.basset.json`, glTF 2.0/GLB, OBJ, STL with path-traversal & size limits), `bleshy-evaluation` (silhouettes, IoU, RMSE/PSNR/SSIM, diff heatmaps, K-Means++ Lab palette + Delta-E 2000 regional analysis).
+- **Batch 3.1:** `bleshy-render` + 5 WGSL shaders (`pbr_main.wgsl`, `shadow.wgsl`, `outline.wgsl`, `sky.wgsl`, `postprocess.wgsl`), 4x MSAA + depth SSAO + 2048² PCF shadows + HDR bloom/ACES/AgX/Reinhard/FXAA + toon/outlines + 9 diagnostic passes + contact sheets.
+- **Batch 4.1:** `bleshy-commands`, `bleshy-testkit`, `bleshy-cli`, `examples/agent_product_batch.json`, 11 foundational agent skills in `skills/`, CLI reference & troubleshooting guide.
+- **Batch 4.2:** Full release verification, visual QA inspection of Phase 3/4/Milestone I renders on RTX 4060 Vulkan, `radial_array`/`linear_array` shared-material fix, Criterion benchmarks & complete Milestone I metrics recorded in `docs/benchmarks/RESULTS.md`.
