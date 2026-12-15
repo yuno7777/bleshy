@@ -1,0 +1,10 @@
+# Changelog
+
+All notable changes to Bleshy are documented in this file.
+
+## [0.1.0] - 2026-12-15 (Milestone I: Engine Foundation)
+### Added
+- **Phase 1:** Ecosystem & competitor audit, computational geometry algorithm research, neural 3D integration spec, Rust dependency & license matrix, architecture specifications, 5 ADRs, Cargo workspace, GitHub Actions CI, Criterion benchmark harness.
+- **Phase 2:** Native Rust geometry engine (`bleshy-core`, `bleshy-math`, `bleshy-spatial`, `bleshy-mesh`, `bleshy-geometry`, `bleshy-scene`, `bleshy-io`, `bleshy-commands`, `bleshy-cli`) — 21 primitives, curves/surfaces, modeling ops, 13 non-destructive modifiers, BSP+SDF CSG booleans, SDF + Dual Contouring/Marching Cubes, Catmull-Clark/Loop/Taubin subdivision & smoothing, SAH BVH, QEM decimation, validation & repair, scene graph, copy-on-write transactions/undo/checkpoints, glTF 2.0/GLB/OBJ/STL/native I/O.
+- **Phase 3:** Native `wgpu` 31 + WGSL headless GPU rendering engine (`bleshy-render`, `bleshy-evaluation`) — Forward PBR metallic-roughness + extended surface models, IBL, PCF shadow maps, SSAO, transparency, HDR tonemapping/bloom/MSAA/FXAA, stylised toon shading + outlines, 9 diagnostic render passes, contact sheets, deterministic visual evaluation.
+- **Phase 4:** Materials, detailed colouring, deterministic procedural textures, typed `MaterialGraph` (CPU eval + WGSL codegen), UV mapping & MaxRects atlas packing, MikkTSpace-compatible tangents, BVH-accelerated texture baking, layered materials, 22 starter material presets, CIE Lab/Delta-E 2000 reference colour analysis, 11 foundational agent skills, and full 19-step Milestone I integration pipeline.
