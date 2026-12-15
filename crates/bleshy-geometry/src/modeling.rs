@@ -690,23 +690,38 @@ pub fn radial_array(
 }
 
 /// Join multiple `EditableMesh` instances into one unified mesh preserving regions and material slots.
+/// Deduplicates identical material slot assignments (including unassigned `None` -> slot `0`) so
+/// joined parts inherit an object's slot-0 material override cleanly.
 #[must_use]
 pub fn join_meshes(meshes: &[&EditableMesh]) -> EditableMesh {
     let mut out = EditableMesh::empty();
     out.material_slots.clear();
     for m in meshes {
         let v_off = out.vertices.len() as u32;
-        let mat_off = out.material_slots.len() as u32;
-        out.vertices.extend(m.vertices.iter().cloned());
-        if m.material_slots.is_empty() {
-            out.material_slots.push(None);
+        let src_slots: Vec<Option<bleshy_core::MaterialId>> = if m.material_slots.is_empty() {
+            vec![None]
         } else {
-            out.material_slots.extend(m.material_slots.iter().copied());
+            m.material_slots.clone()
+        };
+        let mut slot_remap = Vec::with_capacity(src_slots.len());
+        for slot_mat in src_slots {
+            if let Some(existing) = out.material_slots.iter().position(|s| *s == slot_mat) {
+                slot_remap.push(existing as u32);
+            } else {
+                let idx = out.material_slots.len() as u32;
+                out.material_slots.push(slot_mat);
+                slot_remap.push(idx);
+            }
         }
+        out.vertices.extend(m.vertices.iter().cloned());
         for f in &m.faces {
+            let mapped_slot = slot_remap
+                .get(f.material_slot as usize)
+                .copied()
+                .unwrap_or(0);
             out.faces.push(EditFace {
                 vertices: f.vertices.iter().map(|&v| v + v_off).collect(),
-                material_slot: f.material_slot + mat_off,
+                material_slot: mapped_slot,
                 region: f.region.clone(),
                 smooth_group: f.smooth_group,
             });

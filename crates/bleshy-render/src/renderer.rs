@@ -507,6 +507,17 @@ impl HeadlessRenderer {
             (Mat4::IDENTITY, false)
         };
 
+        // Prune stale GPU cache entries from previous scenes BEFORE collecting draws
+        // so active entries in the current frame are never evicted mid-frame.
+        if self.mesh_cache.len() > 2048 {
+            self.mesh_cache
+                .retain(|(mid, _), _| scene.meshes.contains_key(mid));
+        }
+        if self.cached_texture_bytes() > budgets.max_scene_texture_bytes {
+            self.tex_cache
+                .retain(|tid, _| scene.textures.contains_key(tid));
+        }
+
         // Collect draw items with frustum culling, uploading/caching meshes & textures.
         struct DrawItem {
             mesh_key: (MeshId, Option<ObjectId>),
@@ -1797,10 +1808,6 @@ impl HeadlessRenderer {
             }
             return;
         }
-        // Bound GPU mesh cache size under sustained multi-scene workloads.
-        if self.mesh_cache.len() >= 512 {
-            self.mesh_cache.clear();
-        }
         let verts = mesh.to_gpu_vertices();
         let vbuf = self
             .ctx
@@ -1856,10 +1863,7 @@ impl HeadlessRenderer {
         {
             return;
         }
-        let incoming = tex.memory_bytes().saturating_mul(4) / 3;
-        if self.cached_texture_bytes().saturating_add(incoming) > budgets.max_scene_texture_bytes {
-            self.tex_cache.clear();
-        }
+        let _ = budgets;
         let fmt = match tex.color_space {
             bleshy_core::ColorSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
             bleshy_core::ColorSpace::Linear => wgpu::TextureFormat::Rgba8Unorm,

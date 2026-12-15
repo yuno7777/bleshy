@@ -503,3 +503,13 @@ proptest! {
         prop_assert_eq!(stats.boundary_edges, 0);
     }
 }
+
+#[test]
+fn regression_join_meshes_deduplicates_unassigned_material_slot_zero() {
+    let a = unit_cube(Vec3::new(-1.0, 0.0, 0.0), Vec3::ONE);
+    let b = unit_cube(Vec3::new(1.0, 0.0, 0.0), Vec3::ONE);
+    let c = unit_cube(Vec3::new(3.0, 0.0, 0.0), Vec3::ONE);
+    let joined = join_meshes(&[&a, &b, &c]);
+    assert_eq!(joined.material_slots.len(), 1);
+    assert!(joined.faces.iter().all(|f| f.material_slot == 0));
+}

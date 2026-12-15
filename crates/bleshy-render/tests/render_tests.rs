@@ -246,3 +246,49 @@ fn complex_material_graph_wgsl_validates_with_naga() {
     let wgsl = g.compile_wgsl(&budgets).unwrap();
     validate_wgsl_source("complex_material_graph.wgsl", &wgsl).unwrap();
 }
+
+#[test]
+fn regression_renderer_handles_over_600_unique_meshes_without_cache_eviction_panic() {
+    let Ok(mut renderer) = HeadlessRenderer::new() else {
+        return;
+    };
+    let budgets = ResourceBudgets::default();
+    let mut scene = Scene::new("many_unique_meshes");
+    scene.apply_lighting_preset(LightingPreset::StudioProduct);
+    let cube = generate_primitive(
+        &PrimitiveSpec::Cube { size: 0.2 },
+        &PrimitiveOptions::default(),
+        &budgets,
+    )
+    .unwrap();
+    let mat_id = scene
+        .materials
+        .insert_definition(build_preset_material(MaterialPresetKind::Aluminium));
+    for i in 0..600 {
+        let mid = scene.add_mesh(MeshAsset::from_editable(format!("m_{i}"), cube.clone()));
+        let x = ((i % 25) as f32 - 12.0) * 0.3;
+        let z = ((i / 25) as f32 - 12.0) * 0.3;
+        let oid = scene
+            .create_object(
+                format!("o_{i}"),
+                Some(mid),
+                Transform::from_translation(Vec3::new(x, 0.0, z)),
+                None,
+                &budgets,
+            )
+            .unwrap();
+        scene.assign_material(oid, 0, mat_id).unwrap();
+    }
+    let bounds = scene.subject_bounds();
+    scene
+        .cameras
+        .get_mut(&scene.active_camera)
+        .unwrap()
+        .frame_aabb(&bounds, bleshy_scene::InspectionView::ThreeQuarter, 1.35);
+    let mut cfg = RenderConfig::from_preset(QualityPreset::Preview);
+    cfg.width = 128;
+    cfg.height = 128;
+    let (_, meta) = renderer.render_scene(&mut scene, &cfg, &budgets).unwrap();
+    assert_eq!(renderer.cached_mesh_count(), 600);
+    assert!(meta.draw_calls >= 600);
+}
