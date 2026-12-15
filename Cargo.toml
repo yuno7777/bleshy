@@ -1,0 +1,81 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/bleshy-core",
+    "crates/bleshy-math",
+    "crates/bleshy-spatial",
+    "crates/bleshy-mesh",
+    "crates/bleshy-geometry",
+    "crates/bleshy-material",
+    "crates/bleshy-texture",
+    "crates/bleshy-scene",
+    "crates/bleshy-io",
+    "crates/bleshy-evaluation",
+    "crates/bleshy-render",
+    "crates/bleshy-commands",
+    "crates/bleshy-testkit",
+    "crates/bleshy-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+authors = ["Bleshy Contributors"]
+repository = "https://github.com/bleshy/bleshy"
+description = "Open-source, agent-native Rust 3D creation and headless GPU rendering engine"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+needless_pass_by_value = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+needless_range_loop = "allow"
+chunks_exact_to_as_chunks = "allow"
+
+[workspace.dependencies]
+# Internal crates
+bleshy-core = { path = "crates/bleshy-core" }
+bleshy-math = { path = "crates/bleshy-math" }
+bleshy-spatial = { path = "crates/bleshy-spatial" }
+bleshy-mesh = { path = "crates/bleshy-mesh" }
+bleshy-geometry = { path = "crates/bleshy-geometry" }
+bleshy-material = { path = "crates/bleshy-material" }
+bleshy-texture = { path = "crates/bleshy-texture" }
+bleshy-scene = { path = "crates/bleshy-scene" }
+bleshy-io = { path = "crates/bleshy-io" }
+bleshy-render = { path = "crates/bleshy-render" }
+bleshy-evaluation = { path = "crates/bleshy-evaluation" }
+bleshy-commands = { path = "crates/bleshy-commands" }
+bleshy-testkit = { path = "crates/bleshy-testkit" }
+
+# Verified pure-Rust external dependencies (Apache-2.0 / MIT / BSD / ISC / Zlib)
+glam = { version = "0.34", features = ["serde", "bytemuck"] }
+robust = "1.2"
+earcutr = "0.5"
+bytemuck = { version = "1.25", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = "1.0"
+thiserror = "2.0"
+uuid = { version = "1.29", features = ["v4", "v5", "serde"] }
+rayon = "1.12"
+rand = "0.10"
+rand_chacha = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
+gltf = { version = "1.4", features = ["names", "utils"] }
+base64 = "0.23"
+wgpu = "31.0"
+naga = { version = "31.0", features = ["wgsl-in"] }
+pollster = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Dev & benchmark dependencies
+criterion = { version = "0.8", features = ["html_reports"] }
+proptest = "1.12"

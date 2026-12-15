@@ -1,0 +1,32 @@
+[package]
+name = "bleshy-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bleshy"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+bleshy-commands.workspace = true
+bleshy-core.workspace = true
+bleshy-evaluation.workspace = true
+bleshy-geometry.workspace = true
+bleshy-io.workspace = true
+bleshy-material.workspace = true
+bleshy-math.workspace = true
+bleshy-mesh.workspace = true
+bleshy-render.workspace = true
+bleshy-scene.workspace = true
+bleshy-testkit.workspace = true
+bleshy-texture.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,1585 @@
+//! Typed, MCP-ready agent command architecture (`Command`, `CommandResponse`, `CommandEngine`)
+//! returning compact machine-readable summaries, stable IDs, execution timing, and transactional rollback.
+
+#![forbid(unsafe_code)]
+
+use bleshy_core::{
+    BleshyError, BleshyResult, CancellationToken, CheckpointId, ErrorCode, ExecutionMetrics,
+    MaterialId, ObjectId, OperationId, QualityPreset, ResourceBudgets, RevisionId, TextureRole,
+};
+use bleshy_evaluation::{AgentTelemetry, analyze_region_color, compare_images, load_rgba_image};
+use bleshy_geometry::primitives::PrimitiveOptions;
+use bleshy_geometry::{
+    BooleanOp, BooleanOptions, Modifier, PrimitiveSpec, RepairOptions, SdfExtractOptions, SdfNode,
+    catmull_clark, execute_boolean, extract_sdf_mesh, generate_primitive, loop_subdivide,
+    repair_mesh, smooth_taubin, validate_mesh,
+};
+use bleshy_io::{
+    AssetFormat, export_glb, export_gltf, export_obj, export_stl_binary, import_gltf_or_glb,
+    import_obj, import_stl, load_native_scene, save_native_scene, validate_safe_path,
+};
+use bleshy_material::{
+    ColorRamp, ColorSource, ColorStop, MaterialDefinition, MaterialLayer, MaterialPresetKind,
+    build_preset_material,
+};
+use bleshy_math::{LinearColor, Transform, Vec3};
+use bleshy_mesh::{
+    DecimateOptions, EditableMesh, UvProjection, decimate_qem, pack_uv_atlas, project_uvs,
+    unwrap_angle_charts,
+};
+use bleshy_render::{BackgroundMode, HeadlessRenderer, RenderConfig, RenderPassKind};
+use bleshy_scene::{InspectionView, LightingPreset, MeshAsset, Scene, SceneHistory};
+use bleshy_texture::{
+    BakeOptions, ProceduralTextureKind, ProceduralTextureSpec, bake_material_maps,
+    generate_procedural_texture, height_to_normal_texture,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+/// Discriminated agent command covering geometry, materials, rendering, evaluation, IO, and transactions.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Command {
+    // Scene lifecycle
+    CreateScene {
+        name: String,
+    },
+    InspectScene,
+    SaveScene {
+        path: PathBuf,
+    },
+    LoadScene {
+        path: PathBuf,
+    },
+
+    // Geometry & Modeling
+    CreatePrimitive {
+        name: String,
+        spec: PrimitiveSpec,
+        #[serde(default)]
+        transform: Transform,
+        #[serde(default = "default_true")]
+        smooth: bool,
+        #[serde(default = "default_region")]
+        region: String,
+    },
+    CreateSdfMesh {
+        name: String,
+        sdf: SdfNode,
+        #[serde(default)]
+        options: SdfExtractOptions,
+    },
+    TransformObject {
+        object_id: ObjectId,
+        transform: Transform,
+    },
+    DeleteObject {
+        object_id: ObjectId,
+    },
+    AddModifier {
+        object_id: ObjectId,
+        name: String,
+        modifier: Modifier,
+    },
+    ApplyModifiers {
+        object_id: ObjectId,
+    },
+    BooleanOp {
+        name: String,
+        lhs_object: ObjectId,
+        rhs_object: ObjectId,
+        operation: BooleanOp,
+        #[serde(default)]
+        allow_sdf_fallback: bool,
+    },
+    Subdivide {
+        object_id: ObjectId,
+        levels: u32,
+        #[serde(default = "default_true")]
+        catmull_clark: bool,
+    },
+    Smooth {
+        object_id: ObjectId,
+        iterations: u32,
+        #[serde(default = "default_lambda")]
+        lambda: f32,
+    },
+    Decimate {
+        object_id: ObjectId,
+        target_triangles: usize,
+        #[serde(default = "default_true")]
+        preserve_boundaries: bool,
+    },
+    GenerateUvs {
+        object_id: ObjectId,
+        #[serde(default)]
+        projection: Option<UvProjection>,
+        #[serde(default = "default_angle")]
+        angle_threshold_deg: f32,
+        #[serde(default = "default_tex_res")]
+        atlas_resolution: u32,
+        #[serde(default = "default_pad")]
+        padding_px: u32,
+    },
+    PackUvs {
+        object_id: ObjectId,
+        #[serde(default = "default_tex_res")]
+        atlas_resolution: u32,
+        #[serde(default = "default_pad")]
+        padding_px: u32,
+    },
+    InspectMesh {
+        object_id: ObjectId,
+    },
+    ValidateMesh {
+        object_id: ObjectId,
+        #[serde(default)]
+        check_self_intersections: bool,
+    },
+    RepairMesh {
+        object_id: ObjectId,
+    },
+
+    // Materials & Textures (Section 61)
+    CreateMaterial {
+        name: String,
+        #[serde(default)]
+        base_color_hex: Option<String>,
+        #[serde(default)]
+        metallic: Option<f32>,
+        #[serde(default)]
+        roughness: Option<f32>,
+    },
+    CreateMaterialFromPreset {
+        name: Option<String>,
+        preset: MaterialPresetKind,
+    },
+    AssignMaterial {
+        object_id: ObjectId,
+        #[serde(default)]
+        slot: u32,
+        material_id: MaterialId,
+    },
+    SetBaseColor {
+        material_id: MaterialId,
+        hex: String,
+    },
+    AdjustPbr {
+        material_id: MaterialId,
+        metallic: Option<f32>,
+        roughness: Option<f32>,
+        opacity: Option<f32>,
+    },
+    AddMaterialLayer {
+        material_id: MaterialId,
+        layer: MaterialLayer,
+    },
+    ApplyGradient {
+        material_id: MaterialId,
+        from_hex: String,
+        to_hex: String,
+        #[serde(default = "default_grad_angle")]
+        angle_deg: f32,
+    },
+    ApplyProceduralTexture {
+        material_id: MaterialId,
+        kind: ProceduralTextureKind,
+        #[serde(default = "default_tex_res")]
+        resolution: u32,
+        #[serde(default = "default_scale")]
+        scale: f32,
+        #[serde(default = "default_seed")]
+        seed: u64,
+        #[serde(default)]
+        generate_normal_map: bool,
+    },
+    BakeMaterial {
+        object_id: ObjectId,
+        material_id: MaterialId,
+        #[serde(default = "default_tex_res")]
+        resolution: u32,
+    },
+    InspectMaterial {
+        material_id: MaterialId,
+    },
+    ExportMaterial {
+        material_id: MaterialId,
+        path: PathBuf,
+    },
+
+    // Camera, Lighting & Headless Rendering
+    SetCamera {
+        position: Vec3,
+        target: Vec3,
+        #[serde(default = "default_fov")]
+        fov_y_deg: f32,
+    },
+    FrameCamera {
+        view: InspectionView,
+        #[serde(default = "default_margin")]
+        margin: f32,
+    },
+    SetLightingPreset {
+        preset: LightingPreset,
+    },
+    RenderView {
+        output_path: PathBuf,
+        #[serde(default = "default_render_res")]
+        width: u32,
+        #[serde(default = "default_render_res")]
+        height: u32,
+        #[serde(default)]
+        pass: RenderPassKind,
+        #[serde(default)]
+        quality: QualityPreset,
+        #[serde(default)]
+        transparent_bg: bool,
+    },
+    RenderMultiAngle {
+        output_dir: PathBuf,
+        prefix: String,
+        #[serde(default = "default_tex_res")]
+        resolution: u32,
+        #[serde(default = "default_true")]
+        contact_sheet: bool,
+    },
+    CompareReference {
+        rendered_path: PathBuf,
+        reference_path: PathBuf,
+        #[serde(default)]
+        heatmap_path: Option<PathBuf>,
+    },
+    AnalyzeReferenceColor {
+        region: String,
+        rendered_path: PathBuf,
+        reference_path: PathBuf,
+        #[serde(default = "default_palette_k")]
+        palette_k: usize,
+    },
+
+    // Transactions & History
+    BeginTransaction {
+        label: String,
+    },
+    CommitTransaction,
+    RollbackTransaction,
+    Undo,
+    Redo,
+    CreateCheckpoint {
+        label: String,
+    },
+    RestoreCheckpoint {
+        checkpoint_id: CheckpointId,
+    },
+    ListHistory,
+
+    // Asset I/O
+    ExportAsset {
+        path: PathBuf,
+        object_id: Option<ObjectId>,
+    },
+    ImportAsset {
+        path: PathBuf,
+    },
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_region() -> String {
+    "default".into()
+}
+fn default_lambda() -> f32 {
+    0.35
+}
+fn default_angle() -> f32 {
+    45.0
+}
+fn default_tex_res() -> u32 {
+    512
+}
+fn default_render_res() -> u32 {
+    768
+}
+fn default_pad() -> u32 {
+    4
+}
+fn default_grad_angle() -> f32 {
+    90.0
+}
+fn default_scale() -> f32 {
+    8.0
+}
+fn default_seed() -> u64 {
+    42
+}
+fn default_fov() -> f32 {
+    40.0
+}
+fn default_margin() -> f32 {
+    1.25
+}
+fn default_palette_k() -> usize {
+    3
+}
+
+/// Compact machine-readable envelope returned for every executed `Command`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommandResponse {
+    pub ok: bool,
+    pub operation_id: OperationId,
+    pub revision: RevisionId,
+    pub summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<BleshyError>,
+    pub metrics: ExecutionMetrics,
+}
+
+/// Stateful engine host executing typed `Command` batches with undo/transactions,
+/// budget enforcement, telemetry, and lazy headless GPU rendering.
+pub struct CommandEngine {
+    pub scene: Scene,
+    pub history: SceneHistory,
+    pub budgets: ResourceBudgets,
+    pub telemetry: AgentTelemetry,
+    renderer: Option<HeadlessRenderer>,
+}
+
+impl std::fmt::Debug for CommandEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CommandEngine")
+            .field("scene", &self.scene.name)
+            .field("revision", &self.scene.revision)
+            .field("objects", &self.scene.objects.len())
+            .finish()
+    }
+}
+
+impl Default for CommandEngine {
+    fn default() -> Self {
+        Self::new("bleshy_scene", ResourceBudgets::default())
+    }
+}
+
+impl CommandEngine {
+    #[must_use]
+    pub fn new(scene_name: impl Into<String>, budgets: ResourceBudgets) -> Self {
+        Self {
+            scene: Scene::new(scene_name),
+            history: SceneHistory::default(),
+            budgets,
+            telemetry: AgentTelemetry::default(),
+            renderer: None,
+        }
+    }
+
+    pub fn renderer_mut(&mut self) -> BleshyResult<&mut HeadlessRenderer> {
+        if self.renderer.is_none() {
+            self.renderer = Some(HeadlessRenderer::new()?);
+        }
+        Ok(self.renderer.as_mut().unwrap())
+    }
+
+    /// Execute a single command atomically and record telemetry.
+    pub fn execute(&mut self, cmd: Command) -> CommandResponse {
+        let op_id = OperationId::new();
+        let cmd_bytes = serde_json::to_vec(&cmd).map_or(0, |v| v.len());
+        let is_corrective = matches!(
+            cmd,
+            Command::Undo
+                | Command::RollbackTransaction
+                | Command::RestoreCheckpoint { .. }
+                | Command::RepairMesh { .. }
+        );
+        let t0 = Instant::now();
+
+        let res = self.dispatch(cmd);
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+        let resp = match res {
+            Ok((summary, data, warnings, tris)) => CommandResponse {
+                ok: true,
+                operation_id: op_id,
+                revision: self.scene.revision,
+                summary,
+                data: Some(data),
+                warnings,
+                error: None,
+                metrics: ExecutionMetrics {
+                    duration_ms: elapsed_ms,
+                    memory_delta_bytes: 0,
+                    triangles_processed: tris,
+                },
+            },
+            Err(err) => CommandResponse {
+                ok: false,
+                operation_id: op_id,
+                revision: self.scene.revision,
+                summary: format!("Command failed: {}", err.message),
+                data: None,
+                warnings: Vec::new(),
+                error: Some(err),
+                metrics: ExecutionMetrics {
+                    duration_ms: elapsed_ms,
+                    memory_delta_bytes: 0,
+                    triangles_processed: None,
+                },
+            },
+        };
+        let resp_bytes = serde_json::to_vec(&resp).map_or(0, |v| v.len());
+        self.telemetry.record_command(
+            cmd_bytes,
+            resp_bytes,
+            elapsed_ms,
+            resp.ok,
+            is_corrective,
+            resp.metrics.triangles_processed.unwrap_or(0),
+        );
+        resp
+    }
+
+    /// Execute an ordered slice of commands (stopping early on failure if `stop_on_error` is true).
+    pub fn execute_batch(
+        &mut self,
+        cmds: Vec<Command>,
+        stop_on_error: bool,
+    ) -> Vec<CommandResponse> {
+        let mut out = Vec::with_capacity(cmds.len());
+        for cmd in cmds {
+            let r = self.execute(cmd);
+            let failed = !r.ok;
+            out.push(r);
+            if failed && stop_on_error {
+                break;
+            }
+        }
+        out
+    }
+
+    fn dispatch(
+        &mut self,
+        cmd: Command,
+    ) -> BleshyResult<(String, Value, Vec<String>, Option<usize>)> {
+        match cmd {
+            Command::CreateScene { name } => {
+                self.history.record_snapshot("create_scene", &self.scene);
+                self.scene = Scene::new(&name);
+                Ok((
+                    format!("Created scene '{name}'"),
+                    json!({ "scene_id": self.scene.id, "name": name }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::InspectScene => {
+                let bounds = self.scene.world_bounds();
+                let objs: Vec<Value> = self
+                    .scene
+                    .objects
+                    .values()
+                    .map(|o| {
+                        let tris = o
+                            .evaluated_mesh
+                            .as_ref()
+                            .or_else(|| {
+                                o.mesh
+                                    .and_then(|m| self.scene.meshes.get(&m).map(|a| &a.render))
+                            })
+                            .map_or(0, |rm| rm.triangle_count());
+                        json!({
+                            "id": o.id,
+                            "name": o.name,
+                            "visible": o.visible,
+                            "triangles": tris,
+                            "modifiers": o.modifiers.entries().len(),
+                            "instances": o.instances.len(),
+                        })
+                    })
+                    .collect();
+                Ok((
+                    format!(
+                        "Scene '{}' has {} objects, {} meshes, {} materials",
+                        self.scene.name,
+                        self.scene.objects.len(),
+                        self.scene.meshes.len(),
+                        self.scene.materials.definitions.len()
+                            + self.scene.materials.instances.len()
+                    ),
+                    json!({
+                        "scene_id": self.scene.id,
+                        "name": self.scene.name,
+                        "bounds_min": bounds.min.to_array(),
+                        "bounds_max": bounds.max.to_array(),
+                        "objects": objs,
+                    }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::SaveScene { path } => {
+                save_native_scene(&self.scene, &path)?;
+                Ok((
+                    format!("Saved scene to {}", path.display()),
+                    json!({ "path": path }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::LoadScene { path } => {
+                let loaded = load_native_scene(&path, &self.budgets)?;
+                self.history.record_snapshot("load_scene", &self.scene);
+                self.scene = loaded;
+                Ok((
+                    format!("Loaded scene '{}' from {}", self.scene.name, path.display()),
+                    json!({ "scene_id": self.scene.id, "objects": self.scene.objects.len() }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::CreatePrimitive {
+                name,
+                spec,
+                transform,
+                smooth,
+                region,
+            } => {
+                let opts = PrimitiveOptions {
+                    transform: Transform::IDENTITY,
+                    smooth,
+                    region,
+                    material_slot: 0,
+                };
+                let em = generate_primitive(&spec, &opts, &self.budgets)?;
+                let asset = MeshAsset::from_editable(&name, em);
+                let stats = asset.render.compute_stats();
+                let tris = stats.triangle_count;
+                self.history
+                    .record_snapshot(format!("create_{name}"), &self.scene);
+                let mid = self.scene.add_mesh(asset);
+                let oid =
+                    self.scene
+                        .create_object(&name, Some(mid), transform, None, &self.budgets)?;
+                Ok((
+                    format!(
+                        "Created primitive '{name}' ({} verts, {} tris)",
+                        stats.vertex_count, tris
+                    ),
+                    json!({ "object_id": oid, "mesh_id": mid, "stats": stats }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::CreateSdfMesh { name, sdf, options } => {
+                let em =
+                    extract_sdf_mesh(&sdf, &options, &self.budgets, &CancellationToken::new())?;
+                let asset = MeshAsset::from_editable(&name, em);
+                let stats = asset.render.compute_stats();
+                let tris = stats.triangle_count;
+                self.history
+                    .record_snapshot(format!("sdf_{name}"), &self.scene);
+                let mid = self.scene.add_mesh(asset);
+                let oid = self.scene.create_object(
+                    &name,
+                    Some(mid),
+                    Transform::IDENTITY,
+                    None,
+                    &self.budgets,
+                )?;
+                Ok((
+                    format!("Extracted SDF mesh '{name}' ({} tris)", tris),
+                    json!({ "object_id": oid, "mesh_id": mid, "stats": stats }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::TransformObject {
+                object_id,
+                transform,
+            } => {
+                transform.validate()?;
+                self.history
+                    .record_snapshot("transform_object", &self.scene);
+                self.scene.set_transform(object_id, transform)?;
+                Ok((
+                    format!("Transformed object {}", object_id.short()),
+                    json!({ "object_id": object_id, "transform": transform }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::DeleteObject { object_id } => {
+                self.history.record_snapshot("delete_object", &self.scene);
+                self.scene.delete_object(object_id)?;
+                Ok((
+                    format!("Deleted object {}", object_id.short()),
+                    json!({ "deleted": object_id }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::AddModifier {
+                object_id,
+                name,
+                modifier,
+            } => {
+                self.history
+                    .record_snapshot(format!("add_modifier_{name}"), &self.scene);
+                let obj = self
+                    .scene
+                    .objects
+                    .get_mut(&object_id)
+                    .ok_or_else(|| BleshyError::not_found("object", object_id))?;
+                let idx = obj.modifiers.push(&name, modifier, &self.budgets)?;
+                let rm = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?;
+                let tris = rm.as_ref().map_or(0, |r| r.triangle_count());
+                Ok((
+                    format!("Added modifier '{name}' at slot {idx} ({tris} tris)"),
+                    json!({ "object_id": object_id, "modifier_index": idx, "triangles": tris }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::ApplyModifiers { object_id } => {
+                self.history.record_snapshot("apply_modifiers", &self.scene);
+                let rm = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?
+                    .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
+                let new_em = EditableMesh::from_render_mesh(&rm);
+                let tris = rm.triangle_count();
+                let new_mid = self.scene.add_mesh(MeshAsset {
+                    id: bleshy_core::MeshId::new(),
+                    name: format!("{}_baked", self.scene.objects[&object_id].name),
+                    editable: Some(Arc::new(new_em)),
+                    render: rm,
+                    revision: self.scene.revision.next(),
+                });
+                let obj = self.scene.objects.get_mut(&object_id).unwrap();
+                obj.mesh = Some(new_mid);
+                obj.modifiers = bleshy_geometry::ModifierStack::new();
+                obj.evaluated_mesh = None;
+                Ok((
+                    format!("Applied modifier stack permanently ({tris} tris)"),
+                    json!({ "object_id": object_id, "mesh_id": new_mid, "triangles": tris }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::BooleanOp {
+                name,
+                lhs_object,
+                rhs_object,
+                operation,
+                allow_sdf_fallback,
+            } => {
+                self.scene.update_world_transforms();
+                let lhs_em = self.world_editable_mesh(lhs_object)?;
+                let rhs_em = self.world_editable_mesh(rhs_object)?;
+                let (res, rep) = execute_boolean(
+                    &lhs_em,
+                    &rhs_em,
+                    operation,
+                    BooleanOptions {
+                        allow_sdf_fallback,
+                        ..Default::default()
+                    },
+                    &self.budgets,
+                )?;
+                let tris = rep.stats.triangle_count;
+                self.history
+                    .record_snapshot(format!("boolean_{name}"), &self.scene);
+                let mid = self.scene.add_mesh(MeshAsset::from_editable(&name, res));
+                let oid = self.scene.create_object(
+                    &name,
+                    Some(mid),
+                    Transform::IDENTITY,
+                    None,
+                    &self.budgets,
+                )?;
+                Ok((
+                    format!("Boolean {operation:?} produced '{name}' ({tris} tris)"),
+                    json!({ "object_id": oid, "mesh_id": mid, "report": rep }),
+                    rep.warnings,
+                    Some(tris),
+                ))
+            }
+            Command::Subdivide {
+                object_id,
+                levels,
+                catmull_clark: use_cc,
+            } => {
+                let em = self.object_editable_mesh(object_id)?;
+                let next = if use_cc {
+                    catmull_clark(&em, levels, &self.budgets)?
+                } else {
+                    loop_subdivide(&em, levels, &self.budgets)?
+                };
+                self.history.record_snapshot("subdivide", &self.scene);
+                let tris = self.replace_object_editable(object_id, next)?;
+                Ok((
+                    format!(
+                        "Subdivided object {} level {levels} -> {tris} tris",
+                        object_id.short()
+                    ),
+                    json!({ "object_id": object_id, "triangles": tris }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::Smooth {
+                object_id,
+                iterations,
+                lambda,
+            } => {
+                let mut em = self.object_editable_mesh(object_id)?;
+                smooth_taubin(&mut em, iterations, lambda, lambda * 1.06, true);
+                self.history.record_snapshot("smooth", &self.scene);
+                let tris = self.replace_object_editable(object_id, em)?;
+                Ok((
+                    format!("Applied Taubin smooth ({iterations} iters)"),
+                    json!({ "object_id": object_id, "triangles": tris }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::Decimate {
+                object_id,
+                target_triangles,
+                preserve_boundaries,
+            } => {
+                let rm = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?
+                    .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
+                let (dec, rep) = decimate_qem(
+                    &rm,
+                    DecimateOptions {
+                        target_triangles,
+                        preserve_boundaries,
+                        ..Default::default()
+                    },
+                );
+                self.history.record_snapshot("decimate", &self.scene);
+                let new_mid = self.scene.add_mesh(MeshAsset::from_render(
+                    format!("{}_decimated", self.scene.objects[&object_id].name),
+                    dec,
+                ));
+                let obj = self.scene.objects.get_mut(&object_id).unwrap();
+                obj.mesh = Some(new_mid);
+                obj.modifiers = bleshy_geometry::ModifierStack::new();
+                obj.evaluated_mesh = None;
+                Ok((
+                    format!(
+                        "Decimated {} -> {} tris",
+                        rep.input_triangles, rep.output_triangles
+                    ),
+                    json!({ "object_id": object_id, "report": rep }),
+                    vec![],
+                    Some(rep.output_triangles),
+                ))
+            }
+            Command::GenerateUvs {
+                object_id,
+                projection,
+                angle_threshold_deg,
+                atlas_resolution,
+                padding_px,
+            } => {
+                let rm = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?
+                    .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
+                let mut copy = (*rm).clone();
+                let data = if let Some(proj) = projection {
+                    project_uvs(&mut copy, proj);
+                    json!({ "object_id": object_id, "mode": "projection" })
+                } else {
+                    let rep = unwrap_angle_charts(
+                        &mut copy,
+                        angle_threshold_deg,
+                        atlas_resolution,
+                        padding_px,
+                    );
+                    json!({ "object_id": object_id, "atlas": rep })
+                };
+                self.history.record_snapshot("generate_uvs", &self.scene);
+                let tris = copy.triangle_count();
+                self.replace_object_render(object_id, copy)?;
+                Ok((
+                    "Generated UVs and orthogonalized tangents".into(),
+                    data,
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::PackUvs {
+                object_id,
+                atlas_resolution,
+                padding_px,
+            } => {
+                let rm = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?
+                    .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
+                let mut copy = (*rm).clone();
+                let rep = pack_uv_atlas(&mut copy, atlas_resolution, padding_px, true);
+                self.history.record_snapshot("pack_uvs", &self.scene);
+                let tris = copy.triangle_count();
+                self.replace_object_render(object_id, copy)?;
+                Ok((
+                    format!(
+                        "Packed {} UV islands (utilization {:.1}%)",
+                        rep.island_count,
+                        rep.utilization * 100.0
+                    ),
+                    json!({ "object_id": object_id, "atlas": rep }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::InspectMesh { object_id } => {
+                let rm = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?
+                    .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
+                let stats = rm.compute_stats();
+                Ok((
+                    format!(
+                        "Mesh stats: {} verts, {} tris",
+                        stats.vertex_count, stats.triangle_count
+                    ),
+                    json!({ "object_id": object_id, "stats": stats }),
+                    vec![],
+                    Some(stats.triangle_count),
+                ))
+            }
+            Command::ValidateMesh {
+                object_id,
+                check_self_intersections,
+            } => {
+                let rm = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?
+                    .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
+                let rep = validate_mesh(&rm, check_self_intersections);
+                Ok((
+                    format!(
+                        "Validation valid={} ({} defects)",
+                        rep.valid,
+                        rep.defects.len()
+                    ),
+                    json!({ "object_id": object_id, "report": rep }),
+                    vec![],
+                    Some(rep.stats.triangle_count),
+                ))
+            }
+            Command::RepairMesh { object_id } => {
+                let rm = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?
+                    .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
+                let mut copy = (*rm).clone();
+                let rep = repair_mesh(&mut copy, &RepairOptions::default())?;
+                self.history.record_snapshot("repair_mesh", &self.scene);
+                let tris = copy.triangle_count();
+                self.replace_object_render(object_id, copy)?;
+                Ok((
+                    format!(
+                        "Repaired mesh (welded={}, holes_filled={})",
+                        rep.vertices_welded, rep.holes_filled
+                    ),
+                    json!({ "object_id": object_id, "repair": rep }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::CreateMaterial {
+                name,
+                base_color_hex,
+                metallic,
+                roughness,
+            } => {
+                let mut def = MaterialDefinition::new(&name);
+                if let Some(hex) = base_color_hex {
+                    def.base_color = LinearColor::from_hex(&hex)?;
+                }
+                if let Some(m) = metallic {
+                    def.metallic = m;
+                }
+                if let Some(r) = roughness {
+                    def.roughness = r;
+                }
+                def.validate()?;
+                self.history
+                    .record_snapshot(format!("create_mat_{name}"), &self.scene);
+                let id = self.scene.materials.insert_definition(def);
+                Ok((
+                    format!("Created material '{name}' ({})", id.short()),
+                    json!({ "material_id": id }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::CreateMaterialFromPreset { name, preset } => {
+                let mut def = build_preset_material(preset);
+                if let Some(n) = name {
+                    def.name = n;
+                }
+                let label = def.name.clone();
+                self.history
+                    .record_snapshot(format!("preset_{label}"), &self.scene);
+                let id = self.scene.materials.insert_definition(def);
+                Ok((
+                    format!("Created preset material '{label}' ({preset:?})"),
+                    json!({ "material_id": id, "preset": preset }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::AssignMaterial {
+                object_id,
+                slot,
+                material_id,
+            } => {
+                self.history.record_snapshot("assign_material", &self.scene);
+                self.scene.assign_material(object_id, slot, material_id)?;
+                Ok((
+                    format!(
+                        "Assigned material {} to object {} slot {slot}",
+                        material_id.short(),
+                        object_id.short()
+                    ),
+                    json!({ "object_id": object_id, "slot": slot, "material_id": material_id }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::SetBaseColor { material_id, hex } => {
+                let col = LinearColor::from_hex(&hex)?;
+                self.history.record_snapshot("set_base_color", &self.scene);
+                let mat = self.scene.materials.get_definition_mut(material_id)?;
+                mat.base_color = col;
+                mat.revision = mat.revision.next();
+                self.scene.revision = self.scene.revision.next();
+                Ok((
+                    format!("Updated base color of {} to {hex}", material_id.short()),
+                    json!({ "material_id": material_id, "hex": hex }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::AdjustPbr {
+                material_id,
+                metallic,
+                roughness,
+                opacity,
+            } => {
+                self.history.record_snapshot("adjust_pbr", &self.scene);
+                let mat = self.scene.materials.get_definition_mut(material_id)?;
+                if let Some(m) = metallic {
+                    mat.metallic = m.clamp(0.0, 1.0);
+                }
+                if let Some(r) = roughness {
+                    mat.roughness = r.clamp(0.04, 1.0);
+                }
+                if let Some(o) = opacity {
+                    mat.opacity = o.clamp(0.0, 1.0);
+                }
+                mat.validate()?;
+                mat.revision = mat.revision.next();
+                self.scene.revision = self.scene.revision.next();
+                Ok((
+                    format!("Adjusted PBR parameters of {}", material_id.short()),
+                    json!({ "material_id": material_id, "metallic": mat.metallic, "roughness": mat.roughness }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::AddMaterialLayer { material_id, layer } => {
+                self.history
+                    .record_snapshot("add_material_layer", &self.scene);
+                let mat = self.scene.materials.get_definition_mut(material_id)?;
+                let name = layer.name.clone();
+                mat.layers.layers.push(layer);
+                mat.revision = mat.revision.next();
+                Ok((
+                    format!("Added material layer '{name}'"),
+                    json!({ "material_id": material_id, "layer_count": mat.layers.layers.len() }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::ApplyGradient {
+                material_id,
+                from_hex,
+                to_hex,
+                angle_deg,
+            } => {
+                let c0 = LinearColor::from_hex(&from_hex)?;
+                let c1 = LinearColor::from_hex(&to_hex)?;
+                self.history.record_snapshot("apply_gradient", &self.scene);
+                let mat = self.scene.materials.get_definition_mut(material_id)?;
+                mat.layers.layers.push(MaterialLayer {
+                    name: "gradient_overlay".into(),
+                    enabled: true,
+                    opacity: 1.0,
+                    blend_mode: bleshy_material::BlendMode::Normal,
+                    mask: bleshy_material::LayerMask::Constant { value: 1.0 },
+                    color: Some(ColorSource::LinearGradient {
+                        ramp: ColorRamp {
+                            stops: vec![
+                                ColorStop {
+                                    position: 0.0,
+                                    color: c0,
+                                },
+                                ColorStop {
+                                    position: 1.0,
+                                    color: c1,
+                                },
+                            ],
+                        },
+                        angle_deg,
+                        object_space: true,
+                    }),
+                    roughness: None,
+                    metallic: None,
+                    height_bump: 0.0,
+                });
+                mat.revision = mat.revision.next();
+                Ok((
+                    format!(
+                        "Applied gradient {from_hex} -> {to_hex} to {}",
+                        material_id.short()
+                    ),
+                    json!({ "material_id": material_id }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::ApplyProceduralTexture {
+                material_id,
+                kind,
+                resolution,
+                scale,
+                seed,
+                generate_normal_map,
+            } => {
+                let mat_snapshot = self.scene.materials.resolve(material_id)?;
+                let base_spec = ProceduralTextureSpec {
+                    name: format!("{}_{kind:?}", mat_snapshot.name),
+                    kind,
+                    role: TextureRole::BaseColor,
+                    width: resolution,
+                    height: resolution,
+                    seed,
+                    scale,
+                    octaves: 5,
+                    domain_warp: 0.08,
+                    ramp: Some(ColorRamp::two_stop(
+                        LinearColor::rgb(
+                            mat_snapshot.base_color.r * 0.55,
+                            mat_snapshot.base_color.g * 0.55,
+                            mat_snapshot.base_color.b * 0.55,
+                        ),
+                        mat_snapshot.base_color,
+                    )),
+                };
+                let color_tex = generate_procedural_texture(&base_spec, &self.budgets)?;
+                let normal_tex = if generate_normal_map {
+                    let h_spec = ProceduralTextureSpec {
+                        role: TextureRole::Height,
+                        ramp: None,
+                        ..base_spec.clone()
+                    };
+                    let h = generate_procedural_texture(&h_spec, &self.budgets)?;
+                    Some(height_to_normal_texture(&h, 2.2, &self.budgets)?)
+                } else {
+                    None
+                };
+
+                self.history
+                    .record_snapshot("apply_procedural_texture", &self.scene);
+                let bc_id = self.scene.add_texture(color_tex);
+                let nm_id = normal_tex.map(|nt| self.scene.add_texture(nt));
+                let mat = self.scene.materials.get_definition_mut(material_id)?;
+                mat.textures.base_color = Some(bc_id);
+                if let Some(nid) = nm_id {
+                    mat.textures.normal = Some(nid);
+                }
+                mat.revision = mat.revision.next();
+                Ok((
+                    format!(
+                        "Generated procedural {kind:?} ({resolution}x{resolution}) on {}",
+                        material_id.short()
+                    ),
+                    json!({ "material_id": material_id, "base_color_texture": bc_id, "normal_texture": nm_id }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::BakeMaterial {
+                object_id,
+                material_id,
+                resolution,
+            } => {
+                let rm = self
+                    .scene
+                    .resolve_object_render_mesh(object_id, &self.budgets)?
+                    .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
+                let mat = self.scene.materials.resolve(material_id)?;
+                let opts = BakeOptions {
+                    width: resolution,
+                    height: resolution,
+                    ..Default::default()
+                };
+                let baked =
+                    bake_material_maps(&rm, &mat, &opts, &self.budgets, &CancellationToken::new())?;
+                let rep = baked.report.clone();
+                self.history.record_snapshot("bake_material", &self.scene);
+                let bc_id = self.scene.add_texture(baked.base_color);
+                let mr_id = self.scene.add_texture(baked.metallic_roughness);
+                let nm_id = self.scene.add_texture(baked.normal);
+                let mdef = self.scene.materials.get_definition_mut(material_id)?;
+                mdef.textures.base_color = Some(bc_id);
+                mdef.textures.metallic_roughness = Some(mr_id);
+                mdef.textures.normal = Some(nm_id);
+                mdef.revision = mdef.revision.next();
+                Ok((
+                    format!(
+                        "Baked {resolution}x{resolution} PBR maps (coverage {:.1}%)",
+                        rep.coverage_ratio * 100.0
+                    ),
+                    json!({ "material_id": material_id, "base_color": bc_id, "metallic_roughness": mr_id, "normal": nm_id, "report": rep }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::InspectMaterial { material_id } => {
+                let mat = self.scene.materials.resolve(material_id)?;
+                Ok((
+                    format!(
+                        "Material '{}' ({:?}, metallic={:.2}, roughness={:.2})",
+                        mat.name, mat.shading_model, mat.metallic, mat.roughness
+                    ),
+                    json!({
+                        "material_id": mat.id,
+                        "name": mat.name,
+                        "shading_model": mat.shading_model,
+                        "base_color_hex": mat.base_color.to_srgb_u8().to_hex(),
+                        "metallic": mat.metallic,
+                        "roughness": mat.roughness,
+                        "opacity": mat.opacity,
+                        "layer_count": mat.layers.layers.len(),
+                        "has_graph": mat.graph.is_some(),
+                        "textures": mat.textures,
+                    }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::ExportMaterial { material_id, path } => {
+                validate_safe_path(&path)?;
+                let mat = self.scene.materials.resolve(material_id)?;
+                if let Some(p) = path.parent()
+                    && !p.as_os_str().is_empty()
+                {
+                    std::fs::create_dir_all(p)?;
+                }
+                std::fs::write(&path, serde_json::to_string_pretty(&mat)?)?;
+                Ok((
+                    format!("Exported material '{}' to {}", mat.name, path.display()),
+                    json!({ "path": path }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::SetCamera {
+                position,
+                target,
+                fov_y_deg,
+            } => {
+                let cam = self
+                    .scene
+                    .cameras
+                    .entry(self.scene.active_camera.clone())
+                    .or_default();
+                cam.position = position;
+                cam.target = target;
+                cam.projection = bleshy_scene::CameraProjection::Perspective { fov_y_deg };
+                Ok((
+                    format!("Updated camera pose eye={position:?} target={target:?}"),
+                    json!({ "camera": cam }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::FrameCamera { view, margin } => {
+                let bounds = self.scene.subject_bounds();
+                let cam = self
+                    .scene
+                    .cameras
+                    .entry(self.scene.active_camera.clone())
+                    .or_default();
+                cam.frame_aabb(&bounds, view, margin);
+                Ok((
+                    format!("Framed camera on scene from {view:?}"),
+                    json!({ "camera": cam }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::SetLightingPreset { preset } => {
+                self.scene.apply_lighting_preset(preset);
+                Ok((
+                    format!("Applied lighting preset {preset:?}"),
+                    json!({ "preset": preset, "light_count": self.scene.lights.len() }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::RenderView {
+                output_path,
+                width,
+                height,
+                pass,
+                quality,
+                transparent_bg,
+            } => {
+                validate_safe_path(&output_path)?;
+                let mut cfg = RenderConfig::from_preset(quality);
+                cfg.width = width;
+                cfg.height = height;
+                cfg.pass = pass;
+                if transparent_bg {
+                    cfg.background = BackgroundMode::Transparent;
+                }
+                let budgets = self.budgets.clone();
+                let mut scene_clone = self.scene.clone();
+                let (_, meta) = self.renderer_mut()?.render_to_png(
+                    &mut scene_clone,
+                    &cfg,
+                    &budgets,
+                    &output_path,
+                )?;
+                self.scene = scene_clone;
+                Ok((
+                    format!(
+                        "Rendered {pass:?} ({width}x{height}) in {:.1}ms -> {}",
+                        meta.render_duration_ms,
+                        output_path.display()
+                    ),
+                    json!({ "metadata": meta }),
+                    meta.warnings,
+                    Some(meta.triangle_count),
+                ))
+            }
+            Command::RenderMultiAngle {
+                output_dir,
+                prefix,
+                resolution,
+                contact_sheet,
+            } => {
+                validate_safe_path(&output_dir)?;
+                let mut cfg = RenderConfig::from_preset(QualityPreset::Standard);
+                cfg.width = resolution;
+                cfg.height = resolution;
+                let budgets = self.budgets.clone();
+                let mut scene_clone = self.scene.clone();
+                let report = self.renderer_mut()?.render_multi_angle(
+                    &mut scene_clone,
+                    InspectionView::all_standard(),
+                    &cfg,
+                    &budgets,
+                    &output_dir,
+                    &prefix,
+                    contact_sheet,
+                )?;
+                self.scene = scene_clone;
+                Ok((
+                    format!(
+                        "Rendered {} viewpoints in {:.1}ms",
+                        report.view_outputs.len(),
+                        report.total_duration_ms
+                    ),
+                    json!({ "report": report }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::CompareReference {
+                rendered_path,
+                reference_path,
+                heatmap_path,
+            } => {
+                validate_safe_path(&rendered_path)?;
+                validate_safe_path(&reference_path)?;
+                let r_img = load_rgba_image(&rendered_path, &self.budgets)?;
+                let ref_img = load_rgba_image(&reference_path, &self.budgets)?;
+                let rep = compare_images(&r_img, &ref_img);
+                if let Some(hp) = heatmap_path {
+                    validate_safe_path(&hp)?;
+                    bleshy_evaluation::save_difference_heatmap(&r_img, &ref_img, &hp)?;
+                }
+                Ok((
+                    format!(
+                        "Visual comparison: SSIM={:.3}, IoU={:.3}, RMSE={:.4}",
+                        rep.ssim, rep.silhouette_iou, rep.rmse
+                    ),
+                    json!({ "comparison": rep }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::AnalyzeReferenceColor {
+                region,
+                rendered_path,
+                reference_path,
+                palette_k,
+            } => {
+                validate_safe_path(&rendered_path)?;
+                validate_safe_path(&reference_path)?;
+                let r_img = load_rgba_image(&rendered_path, &self.budgets)?;
+                let ref_img = load_rgba_image(&reference_path, &self.budgets)?;
+                let rep = analyze_region_color(&region, &ref_img, &r_img, None, palette_k);
+                Ok((
+                    format!(
+                        "Analyzed region '{region}': Delta-E2000={:.2}",
+                        rep.delta_e_2000_mean
+                    ),
+                    json!({ "analysis": rep }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::BeginTransaction { label } => {
+                self.history.begin_transaction(&label, &self.scene)?;
+                Ok((
+                    format!("Began transaction '{label}'"),
+                    json!({ "label": label }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::CommitTransaction => {
+                let label = self.history.commit_transaction()?;
+                Ok((
+                    format!("Committed transaction '{label}'"),
+                    json!({ "label": label }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::RollbackTransaction => {
+                let label = self.history.rollback_transaction(&mut self.scene)?;
+                Ok((
+                    format!("Rolled back transaction '{label}'"),
+                    json!({ "label": label }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::Undo => {
+                let label = self.history.undo(&mut self.scene)?;
+                Ok((
+                    format!("Undid '{label}'"),
+                    json!({ "undone": label }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::Redo => {
+                let label = self.history.redo(&mut self.scene)?;
+                Ok((
+                    format!("Redid '{label}'"),
+                    json!({ "redone": label }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::CreateCheckpoint { label } => {
+                let id = self.history.create_checkpoint(&label, &self.scene);
+                Ok((
+                    format!("Created checkpoint '{label}' ({})", id.short()),
+                    json!({ "checkpoint_id": id, "label": label }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::RestoreCheckpoint { checkpoint_id } => {
+                let label = self
+                    .history
+                    .restore_checkpoint(checkpoint_id, &mut self.scene)?;
+                Ok((
+                    format!("Restored checkpoint '{label}'"),
+                    json!({ "checkpoint_id": checkpoint_id, "label": label }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::ListHistory => {
+                let entries = self.history.entries();
+                Ok((
+                    format!("History has {} undo snapshots", entries.len()),
+                    json!({ "entries": entries, "in_transaction": self.history.in_transaction() }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::ExportAsset { path, object_id } => {
+                let fmt = AssetFormat::from_path(&path)?;
+                match fmt {
+                    AssetFormat::Glb => export_glb(&mut self.scene, &path)?,
+                    AssetFormat::Gltf => export_gltf(&mut self.scene, &path)?,
+                    AssetFormat::NativeScene => save_native_scene(&self.scene, &path)?,
+                    AssetFormat::Obj | AssetFormat::Stl => {
+                        let oid = object_id
+                            .or_else(|| self.scene.objects.keys().next().copied())
+                            .ok_or_else(|| {
+                                BleshyError::new(ErrorCode::NotFound, "no mesh object to export")
+                            })?;
+                        let rm = self
+                            .scene
+                            .resolve_object_render_mesh(oid, &self.budgets)?
+                            .ok_or_else(|| {
+                                BleshyError::new(ErrorCode::NotFound, "object has no mesh")
+                            })?;
+                        if fmt == AssetFormat::Obj {
+                            export_obj(&rm, &path)?;
+                        } else {
+                            export_stl_binary(&rm, &path)?;
+                        }
+                    }
+                    AssetFormat::NativeAsset => save_native_scene(&self.scene, &path)?,
+                }
+                Ok((
+                    format!("Exported asset to {}", path.display()),
+                    json!({ "path": path }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::ImportAsset { path } => {
+                let fmt = AssetFormat::from_path(&path)?;
+                self.history.record_snapshot("import_asset", &self.scene);
+                match fmt {
+                    AssetFormat::Glb | AssetFormat::Gltf => {
+                        let imported = import_gltf_or_glb(&path, &self.budgets)?;
+                        self.scene = imported;
+                        Ok((
+                            format!(
+                                "Imported glTF/GLB scene ({} objects)",
+                                self.scene.objects.len()
+                            ),
+                            json!({ "objects": self.scene.objects.len() }),
+                            vec![],
+                            None,
+                        ))
+                    }
+                    AssetFormat::Obj | AssetFormat::Stl => {
+                        let rm = if fmt == AssetFormat::Obj {
+                            import_obj(&path, &self.budgets)?
+                        } else {
+                            import_stl(&path, &self.budgets)?
+                        };
+                        let tris = rm.triangle_count();
+                        let name = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("imported");
+                        let mid = self.scene.add_mesh(MeshAsset::from_render(name, rm));
+                        let oid = self.scene.create_object(
+                            name,
+                            Some(mid),
+                            Transform::IDENTITY,
+                            None,
+                            &self.budgets,
+                        )?;
+                        Ok((
+                            format!("Imported '{name}' ({tris} tris)"),
+                            json!({ "object_id": oid, "mesh_id": mid, "triangles": tris }),
+                            vec![],
+                            Some(tris),
+                        ))
+                    }
+                    AssetFormat::NativeScene | AssetFormat::NativeAsset => {
+                        self.scene = load_native_scene(&path, &self.budgets)?;
+                        Ok((
+                            format!("Loaded native scene '{}'", self.scene.name),
+                            json!({ "scene_id": self.scene.id }),
+                            vec![],
+                            None,
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
+    fn object_editable_mesh(&mut self, object_id: ObjectId) -> BleshyResult<EditableMesh> {
+        let rm = self
+            .scene
+            .resolve_object_render_mesh(object_id, &self.budgets)?
+            .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
+        let obj = &self.scene.objects[&object_id];
+        if obj.modifiers.is_empty()
+            && let Some(mid) = obj.mesh
+            && let Some(em) = self
+                .scene
+                .meshes
+                .get(&mid)
+                .and_then(|a| a.editable.as_ref())
+        {
+            return Ok((**em).clone());
+        }
+        Ok(EditableMesh::from_render_mesh(&rm))
+    }
+
+    fn world_editable_mesh(&mut self, object_id: ObjectId) -> BleshyResult<EditableMesh> {
+        let mut em = self.object_editable_mesh(object_id)?;
+        let m = self.scene.objects[&object_id].world_matrix;
+        for v in &mut em.vertices {
+            v.position = m.transform_point3(v.position);
+            v.normal = None;
+        }
+        Ok(em)
+    }
+
+    fn replace_object_editable(
+        &mut self,
+        object_id: ObjectId,
+        em: EditableMesh,
+    ) -> BleshyResult<usize> {
+        let name = self.scene.objects[&object_id].name.clone();
+        let asset = MeshAsset::from_editable(name, em);
+        let tris = asset.render.triangle_count();
+        let mid = self.scene.add_mesh(asset);
+        let obj = self.scene.objects.get_mut(&object_id).unwrap();
+        obj.mesh = Some(mid);
+        obj.evaluated_mesh = None;
+        Ok(tris)
+    }
+
+    fn replace_object_render(
+        &mut self,
+        object_id: ObjectId,
+        rm: bleshy_mesh::RenderMesh,
+    ) -> BleshyResult<()> {
+        let name = self.scene.objects[&object_id].name.clone();
+        let asset = MeshAsset::from_render(name, rm);
+        let mid = self.scene.add_mesh(asset);
+        let obj = self.scene.objects.get_mut(&object_id).unwrap();
+        obj.mesh = Some(mid);
+        obj.modifiers = bleshy_geometry::ModifierStack::new();
+        obj.evaluated_mesh = None;
+        Ok(())
+    }
+}
