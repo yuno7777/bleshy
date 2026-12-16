@@ -60,6 +60,8 @@ pub enum DslOp {
     UnwrapLscmBound { alias: String },
     /// Validate `alias`.
     ValidateBound { alias: String },
+    /// Safe bounded geometry repair on `alias`.
+    RepairBound { alias: String },
     /// Define (or reuse) a material preset / color and assign it to `alias`.
     AssignMaterialBound {
         alias: String,
@@ -82,6 +84,7 @@ pub fn compile_dsl(source: &str) -> Result<CompiledDsl, DslDiagnostic> {
     let mut ops = Vec::new();
     let mut stmt_count = 0usize;
     let mut auto_idx = 0usize;
+    let mut params: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
 
     for (line_idx, raw_line) in source.lines().enumerate() {
         let line_no = line_idx + 1;
@@ -90,9 +93,30 @@ pub fn compile_dsl(source: &str) -> Result<CompiledDsl, DslDiagnostic> {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let stripped = trimmed.split("//").next().unwrap_or("").trim();
+        let mut stripped = trimmed.split("//").next().unwrap_or("").trim().to_string();
         if stripped.is_empty() {
             continue;
+        }
+        if let Some(rest) = stripped
+            .strip_prefix("param ")
+            .or_else(|| stripped.strip_prefix("let "))
+            && let Some((k, v)) = rest.split_once('=')
+        {
+            let key = k.trim().to_string();
+            let val = v.trim().to_string();
+            if key.is_empty() || val.is_empty() {
+                return Err(DslDiagnostic {
+                    line: line_no,
+                    column: 1,
+                    message: "parameter definition requires non-empty name and value".into(),
+                    hint: "example: param width = 1.4".into(),
+                });
+            }
+            params.insert(key, val);
+            continue;
+        }
+        for (k, v) in &params {
+            stripped = stripped.replace(&format!("${k}"), v);
         }
         stmt_count += 1;
 
@@ -345,6 +369,11 @@ pub fn compile_dsl(source: &str) -> Result<CompiledDsl, DslDiagnostic> {
                         alias: alias.clone(),
                     });
                 }
+                "repair" => {
+                    ops.push(DslOp::RepairBound {
+                        alias: alias.clone(),
+                    });
+                }
                 "material" | "mat" => {
                     let name = toks.get(1).map(String::as_str).unwrap_or("brushed_steel");
                     let preset = parse_preset(name).ok_or_else(|| DslDiagnostic {
@@ -531,6 +560,12 @@ pub fn execute_dsl(
                     object_id: oid,
                     check_self_intersections: false,
                 }));
+            }
+            DslOp::RepairBound { alias } => {
+                let oid = *bindings
+                    .get(&alias)
+                    .ok_or_else(|| BleshyError::not_found("dsl alias", &alias))?;
+                responses.push(engine.execute(Command::RepairMesh { object_id: oid }));
             }
             DslOp::AssignMaterialBound {
                 alias,

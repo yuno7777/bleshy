@@ -27,10 +27,12 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-/// Stateful MCP server session wrapping a single `CommandEngine` and `ResearchPolicy`.
+/// Stateful MCP server session wrapping a single `CommandEngine`, workflow registry, and `ResearchPolicy`.
 pub struct McpSession {
     pub engine: CommandEngine,
     pub research_policy: ResearchPolicy,
+    pub workflows: std::collections::BTreeMap<String, WorkflowSpec>,
+    pub last_inspected_scene: Option<bleshy_scene::Scene>,
     pub initialized: bool,
 }
 
@@ -38,6 +40,7 @@ impl std::fmt::Debug for McpSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpSession")
             .field("scene", &self.engine.scene.name)
+            .field("workflows", &self.workflows.len())
             .field("initialized", &self.initialized)
             .finish()
     }
@@ -49,6 +52,8 @@ impl McpSession {
         Self {
             engine: CommandEngine::new("mcp_workspace", budgets),
             research_policy: ResearchPolicy::default(),
+            workflows: std::collections::BTreeMap::new(),
+            last_inspected_scene: None,
             initialized: false,
         }
     }
@@ -295,8 +300,41 @@ fn dispatch_tool(session: &mut McpSession, name: &str, args: &Value) -> Result<V
         }
         "bleshy_inspect" => {
             let mode = args.get("mode").and_then(Value::as_str).unwrap_or("scene");
+            if mode == "delta" {
+                let delta = match &session.last_inspected_scene {
+                    Some(prev) => bleshy_scene::SceneDelta::compute(prev, &session.engine.scene),
+                    None => bleshy_scene::SceneDelta::compute(
+                        &bleshy_scene::Scene::new("empty"),
+                        &session.engine.scene,
+                    ),
+                };
+                session.last_inspected_scene = Some(session.engine.scene.clone());
+                return Ok(json!({ "ok": true, "mode": "delta", "delta": delta }));
+            }
+            if mode == "scene" {
+                session.last_inspected_scene = Some(session.engine.scene.clone());
+                let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let mut resp = session.engine.execute(Command::InspectScene);
+                if let Some(obj_arr) = resp
+                    .data
+                    .as_mut()
+                    .and_then(|d| d.get_mut("objects"))
+                    .and_then(Value::as_array_mut)
+                {
+                    let total = obj_arr.len();
+                    let sliced: Vec<Value> =
+                        obj_arr.iter().skip(offset).take(limit).cloned().collect();
+                    *obj_arr = sliced;
+                    if let Some(map) = resp.data.as_mut().and_then(Value::as_object_mut) {
+                        map.insert("total_objects".into(), json!(total));
+                        map.insert("offset".into(), json!(offset));
+                        map.insert("limit".into(), json!(limit));
+                    }
+                }
+                return Ok(serde_json::to_value(resp).unwrap_or(Value::Null));
+            }
             let cmd = match mode {
-                "scene" => Command::InspectScene,
                 "mesh" => {
                     let oid = parse_obj_id(args)?;
                     Command::InspectMesh { object_id: oid }
@@ -434,15 +472,78 @@ fn dispatch_tool(session: &mut McpSession, name: &str, args: &Value) -> Result<V
             Ok(serde_json::to_value(resp).unwrap_or(Value::Null))
         }
         "bleshy_workflow" => {
-            let wf_val = args
-                .get("workflow")
-                .cloned()
-                .ok_or_else(|| "missing 'workflow' object".to_string())?;
-            let spec: WorkflowSpec = serde_json::from_value(wf_val)
-                .map_err(|e| format!("invalid workflow JSON: {e}"))?;
-            let report = execute_workflow(&mut session.engine, &spec, &CancellationToken::new())
-                .map_err(|e| e.to_string())?;
-            Ok(serde_json::to_value(report).unwrap_or(Value::Null))
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("run");
+            match action {
+                "list" => {
+                    let ids: Vec<Value> = session
+                        .workflows
+                        .values()
+                        .map(|w| json!({ "id": w.id, "version": w.version, "nodes": w.nodes.len(), "description": w.description }))
+                        .collect();
+                    Ok(json!({ "ok": true, "workflows": ids }))
+                }
+                "create" | "update" => {
+                    let wf_val = args
+                        .get("workflow")
+                        .cloned()
+                        .ok_or_else(|| "missing 'workflow' object".to_string())?;
+                    let spec: WorkflowSpec = serde_json::from_value(wf_val)
+                        .map_err(|e| format!("invalid workflow JSON: {e}"))?;
+                    crate::workflow::topological_order(&spec).map_err(|e| e.to_string())?;
+                    let id = spec.id.clone();
+                    session.workflows.insert(id.clone(), spec);
+                    Ok(json!({ "ok": true, "action": action, "workflow_id": id }))
+                }
+                "get" => {
+                    let id = args
+                        .get("workflow_id")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| "missing 'workflow_id'".to_string())?;
+                    let spec = session
+                        .workflows
+                        .get(id)
+                        .ok_or_else(|| format!("workflow '{id}' not found"))?;
+                    Ok(json!({ "ok": true, "workflow": spec }))
+                }
+                "delete" => {
+                    let id = args
+                        .get("workflow_id")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| "missing 'workflow_id'".to_string())?;
+                    let existed = session.workflows.remove(id).is_some();
+                    Ok(json!({ "ok": existed, "deleted": id }))
+                }
+                "validate" => {
+                    let wf_val = args
+                        .get("workflow")
+                        .cloned()
+                        .ok_or_else(|| "missing 'workflow' object".to_string())?;
+                    let spec: WorkflowSpec = serde_json::from_value(wf_val)
+                        .map_err(|e| format!("invalid workflow JSON: {e}"))?;
+                    let order =
+                        crate::workflow::topological_order(&spec).map_err(|e| e.to_string())?;
+                    Ok(json!({ "ok": true, "valid": true, "node_order": order }))
+                }
+                "run" => {
+                    let spec = if let Some(wf_val) = args.get("workflow") {
+                        serde_json::from_value::<WorkflowSpec>(wf_val.clone())
+                            .map_err(|e| format!("invalid workflow JSON: {e}"))?
+                    } else if let Some(id) = args.get("workflow_id").and_then(Value::as_str) {
+                        session
+                            .workflows
+                            .get(id)
+                            .cloned()
+                            .ok_or_else(|| format!("workflow '{id}' not found"))?
+                    } else {
+                        return Err("run requires 'workflow' or 'workflow_id'".into());
+                    };
+                    let report =
+                        execute_workflow(&mut session.engine, &spec, &CancellationToken::new())
+                            .map_err(|e| e.to_string())?;
+                    Ok(serde_json::to_value(report).unwrap_or(Value::Null))
+                }
+                other => Err(format!("unknown workflow action '{other}'")),
+            }
         }
         "bleshy_research" => {
             if let Some(url) = args.get("validate_url").and_then(Value::as_str) {
