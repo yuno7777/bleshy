@@ -289,6 +289,70 @@ pub fn apply_linear_blend_skinning(
     Ok(out)
 }
 
+/// Per-bone keyframe animation track (translations, rotations, scales sampled by `times`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnimationTrack {
+    pub bone_index: usize,
+    pub times: Vec<f32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub translations: Vec<Vec3>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rotations: Vec<bleshy_math::Quat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scales: Vec<Vec3>,
+}
+
+/// Named keyframe animation clip targeting a `Skeleton`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnimationClip {
+    pub name: String,
+    pub duration: f32,
+    pub tracks: Vec<AnimationTrack>,
+}
+
+impl AnimationClip {
+    /// Sample local bone transforms at `time_sec` (clamped to `[0, duration]`) using linear / slerp interpolation.
+    #[must_use]
+    pub fn sample_pose(&self, skeleton: &Skeleton, time_sec: f32) -> Vec<Transform> {
+        let mut pose: Vec<Transform> = skeleton.bones.iter().map(|b| b.rest_local).collect();
+        let t = time_sec.clamp(0.0, self.duration.max(0.0));
+        for tr in &self.tracks {
+            if tr.bone_index >= pose.len() || tr.times.is_empty() {
+                continue;
+            }
+            let (i0, i1, alpha) = find_keyframe(&tr.times, t);
+            if tr.translations.len() == tr.times.len() {
+                pose[tr.bone_index].translation =
+                    tr.translations[i0].lerp(tr.translations[i1], alpha);
+            }
+            if tr.rotations.len() == tr.times.len() {
+                pose[tr.bone_index].rotation = tr.rotations[i0].slerp(tr.rotations[i1], alpha);
+            }
+            if tr.scales.len() == tr.times.len() {
+                pose[tr.bone_index].scale = tr.scales[i0].lerp(tr.scales[i1], alpha);
+            }
+        }
+        pose
+    }
+}
+
+fn find_keyframe(times: &[f32], t: f32) -> (usize, usize, f32) {
+    if times.len() == 1 || t <= times[0] {
+        return (0, 0, 0.0);
+    }
+    let last = times.len() - 1;
+    if t >= times[last] {
+        return (last, last, 0.0);
+    }
+    for i in 0..last {
+        if t >= times[i] && t <= times[i + 1] {
+            let dt = (times[i + 1] - times[i]).max(1e-6);
+            return (i, i + 1, ((t - times[i]) / dt).clamp(0.0, 1.0));
+        }
+    }
+    (last, last, 0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

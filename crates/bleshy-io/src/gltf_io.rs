@@ -244,6 +244,43 @@ fn build_gltf_payload(scene: &mut Scene, _is_glb: bool) -> BleshyResult<(Value, 
         let uv_acc = accessors.len();
         accessors.push(json!({ "bufferView": uv_bv, "componentType": 5126, "count": uv_raw.len(), "type": "VEC2" }));
 
+        // If this object has a SkinBinding, emit JOINTS_0 (VEC4 UNSIGNED_SHORT) & WEIGHTS_0 (VEC4 FLOAT).
+        let skin_pair = scene.skins.get(&obj.id);
+        let (joints_acc, weights_acc) = if let Some((_, skin)) = skin_pair
+            && skin.joint_indices.len() == mesh_copy.positions.len()
+            && skin.joint_weights.len() == mesh_copy.positions.len()
+        {
+            let j_bv = push_bytes(
+                &mut bin,
+                &mut buffer_views,
+                bytemuck::cast_slice(&skin.joint_indices),
+                Some(34962),
+            );
+            let j_acc = accessors.len();
+            accessors.push(json!({
+                "bufferView": j_bv,
+                "componentType": 5123,
+                "count": skin.joint_indices.len(),
+                "type": "VEC4"
+            }));
+            let w_bv = push_bytes(
+                &mut bin,
+                &mut buffer_views,
+                bytemuck::cast_slice(&skin.joint_weights),
+                Some(34962),
+            );
+            let w_acc = accessors.len();
+            accessors.push(json!({
+                "bufferView": w_bv,
+                "componentType": 5126,
+                "count": skin.joint_weights.len(),
+                "type": "VEC4"
+            }));
+            (Some(j_acc), Some(w_acc))
+        } else {
+            (None, None)
+        };
+
         let mut primitives = Vec::new();
         for sub in &mesh_copy.submeshes {
             let start = sub.index_offset as usize;
@@ -260,13 +297,18 @@ fn build_gltf_payload(scene: &mut Scene, _is_glb: bool) -> BleshyResult<(Value, 
             );
             let idx_acc = accessors.len();
             accessors.push(json!({ "bufferView": idx_bv, "componentType": 5125, "count": idx_slice.len(), "type": "SCALAR" }));
+            let mut attrs = json!({
+                "POSITION": pos_acc,
+                "NORMAL": norm_acc,
+                "TANGENT": tan_acc,
+                "TEXCOORD_0": uv_acc
+            });
+            if let (Some(ja), Some(wa)) = (joints_acc, weights_acc) {
+                attrs["JOINTS_0"] = json!(ja);
+                attrs["WEIGHTS_0"] = json!(wa);
+            }
             let mut prim = json!({
-                "attributes": {
-                    "POSITION": pos_acc,
-                    "NORMAL": norm_acc,
-                    "TANGENT": tan_acc,
-                    "TEXCOORD_0": uv_acc
-                },
+                "attributes": attrs,
                 "indices": idx_acc,
                 "mode": 4
             });
@@ -291,13 +333,18 @@ fn build_gltf_payload(scene: &mut Scene, _is_glb: bool) -> BleshyResult<(Value, 
         let mesh_idx = meshes.len();
         meshes.push(json!({ "name": obj.name, "primitives": primitives }));
 
+        let skin_idx_opt = skin_pair.map(|(skel_idx, _)| *skel_idx);
         let mut push_node = |name: String, mat4: bleshy_math::Mat4| {
             let node_idx = nodes.len();
-            nodes.push(json!({
+            let mut node = json!({
                 "name": name,
                 "mesh": mesh_idx,
                 "matrix": mat4.to_cols_array()
-            }));
+            });
+            if let Some(sidx) = skin_idx_opt {
+                node["skin"] = json!(sidx);
+            }
+            nodes.push(node);
             root_nodes.push(node_idx);
         };
         if obj.instances.is_empty() {
@@ -308,6 +355,148 @@ fn build_gltf_payload(scene: &mut Scene, _is_glb: bool) -> BleshyResult<(Value, 
                     format!("{}_inst_{k}", obj.name),
                     obj.world_matrix * inst.to_matrix(),
                 );
+            }
+        }
+    }
+
+    // Emit glTF 2.0 skeleton joint nodes, skins (with inverseBindMatrices), and animations.
+    let mut gltf_skins: Vec<Value> = Vec::new();
+    let mut skel_joint_nodes: Vec<Vec<usize>> = Vec::new();
+    for skel in &scene.skeletons {
+        let base_node = nodes.len();
+        let mut joint_indices = Vec::with_capacity(skel.bones.len());
+        for (bi, bone) in skel.bones.iter().enumerate() {
+            let child_nodes: Vec<usize> = skel
+                .bones
+                .iter()
+                .enumerate()
+                .filter_map(|(ci, cb)| (cb.parent == Some(bi)).then_some(base_node + ci))
+                .collect();
+            let mut jnode = json!({
+                "name": bone.name,
+                "translation": bone.rest_local.translation.to_array(),
+                "rotation": bone.rest_local.rotation.to_array(),
+                "scale": bone.rest_local.scale.to_array(),
+            });
+            if !child_nodes.is_empty() {
+                jnode["children"] = json!(child_nodes);
+            }
+            let nid = nodes.len();
+            nodes.push(jnode);
+            joint_indices.push(nid);
+            if bone.parent.is_none() {
+                root_nodes.push(nid);
+            }
+        }
+        let ibm_floats: Vec<f32> = skel
+            .bones
+            .iter()
+            .flat_map(|b| b.inverse_bind.to_cols_array())
+            .collect();
+        let ibm_bv = push_bytes(
+            &mut bin,
+            &mut buffer_views,
+            bytemuck::cast_slice(&ibm_floats),
+            None,
+        );
+        let ibm_acc = accessors.len();
+        accessors.push(json!({
+            "bufferView": ibm_bv,
+            "componentType": 5126,
+            "count": skel.bones.len(),
+            "type": "MAT4"
+        }));
+        gltf_skins.push(json!({
+            "name": skel.name,
+            "joints": joint_indices,
+            "inverseBindMatrices": ibm_acc,
+        }));
+        skel_joint_nodes.push(joint_indices);
+    }
+
+    let mut gltf_animations: Vec<Value> = Vec::new();
+    if let Some(joint_nodes) = skel_joint_nodes.first() {
+        for clip in &scene.animations {
+            let mut samplers = Vec::new();
+            let mut channels = Vec::new();
+            for tr in &clip.tracks {
+                let Some(&target_node) = joint_nodes.get(tr.bone_index) else {
+                    continue;
+                };
+                if tr.times.is_empty() {
+                    continue;
+                }
+                let t_min = tr.times.iter().copied().fold(f32::INFINITY, f32::min);
+                let t_max = tr.times.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                let t_bv = push_bytes(
+                    &mut bin,
+                    &mut buffer_views,
+                    bytemuck::cast_slice(&tr.times),
+                    None,
+                );
+                let t_acc = accessors.len();
+                accessors.push(json!({
+                    "bufferView": t_bv,
+                    "componentType": 5126,
+                    "count": tr.times.len(),
+                    "type": "SCALAR",
+                    "min": [t_min],
+                    "max": [t_max]
+                }));
+
+                if tr.translations.len() == tr.times.len() {
+                    let data: Vec<[f32; 3]> =
+                        tr.translations.iter().map(|v| v.to_array()).collect();
+                    let bv = push_bytes(
+                        &mut bin,
+                        &mut buffer_views,
+                        bytemuck::cast_slice(&data),
+                        None,
+                    );
+                    let acc = accessors.len();
+                    accessors.push(json!({ "bufferView": bv, "componentType": 5126, "count": data.len(), "type": "VEC3" }));
+                    let sidx = samplers.len();
+                    samplers
+                        .push(json!({ "input": t_acc, "output": acc, "interpolation": "LINEAR" }));
+                    channels.push(json!({ "sampler": sidx, "target": { "node": target_node, "path": "translation" } }));
+                }
+                if tr.rotations.len() == tr.times.len() {
+                    let data: Vec<[f32; 4]> = tr.rotations.iter().map(|q| q.to_array()).collect();
+                    let bv = push_bytes(
+                        &mut bin,
+                        &mut buffer_views,
+                        bytemuck::cast_slice(&data),
+                        None,
+                    );
+                    let acc = accessors.len();
+                    accessors.push(json!({ "bufferView": bv, "componentType": 5126, "count": data.len(), "type": "VEC4" }));
+                    let sidx = samplers.len();
+                    samplers
+                        .push(json!({ "input": t_acc, "output": acc, "interpolation": "LINEAR" }));
+                    channels.push(json!({ "sampler": sidx, "target": { "node": target_node, "path": "rotation" } }));
+                }
+                if tr.scales.len() == tr.times.len() {
+                    let data: Vec<[f32; 3]> = tr.scales.iter().map(|v| v.to_array()).collect();
+                    let bv = push_bytes(
+                        &mut bin,
+                        &mut buffer_views,
+                        bytemuck::cast_slice(&data),
+                        None,
+                    );
+                    let acc = accessors.len();
+                    accessors.push(json!({ "bufferView": bv, "componentType": 5126, "count": data.len(), "type": "VEC3" }));
+                    let sidx = samplers.len();
+                    samplers
+                        .push(json!({ "input": t_acc, "output": acc, "interpolation": "LINEAR" }));
+                    channels.push(json!({ "sampler": sidx, "target": { "node": target_node, "path": "scale" } }));
+                }
+            }
+            if !channels.is_empty() {
+                gltf_animations.push(json!({
+                    "name": clip.name,
+                    "samplers": samplers,
+                    "channels": channels
+                }));
             }
         }
     }
@@ -327,6 +516,12 @@ fn build_gltf_payload(scene: &mut Scene, _is_glb: bool) -> BleshyResult<(Value, 
     if !textures.is_empty() {
         root["textures"] = json!(textures);
         root["images"] = json!(images);
+    }
+    if !gltf_skins.is_empty() {
+        root["skins"] = json!(gltf_skins);
+    }
+    if !gltf_animations.is_empty() {
+        root["animations"] = json!(gltf_animations);
     }
     Ok((root, bin))
 }
@@ -626,6 +821,162 @@ pub fn import_gltf_from_bytes(
             }
         }
     }
+    // Import glTF 2.0 skeletons, inverse bind matrices, skin weights, and animations.
+    let mut node_parent_map: HashMap<usize, usize> = HashMap::new();
+    for node in doc.nodes() {
+        for ch in node.children() {
+            node_parent_map.insert(ch.index(), node.index());
+        }
+    }
+    let mut joint_node_to_bone: HashMap<usize, usize> = HashMap::new();
+    for skin in doc.skins() {
+        let reader = skin.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+        let ibms: Vec<bleshy_math::Mat4> = reader
+            .read_inverse_bind_matrices()
+            .map(|iter| {
+                iter.map(|m| bleshy_math::Mat4::from_cols_array_2d(&m))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let joints: Vec<gltf::Node<'_>> = skin.joints().collect();
+        let mut local_idx: HashMap<usize, usize> = HashMap::new();
+        for (bi, jn) in joints.iter().enumerate() {
+            local_idx.insert(jn.index(), bi);
+            joint_node_to_bone.entry(jn.index()).or_insert(bi);
+        }
+        let mut bones = Vec::with_capacity(joints.len());
+        for (bi, jn) in joints.iter().enumerate() {
+            let (t, r, s) = jn.transform().decomposed();
+            let parent = node_parent_map
+                .get(&jn.index())
+                .and_then(|pn| local_idx.get(pn).copied());
+            bones.push(bleshy_scene::Bone {
+                name: jn
+                    .name()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("joint_{bi}")),
+                parent,
+                rest_local: Transform {
+                    translation: Vec3::from_array(t),
+                    rotation: bleshy_math::Quat::from_xyzw(r[0], r[1], r[2], r[3]).normalize(),
+                    scale: Vec3::from_array(s),
+                },
+                inverse_bind: ibms.get(bi).copied().unwrap_or(bleshy_math::Mat4::IDENTITY),
+            });
+        }
+        scene.skeletons.push(bleshy_scene::Skeleton {
+            name: skin
+                .name()
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("skeleton_{}", skin.index())),
+            bones,
+        });
+    }
+
+    // Bind JOINTS_0 / WEIGHTS_0 skin attributes to matching scene objects.
+    for node in doc.nodes() {
+        if let (Some(skin), Some(mesh)) = (node.skin(), node.mesh()) {
+            let mut j_all: Vec<[u16; 4]> = Vec::new();
+            let mut w_all: Vec<[f32; 4]> = Vec::new();
+            for prim in mesh.primitives() {
+                let reader = prim.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+                let pos_cnt = reader.read_positions().map_or(0, Iterator::count);
+                if let Some(js) = reader.read_joints(0) {
+                    j_all.extend(js.into_u16());
+                } else {
+                    j_all.extend(std::iter::repeat_n([0u16; 4], pos_cnt));
+                }
+                if let Some(ws) = reader.read_weights(0) {
+                    w_all.extend(ws.into_f32());
+                } else {
+                    w_all.extend(std::iter::repeat_n([1.0, 0.0, 0.0, 0.0], pos_cnt));
+                }
+            }
+            if !j_all.is_empty() {
+                let node_name = node
+                    .name()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("node_{}", node.index()));
+                if let Some((&oid, _)) = scene.objects.iter().find(|(_, o)| o.name == node_name) {
+                    scene.skins.insert(
+                        oid,
+                        (
+                            skin.index(),
+                            bleshy_scene::SkinBinding {
+                                joint_indices: j_all,
+                                joint_weights: w_all,
+                            },
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    // Import glTF 2.0 keyframe animations.
+    for anim in doc.animations() {
+        let mut tracks_map: HashMap<usize, bleshy_scene::AnimationTrack> = HashMap::new();
+        let mut duration = 0.0_f32;
+        for ch in anim.channels() {
+            let target_node = ch.target().node().index();
+            let Some(&bone_index) = joint_node_to_bone.get(&target_node) else {
+                continue;
+            };
+            let reader = ch.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+            let Some(inputs) = reader.read_inputs() else {
+                continue;
+            };
+            let times: Vec<f32> = inputs.collect();
+            if let Some(&last_t) = times.last() {
+                duration = duration.max(last_t);
+            }
+            let entry =
+                tracks_map
+                    .entry(bone_index)
+                    .or_insert_with(|| bleshy_scene::AnimationTrack {
+                        bone_index,
+                        times: times.clone(),
+                        translations: Vec::new(),
+                        rotations: Vec::new(),
+                        scales: Vec::new(),
+                    });
+            if entry.times.is_empty() {
+                entry.times = times;
+            }
+            if let Some(outputs) = reader.read_outputs() {
+                match outputs {
+                    gltf::animation::util::ReadOutputs::Translations(it) => {
+                        entry.translations = it.map(Vec3::from_array).collect();
+                    }
+                    gltf::animation::util::ReadOutputs::Rotations(it) => {
+                        entry.rotations = it
+                            .into_f32()
+                            .map(|q| {
+                                bleshy_math::Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize()
+                            })
+                            .collect();
+                    }
+                    gltf::animation::util::ReadOutputs::Scales(it) => {
+                        entry.scales = it.map(Vec3::from_array).collect();
+                    }
+                    gltf::animation::util::ReadOutputs::MorphTargetWeights(_) => {}
+                }
+            }
+        }
+        let mut tracks: Vec<bleshy_scene::AnimationTrack> = tracks_map.into_values().collect();
+        tracks.sort_by_key(|t| t.bone_index);
+        if !tracks.is_empty() {
+            scene.animations.push(bleshy_scene::AnimationClip {
+                name: anim
+                    .name()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("clip_{}", anim.index())),
+                duration,
+                tracks,
+            });
+        }
+    }
+
     scene.update_world_transforms();
     Ok(scene)
 }
@@ -722,5 +1073,75 @@ mod tests {
         export_stl_binary(&rm, &stl_path).unwrap();
         let re_stl = import_stl(&stl_path, &budgets).unwrap();
         assert_eq!(re_stl.triangle_count(), rm.triangle_count());
+    }
+
+    #[test]
+    fn roundtrip_glb_skeleton_skin_and_animation_deforms_correctly() {
+        let budgets = ResourceBudgets::default();
+        let dir = std::env::temp_dir().join("bleshy_io_rig_test");
+        let _ = std::fs::create_dir_all(&dir);
+
+        let skel = bleshy_scene::Skeleton::humanoid_basic();
+        let em = generate_primitive(
+            &PrimitiveSpec::Cylinder {
+                radius: 0.1,
+                height: 0.6,
+                segments: 12,
+                capped: true,
+            },
+            &PrimitiveOptions::default(),
+            &budgets,
+        )
+        .unwrap();
+        let vcount = em.to_render_mesh().positions.len();
+        let skin = bleshy_scene::SkinBinding {
+            joint_indices: vec![[5, 6, 0, 0]; vcount],
+            joint_weights: vec![[0.5, 0.5, 0.0, 0.0]; vcount],
+        };
+        let clip = bleshy_scene::AnimationClip {
+            name: "arm_wave".into(),
+            duration: 1.0,
+            tracks: vec![bleshy_scene::AnimationTrack {
+                bone_index: 6,
+                times: vec![0.0, 1.0],
+                translations: vec![],
+                rotations: vec![
+                    bleshy_math::Quat::IDENTITY,
+                    bleshy_math::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                ],
+                scales: vec![],
+            }],
+        };
+
+        let mut scene = Scene::new("rig_roundtrip");
+        let mid = scene.add_mesh(MeshAsset::from_editable("arm_mesh", em));
+        let oid = scene
+            .create_object("arm_obj", Some(mid), Transform::IDENTITY, None, &budgets)
+            .unwrap();
+        scene.skeletons.push(skel);
+        scene.skins.insert(oid, (0, skin));
+        scene.animations.push(clip);
+
+        let glb_path = dir.join("rigged_arm.glb");
+        export_glb(&mut scene, &glb_path).unwrap();
+        let imported = import_gltf_or_glb(&glb_path, &budgets).unwrap();
+        assert_eq!(imported.skeletons.len(), 1);
+        assert_eq!(imported.skeletons[0].bones.len(), 7);
+        assert_eq!(imported.skins.len(), 1);
+        assert_eq!(imported.animations.len(), 1);
+        assert_eq!(imported.animations[0].name, "arm_wave");
+
+        // Sample imported clip at t = 0.5 and verify LBS deformation succeeds!
+        let pose = imported.animations[0].sample_pose(&imported.skeletons[0], 0.5);
+        let (&imp_oid, (_, imp_skin)) = imported.skins.iter().next().unwrap();
+        let imp_mid = imported.objects[&imp_oid].mesh.unwrap();
+        let deformed = bleshy_scene::apply_linear_blend_skinning(
+            &imported.meshes[&imp_mid].render,
+            &imported.skeletons[0],
+            imp_skin,
+            &pose,
+        )
+        .unwrap();
+        assert_eq!(deformed.positions.len(), vcount);
     }
 }

@@ -9,8 +9,10 @@ pub mod boolean;
 pub mod curves;
 pub mod modeling;
 pub mod modifiers;
+pub mod organic;
 pub mod primitives;
 pub mod recipes;
+pub mod sculpt;
 pub mod sdf;
 pub mod selectors;
 pub mod spatial_reasoning;
@@ -26,8 +28,16 @@ pub use curves::{
 };
 pub use modeling::*;
 pub use modifiers::{Modifier, ModifierEntry, ModifierStack};
+pub use organic::{
+    AnatomicalHeadParams, ClothPanelSpec, HairClumpSpec, HandParams, generate_articulated_hand,
+    generate_draped_cloth_panel, generate_hair_cards, generate_hair_clumps, generate_stylised_head,
+};
 pub use primitives::{PrimitiveSpec, generate_primitive};
 pub use recipes::{RecipePart, RecipeSpec, generate_recipe};
+pub use sculpt::{
+    BrushFalloff, FfdLattice, RetopoReport, SculptBrushKind, SculptStroke, SculptUndoDelta,
+    adaptive_subdivide_by_curvature, apply_sculpt_stroke, quad_dominant_retopologize,
+};
 pub use sdf::{
     SdfExtractMethod, SdfExtractOptions, SdfExtractStats, SdfNode, extract_sdf_mesh,
     extract_sdf_mesh_with_stats,

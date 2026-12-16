@@ -104,6 +104,12 @@ pub struct Scene {
     pub environment: EnvironmentLight,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub groups: BTreeMap<String, Vec<ObjectId>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skeletons: Vec<crate::rig::Skeleton>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skins: BTreeMap<ObjectId, (usize, crate::rig::SkinBinding)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animations: Vec<crate::rig::AnimationClip>,
 }
 
 impl Default for Scene {
@@ -132,6 +138,9 @@ impl Scene {
             lights,
             environment,
             groups: BTreeMap::new(),
+            skeletons: Vec::new(),
+            skins: BTreeMap::new(),
+            animations: Vec::new(),
         }
     }
 

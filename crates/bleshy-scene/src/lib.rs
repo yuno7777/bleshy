@@ -13,5 +13,8 @@ pub mod scene;
 pub use camera::{Camera, CameraProjection, InspectionView};
 pub use history::{HistoryEntry, SceneDelta, SceneHistory};
 pub use light::{EnvironmentLight, Light, LightKind, LightingPreset, build_lighting_preset};
-pub use rig::{Bone, Skeleton, SkinBinding, SkinValidationReport, apply_linear_blend_skinning};
+pub use rig::{
+    AnimationClip, AnimationTrack, Bone, Skeleton, SkinBinding, SkinValidationReport,
+    apply_linear_blend_skinning,
+};
 pub use scene::{MeshAsset, Scene, SceneObject};
