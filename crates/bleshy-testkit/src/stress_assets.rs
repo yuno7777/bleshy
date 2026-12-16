@@ -1717,16 +1717,17 @@ pub fn build_asset_03_advanced_helmet(budgets: &ResourceBudgets) -> (Scene, Stre
         &mut scene,
         &mut ceramic,
         ProceduralTextureKind::SurfaceScratches,
-        7.0,
+        9.0,
         301,
-        1.1,
-        LinearColor::from_hex("#C6CCD6").unwrap(),
-        LinearColor::from_hex("#DFE4EC").unwrap(),
+        0.16,
+        LinearColor::from_hex("#CDD4DF").unwrap(),
+        LinearColor::from_hex("#E5EAF2").unwrap(),
         512,
         budgets,
     );
-    ceramic.roughness = 0.28;
-    ceramic.extensions.clearcoat = 0.65;
+    ceramic.roughness = 0.24;
+    ceramic.extensions.clearcoat = 0.72;
+    ceramic.extensions.clearcoat_roughness = 0.08;
     let ceramic_id = scene.materials.insert_definition(ceramic);
 
     let mut titanium = build_preset_material(MaterialPresetKind::BrushedSteel);
@@ -1734,16 +1735,16 @@ pub fn build_asset_03_advanced_helmet(budgets: &ResourceBudgets) -> (Scene, Stre
         &mut scene,
         &mut titanium,
         ProceduralTextureKind::SurfaceScratches,
-        12.0,
+        14.0,
         302,
-        1.6,
+        0.30,
         LinearColor::from_hex("#495260").unwrap(),
         LinearColor::from_hex("#6E788A").unwrap(),
         512,
         budgets,
     );
     titanium.metallic = 0.90;
-    titanium.roughness = 0.30;
+    titanium.roughness = 0.28;
     let titanium_id = scene.materials.insert_definition(titanium);
 
     let mut visor_mat = MaterialDefinition::new("gold_iridium_visor");
@@ -1764,7 +1765,7 @@ pub fn build_asset_03_advanced_helmet(budgets: &ResourceBudgets) -> (Scene, Stre
     cyan_led.emissive_strength = 4.2;
     let led_id = scene.materials.insert_definition(cyan_led);
 
-    // 1. Ergonomic sculpted outer cranium shell with recessed brow & cheek contours
+    // 1. Ergonomic sculpted outer cranium shell with deep wide wrap-around visor channel
     let shell = build_parametric_surface(
         64,
         44,
@@ -1779,19 +1780,22 @@ pub fn build_asset_03_advanced_helmet(budgets: &ResourceBudgets) -> (Scene, Stre
             let fa = if a > PI { a - TAU } else { a };
             let rx = 0.275 + (-(v - 0.35).powi(2) / 0.12).exp() * 0.025;
             let ry = 0.31;
-            let rz = 0.315 + (-(v - 0.50).powi(2) / 0.15).exp() * 0.03;
-            // Aggressive angled visor brow recess + dorsal aerodynamic crest
-            let visor_recess = (-(fa.powi(2) / 0.55 + (p - 0.08).powi(2) / 0.075)).exp();
-            let crest = (-(fa.powi(2) / 0.018)).exp() * ((p - 0.30) / 0.7).clamp(0.0, 1.0);
+            let rz = 0.308 + (-(v - 0.50).powi(2) / 0.15).exp() * 0.026;
+            // Deep wide wrap-around visor bay recess so the curved metallic visor sits proudly visible
+            let visor_recess = (-(fa.powi(2) / 0.88 + (p - 0.06).powi(2) / 0.095)).exp();
+            let brow_lip = (-(fa.powi(2) / 0.80 + (p - 0.38).powi(2) / 0.012)).exp();
+            let crest = (-(fa.powi(2) / 0.018)).exp() * ((p - 0.32) / 0.68).clamp(0.0, 1.0);
             let cheek_panel =
-                ((-(fa.abs() - 0.95).powi(2) / 0.09) - (p + 0.35).powi(2) / 0.08).exp();
+                ((-(fa.abs() - 0.98).powi(2) / 0.08) - (p + 0.36).powi(2) / 0.07).exp();
             let mut x = rx * p.cos() * st;
             let mut y = ry * p.sin() + 0.04;
             let mut z = rz * p.cos() * ct;
-            z -= visor_recess * 0.048;
+            x *= 1.0 - visor_recess * 0.16;
+            z -= visor_recess * 0.085;
+            z += brow_lip * 0.022;
             y += crest * 0.032;
             z += crest * 0.015;
-            x += st.signum() * cheek_panel * 0.022;
+            x += st.signum() * cheek_panel * 0.024;
             Vec3::new(x, y, z)
         },
         |_, _| [1.0, 1.0, 1.0, 1.0],
@@ -1805,22 +1809,22 @@ pub fn build_asset_03_advanced_helmet(budgets: &ResourceBudgets) -> (Scene, Stre
         budgets,
     );
 
-    // 2. Integrated curved metallic-iridium visor shield nestled cleanly inside brow recess
+    // 2. Wrap-around curved gold-iridium visor shield seated cleanly proud of the recessed bay
     let visor = build_parametric_surface(
-        40,
-        24,
+        48,
+        28,
         false,
         false,
         "visor",
         |u, v| {
-            let a = (u - 0.5) * 1.65;
-            let p = -0.24 + v * 0.56;
-            let r = 0.288 - (u - 0.5).abs() * 0.018;
-            let v_dip = (1.0 - (u - 0.5).abs() * 2.0) * 0.025 * (1.0 - v);
+            let a = (u - 0.5) * 1.92; // ±55 deg panoramic wrap
+            let p = -0.22 + v * 0.54;
+            let r = 0.296;
+            let v_dip = (1.0 - (u - 0.5).abs() * 2.0) * 0.028 * (1.0 - v);
             Vec3::new(
-                a.sin() * p.cos() * r * 0.94,
-                0.045 + p.sin() * 0.27 - v_dip,
-                a.cos() * p.cos() * r * 1.08,
+                a.sin() * p.cos() * r * 0.98,
+                0.045 + p.sin() * 0.275 - v_dip,
+                a.cos() * p.cos() * r * 1.11,
             )
         },
         |_, _| [1.0, 1.0, 1.0, 1.0],
@@ -1833,6 +1837,44 @@ pub fn build_asset_03_advanced_helmet(budgets: &ResourceBudgets) -> (Scene, Stre
         visor_id,
         budgets,
     );
+
+    // Dark rubber gasket trim framing top & bottom edge of the visor
+    for (gname, p_edge) in [
+        ("visor_gasket_top", 0.31_f32),
+        ("visor_gasket_bot", -0.21_f32),
+    ] {
+        let gpts: Vec<Vec3> = (0..=16)
+            .map(|i| {
+                let u = i as f32 / 16.0;
+                let a = (u - 0.5) * 1.94;
+                let r = 0.299;
+                let dip = if p_edge < 0.0 {
+                    (1.0 - (u - 0.5).abs() * 2.0) * 0.028
+                } else {
+                    0.0
+                };
+                Vec3::new(
+                    a.sin() * p_edge.cos() * r * 0.98,
+                    0.045 + p_edge.sin() * 0.275 - dip,
+                    a.cos() * p_edge.cos() * r * 1.115,
+                )
+            })
+            .collect();
+        let gcurve = Curve3D::CatmullRom {
+            points: gpts,
+            closed: false,
+            tension: 0.25,
+        };
+        let gasket = tube_along_curve(&gcurve, 0.008, 8, 0.008, true, budgets).unwrap();
+        add_obj(
+            &mut scene,
+            gname,
+            gasket,
+            Transform::IDENTITY,
+            rubber_id,
+            budgets,
+        );
+    }
 
     // 3. Layered Titanium Chin Guard + Recessed Respirator + Arrayed Ventilation Louvers
     let chin = build_parametric_surface(

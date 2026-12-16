@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod heldout_assets;
 pub mod material_lab;
 pub mod stress_assets;
 pub mod stress_assets_env;

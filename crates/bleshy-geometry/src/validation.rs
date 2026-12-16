@@ -769,3 +769,155 @@ fn compact_unreferenced_vertices(mesh: &mut RenderMesh) -> usize {
     mesh.colors = new_col;
     old.saturating_sub(mesh.positions.len())
 }
+
+/// Quantitative geometric approximation error + UV stretch distortion report comparing a
+/// simplified or remeshed `candidate` against a high-detail `reference` mesh via BVH closest-point queries.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceErrorReport {
+    pub rms_error: f32,
+    pub max_hausdorff_error: f32,
+    pub mean_error: f32,
+    /// RMS error as a percentage of reference bounding-box diagonal.
+    pub normalized_rms_pct: f32,
+    /// Mean 3D-to-UV area scale distortion ratio (1.0 = uniform texel density).
+    pub uv_stretch_ratio_p95: f32,
+    pub samples_evaluated: usize,
+}
+
+/// Measure bidirectional surface error (RMS + symmetric Hausdorff approximation) and UV stretch
+/// between `reference` and `candidate` using BVH closest-point queries.
+#[must_use]
+pub fn measure_surface_error(reference: &RenderMesh, candidate: &RenderMesh) -> SurfaceErrorReport {
+    if reference.positions.is_empty()
+        || reference.indices.len() < 3
+        || candidate.positions.is_empty()
+        || candidate.indices.len() < 3
+    {
+        return SurfaceErrorReport {
+            rms_error: 0.0,
+            max_hausdorff_error: 0.0,
+            mean_error: 0.0,
+            normalized_rms_pct: 0.0,
+            uv_stretch_ratio_p95: 1.0,
+            samples_evaluated: 0,
+        };
+    }
+
+    let ref_bvh = MeshBvh::build(&reference.positions, &reference.indices);
+    let cand_bvh = MeshBvh::build(&candidate.positions, &candidate.indices);
+    let diag = reference.aabb().size().length().max(1e-5);
+
+    let mut sum_sq = 0.0_f64;
+    let mut sum_d = 0.0_f64;
+    let mut max_d = 0.0_f32;
+    let mut n = 0usize;
+
+    // Forward distance: candidate vertices -> reference surface
+    let step_c = (candidate.positions.len() / 2048).max(1);
+    for &p in candidate.positions.iter().step_by(step_c) {
+        if let Some(hit) = ref_bvh.closest_point(p) {
+            let d = hit.distance_sq.sqrt();
+            sum_sq += (d as f64) * (d as f64);
+            sum_d += d as f64;
+            max_d = max_d.max(d);
+            n += 1;
+        }
+    }
+    // Reverse distance: reference vertices -> candidate surface (catches dropped thin features!)
+    let step_r = (reference.positions.len() / 2048).max(1);
+    for &p in reference.positions.iter().step_by(step_r) {
+        if let Some(hit) = cand_bvh.closest_point(p) {
+            let d = hit.distance_sq.sqrt();
+            sum_sq += (d as f64) * (d as f64);
+            sum_d += d as f64;
+            max_d = max_d.max(d);
+            n += 1;
+        }
+    }
+
+    let rms = if n > 0 {
+        (sum_sq / n as f64).sqrt() as f32
+    } else {
+        0.0
+    };
+    let mean = if n > 0 {
+        (sum_d / n as f64) as f32
+    } else {
+        0.0
+    };
+
+    // Estimate 95th-percentile texel density stretch ratio on candidate mesh
+    let mut ratios = Vec::new();
+    if candidate.uvs.len() == candidate.positions.len() {
+        for tri in candidate.indices.chunks_exact(3) {
+            let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if a < candidate.positions.len()
+                && b < candidate.positions.len()
+                && c < candidate.positions.len()
+            {
+                let a3 = triangle_area(
+                    candidate.positions[a],
+                    candidate.positions[b],
+                    candidate.positions[c],
+                );
+                let uv0 = candidate.uvs[a];
+                let uv1 = candidate.uvs[b];
+                let uv2 = candidate.uvs[c];
+                let auv = 0.5 * ((uv1 - uv0).perp_dot(uv2 - uv0)).abs();
+                if a3 > 1e-8 && auv > 1e-8 {
+                    ratios.push((a3 / auv).sqrt());
+                }
+            }
+        }
+    }
+    let uv_stretch_ratio_p95 = if ratios.len() >= 4 {
+        ratios.sort_by(f32::total_cmp);
+        let med = ratios[ratios.len() / 2].max(1e-6);
+        let p95 = ratios[(ratios.len() * 95) / 100];
+        (p95 / med).max(1.0)
+    } else {
+        1.0
+    };
+
+    SurfaceErrorReport {
+        rms_error: rms,
+        max_hausdorff_error: max_d,
+        mean_error: mean,
+        normalized_rms_pct: (rms / diag) * 100.0,
+        uv_stretch_ratio_p95,
+        samples_evaluated: n,
+    }
+}
+
+/// Surface-error-bounded QEM decimation: simplifies toward `target_triangles` while guaranteeing
+/// that `normalized_rms_pct <= max_normalized_rms_pct` (backing off target ratio automatically if exceeded).
+pub fn decimate_bounded_surface_error(
+    mesh: &RenderMesh,
+    target_triangles: usize,
+    max_normalized_rms_pct: f32,
+) -> (RenderMesh, bleshy_mesh::DecimateReport, SurfaceErrorReport) {
+    let mut cur_target = target_triangles.max(4);
+    let orig_tris = mesh.triangle_count().max(1);
+    for _ in 0..4 {
+        let opts = bleshy_mesh::DecimateOptions {
+            target_triangles: cur_target,
+            preserve_boundaries: true,
+            ..Default::default()
+        };
+        let (cand, rep) = bleshy_mesh::decimate_qem(mesh, opts);
+        let err = measure_surface_error(mesh, &cand);
+        if err.normalized_rms_pct <= max_normalized_rms_pct || cur_target >= orig_tris {
+            return (cand, rep, err);
+        }
+        // Back off halfway toward original triangle count to respect geometric error bound
+        cur_target = (cur_target + orig_tris) / 2;
+    }
+    let opts = bleshy_mesh::DecimateOptions {
+        target_triangles: orig_tris,
+        preserve_boundaries: true,
+        ..Default::default()
+    };
+    let (cand, rep) = bleshy_mesh::decimate_qem(mesh, opts);
+    let err = measure_surface_error(mesh, &cand);
+    (cand, rep, err)
+}

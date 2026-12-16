@@ -226,7 +226,15 @@ pub fn run_validation_suite(stage: &str, out_root: &Path) -> BleshyResult<Value>
 
     let need_gpu = matches!(
         stage,
-        "all" | "assets" | "materials" | "references" | "polygons" | "benchmarks" | "usability"
+        "all"
+            | "assets"
+            | "heldout"
+            | "m4_20"
+            | "materials"
+            | "references"
+            | "polygons"
+            | "benchmarks"
+            | "usability"
     );
     let mut renderer_opt = if need_gpu {
         Some(HeadlessRenderer::new()?)
@@ -241,8 +249,20 @@ pub fn run_validation_suite(stage: &str, out_root: &Path) -> BleshyResult<Value>
             &out_root.join("assets"),
             &out_root.join("reports"),
             &budgets,
+            "assets",
         )?;
         results.insert("assets".into(), val);
+    }
+    if stage == "heldout" || stage == "m4_20" {
+        let r = renderer_opt.as_mut().unwrap();
+        let val = run_assets_stage(
+            r,
+            &out_root.join("assets"),
+            &out_root.join("reports"),
+            &budgets,
+            stage,
+        )?;
+        results.insert(stage.into(), val);
     }
     if run_all || stage == "materials" {
         let r = renderer_opt.as_mut().unwrap();
@@ -286,15 +306,16 @@ pub fn run_validation_suite(stage: &str, out_root: &Path) -> BleshyResult<Value>
     }))
 }
 
-/// Stage 1: Generate, validate, export, and multi-pass render all 10 stress-test assets.
+/// Stage 1: Generate, validate, export, and multi-pass render original, held-out, or all 20 Milestone IV assets.
 fn run_assets_stage(
     renderer: &mut HeadlessRenderer,
     assets_root: &Path,
     reports_root: &Path,
     budgets: &ResourceBudgets,
+    subset: &str,
 ) -> BleshyResult<Value> {
-    eprintln!("[stage: assets] Building and rendering all 10 stress-test assets...");
-    let builders: Vec<fn(&ResourceBudgets) -> (Scene, StressAssetDescriptor)> = vec![
+    eprintln!("[stage: {subset}] Building and rendering benchmark assets...");
+    let orig_builders: Vec<fn(&ResourceBudgets) -> (Scene, StressAssetDescriptor)> = vec![
         bleshy_testkit::stress_assets::build_asset_01_anime_bust,
         bleshy_testkit::stress_assets::build_asset_02_full_body_character,
         bleshy_testkit::stress_assets::build_asset_03_advanced_helmet,
@@ -306,6 +327,34 @@ fn run_assets_stage(
         bleshy_testkit::stress_assets_env::build_asset_09_natural_environment,
         bleshy_testkit::stress_assets_env::build_asset_10_cinematic_environment,
     ];
+    let heldout_builders: Vec<fn(&ResourceBudgets) -> (Scene, StressAssetDescriptor)> = vec![
+        bleshy_testkit::heldout_assets::build_asset_11_heldout_stylised_knight_bust,
+        bleshy_testkit::heldout_assets::build_asset_12_heldout_cyberpunk_courier,
+        bleshy_testkit::heldout_assets::build_asset_13_heldout_ceramic_tea_set,
+        bleshy_testkit::heldout_assets::build_asset_14_heldout_retro_camera,
+        bleshy_testkit::heldout_assets::build_asset_15_heldout_pagoda_shrine,
+        bleshy_testkit::heldout_assets::build_asset_16_heldout_bonsai_pine,
+        bleshy_testkit::heldout_assets::build_asset_17_heldout_armored_beetle,
+        bleshy_testkit::heldout_assets::build_asset_18_heldout_mecha_drone,
+        bleshy_testkit::heldout_assets::build_asset_19_heldout_alpine_cottage_rock,
+        bleshy_testkit::heldout_assets::build_asset_20_heldout_art_deco_lobby,
+    ];
+    let builders: Vec<fn(&ResourceBudgets) -> (Scene, StressAssetDescriptor)> = match subset {
+        "heldout" => {
+            let mut v = vec![
+                bleshy_testkit::stress_assets::build_asset_03_advanced_helmet
+                    as fn(&ResourceBudgets) -> (Scene, StressAssetDescriptor),
+            ];
+            v.extend(heldout_builders);
+            v
+        }
+        "m4_20" => {
+            let mut v = orig_builders;
+            v.extend(heldout_builders);
+            v
+        }
+        _ => orig_builders,
+    };
 
     let mut summary = Vec::new();
     for builder in builders {

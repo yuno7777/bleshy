@@ -152,13 +152,28 @@ fn anatomical_head_hand_hair_clumps_cards_and_cloth_drape() {
     assert_eq!(hair_parts.len(), 2); // scalp_cap + layered_locks
     assert!(hair_parts[0].mesh.faces.len() > 200);
 
-    // Skeleton-guided continuous humanoid body grounded near y = 0
+    // Verify front face vertices on cranium_jaw have outward +Z normals (no inverted winding!)
+    let front_nz: Vec<f32> = head_parts[0]
+        .mesh
+        .vertices
+        .iter()
+        .filter(|v| v.position.z > 0.08)
+        .filter_map(|v| v.normal.map(|n| n.z))
+        .collect();
+    assert!(!front_nz.is_empty());
+    let avg_face_nz = front_nz.iter().sum::<f32>() / front_nz.len() as f32;
+    assert!(
+        avg_face_nz > 0.3,
+        "cranium_jaw front face normals must point +Z outward, got {avg_face_nz:.3}"
+    );
+
+    // Skeleton-guided continuous humanoid body grounded near y = 0 (torso + 2x arms/hands/legs/feet)
     let body_parts = bleshy_geometry::generate_skeleton_guided_body(
         &bleshy_geometry::HumanoidBodyParams::default(),
         &budgets,
     )
     .unwrap();
-    assert_eq!(body_parts.len(), 7);
+    assert_eq!(body_parts.len(), 9);
     let min_y = body_parts
         .iter()
         .flat_map(|p| p.mesh.vertices.iter().map(|v| v.position.y))

@@ -7,6 +7,7 @@
 
 pub mod boolean;
 pub mod curves;
+pub mod grammars;
 pub mod modeling;
 pub mod modifiers;
 pub mod organic;
@@ -26,6 +27,11 @@ pub use boolean::{
 pub use curves::{
     Curve3D, CurveFrame, extrude_polygon_2d, loft_profiles, parametric_patch, revolve_profile,
     ribbon_along_curve, rotation_minimizing_frames, sweep_profile, tube_along_curve,
+};
+pub use grammars::{
+    ArchStructureSpec, BotanicalTreeOutput, BotanicalTreeSpec, DetailFeatureSpec, DetailPlanReport,
+    DetailPlanner, RoofStyle, TerrainPatchSpec, generate_architectural_structure,
+    generate_bevelled_panel, generate_botanical_tree, generate_terrain_patch,
 };
 pub use modeling::*;
 pub use modifiers::{Modifier, ModifierEntry, ModifierStack};
@@ -63,5 +69,6 @@ pub use subdivision::{
 };
 pub use validation::{
     DefectKind, GeometryCertificate, GeometryDefect, RepairOptions, RepairReport,
-    SurfaceTopologyClass, ValidationReport, certify_mesh, repair_mesh, validate_mesh,
+    SurfaceErrorReport, SurfaceTopologyClass, ValidationReport, certify_mesh,
+    decimate_bounded_surface_error, measure_surface_error, repair_mesh, validate_mesh,
 };

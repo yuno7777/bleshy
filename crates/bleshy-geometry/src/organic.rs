@@ -159,7 +159,8 @@ pub fn generate_stylised_head(
             let b = a + 1;
             let c = (iv + 1) * stride + iu + 1;
             let d = (iv + 1) * stride + iu;
-            head.add_face(EditFace::new(vec![a, d, c, b]).with_region("face"));
+            // Winding [a, b, c, d] produces outward normals for (sin(theta), sin(phi), cos(theta))
+            head.add_face(EditFace::new(vec![a, b, c, d]).with_region("face"));
         }
     }
     crate::sculpt::recompute_normals(&mut head);
@@ -396,8 +397,8 @@ pub fn build_outward_ellipsoid(
             let b = a + 1;
             let c = (iv + 1) * stride + iu + 1;
             let d = (iv + 1) * stride + iu;
-            // Winding [a, d, c, b] produces outward normals for (sin(theta), sin(phi), cos(theta))
-            mesh.add_face(EditFace::new(vec![a, d, c, b]).with_region(region));
+            // Winding [a, b, c, d] produces outward normals for (sin(theta), sin(phi), cos(theta))
+            mesh.add_face(EditFace::new(vec![a, b, c, d]).with_region(region));
         }
     }
     crate::sculpt::recompute_normals(&mut mesh);
@@ -573,7 +574,7 @@ pub fn generate_scalp_capped_hair(
             let b = a + 1;
             let cc = (iv + 1) * stride + iu + 1;
             let d = (iv + 1) * stride + iu;
-            cap.add_face(EditFace::new(vec![a, d, cc, b]).with_region("hair_cap"));
+            cap.add_face(EditFace::new(vec![a, b, cc, d]).with_region("hair_cap"));
         }
     }
     crate::sculpt::recompute_normals(&mut cap);
@@ -834,6 +835,28 @@ pub fn generate_skeleton_guided_body(
             transform: Transform::IDENTITY,
             suggested_material: "cotton".into(),
             region: "arms".into(),
+        });
+
+        // Sculpted hand seated cleanly at wrist tip
+        let wrist = Vec3::new(
+            sx * (params.shoulder_width * 0.62 + 0.06 * s),
+            0.84 * s,
+            0.035 * s,
+        );
+        let hand_blob = build_outward_ellipsoid(
+            wrist,
+            Vec3::new(0.028 * s, 0.055 * s, 0.036 * s),
+            12,
+            10,
+            "hand",
+            [1.0, 1.0, 1.0, 1.0],
+        );
+        parts.push(RecipePart {
+            name: format!("hand_{side}"),
+            mesh: hand_blob,
+            transform: Transform::IDENTITY,
+            suggested_material: "anime_skin".into(),
+            region: "hands".into(),
         });
 
         let leg_curve = Curve3D::CatmullRom {
