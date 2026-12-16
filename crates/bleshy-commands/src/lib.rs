@@ -6,6 +6,7 @@
 pub mod dsl;
 pub mod mcp;
 pub mod neural_worker;
+pub mod quality_engine;
 pub mod research;
 pub mod skills;
 pub mod workflow;
@@ -181,6 +182,10 @@ pub enum Command {
     },
     CompileSemanticAsset {
         spec: SemanticAssetSpec,
+    },
+    RunAutonomousQualityLoop {
+        #[serde(default)]
+        config: quality_engine::QualityLoopConfig,
     },
     SculptMesh {
         object_id: ObjectId,
@@ -1134,6 +1139,22 @@ impl CommandEngine {
                     }),
                     compiled.warnings,
                     Some(total_tris),
+                ))
+            }
+            Command::RunAutonomousQualityLoop { config } => {
+                let report = quality_engine::run_native_quality_loop(self, &config)?;
+                Ok((
+                    format!(
+                        "Native autonomous quality loop: {:.1} -> {:.1} ({} edits accepted, {} rolled back, converged={})",
+                        report.initial_score,
+                        report.final_score,
+                        report.accepted_edits,
+                        report.rolled_back_edits,
+                        report.converged
+                    ),
+                    json!({ "report": report }),
+                    vec![],
+                    Some(report.final_eval.total_triangles),
                 ))
             }
             Command::SculptMesh { object_id, stroke } => {
