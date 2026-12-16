@@ -50,6 +50,7 @@ struct SceneGpu {
     sky_zenith: [f32; 4],
     sky_horizon: [f32; 4],
     ground_color: [f32; 4],
+    env_extra: [f32; 4],
     lights: [LightGpu; 16],
 }
 
@@ -162,12 +163,15 @@ pub struct HeadlessRenderer {
     sky_bgl: wgpu::BindGroupLayout,
     post_bgl: wgpu::BindGroupLayout,
 
+    pbr_layout: wgpu::PipelineLayout,
     pbr_opaque_1x: wgpu::RenderPipeline,
     pbr_opaque_4x: wgpu::RenderPipeline,
     pbr_double_1x: wgpu::RenderPipeline,
     pbr_double_4x: wgpu::RenderPipeline,
     pbr_blend_1x: wgpu::RenderPipeline,
     pbr_blend_4x: wgpu::RenderPipeline,
+    /// Bounded cache of runtime-compiled `MaterialGraph` GPU render pipelines (max 32 entries).
+    graph_pipelines: HashMap<u64, wgpu::RenderPipeline>,
     shadow_pipeline: wgpu::RenderPipeline,
     depth_prepass_pipeline: wgpu::RenderPipeline,
     outline_1x: wgpu::RenderPipeline,
@@ -245,6 +249,13 @@ impl HeadlessRenderer {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                bgl_tex_2d(3),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
             ],
@@ -406,12 +417,14 @@ impl HeadlessRenderer {
             outline_mat_bgl,
             sky_bgl,
             post_bgl,
+            pbr_layout,
             pbr_opaque_1x,
             pbr_opaque_4x,
             pbr_double_1x,
             pbr_double_4x,
             pbr_blend_1x,
             pbr_blend_4x,
+            graph_pipelines: HashMap::new(),
             shadow_pipeline,
             depth_prepass_pipeline,
             outline_1x,
@@ -436,7 +449,65 @@ impl HeadlessRenderer {
     pub fn clear_caches(&mut self) {
         self.mesh_cache.clear();
         self.tex_cache.clear();
+        self.graph_pipelines.clear();
         self.cached_targets = None;
+    }
+
+    /// Number of runtime-compiled `MaterialGraph` GPU pipelines currently cached.
+    #[must_use]
+    pub fn cached_graph_pipeline_count(&self) -> usize {
+        self.graph_pipelines.len()
+    }
+
+    /// Compile and cache a dedicated GPU `RenderPipeline` for a `MaterialGraph` (bounded to 32 entries).
+    fn get_or_compile_graph_pipeline(
+        &mut self,
+        graph: &bleshy_material::MaterialGraph,
+        msaa: u32,
+        double_sided: bool,
+        alpha_blend: bool,
+        budgets: &ResourceBudgets,
+    ) -> Option<u64> {
+        let wgsl_snippet = graph.compile_wgsl(budgets).ok()?;
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        wgsl_snippet.hash(&mut h);
+        msaa.hash(&mut h);
+        double_sided.hash(&mut h);
+        alpha_blend.hash(&mut h);
+        let key = h.finish();
+        if self.graph_pipelines.contains_key(&key) {
+            return Some(key);
+        }
+        if self.graph_pipelines.len() >= 32 {
+            self.graph_pipelines.clear();
+        }
+        let call_glue = "let g_out = eval_material_graph(in.uv, in.world_pos, in.world_pos, n);\n    albedo_rgba = g_out.base_color;\n    metallic = clamp(g_out.metallic, 0.0, 1.0);\n    roughness = clamp(g_out.roughness, 0.04, 1.0);\n    ao = clamp(g_out.ao, 0.0, 1.0);\n    alpha = clamp(g_out.opacity, 0.0, 1.0);";
+        let full_wgsl = SHADER_PBR_MAIN
+            .replace("// __BLESHY_MATERIAL_GRAPH_DECL__", &wgsl_snippet)
+            .replace("// __BLESHY_MATERIAL_GRAPH_CALL__", call_glue);
+        let sm = self
+            .ctx
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("pbr_material_graph"),
+                source: wgpu::ShaderSource::Wgsl(full_wgsl.into()),
+            });
+        let cull = if double_sided || alpha_blend {
+            None
+        } else {
+            Some(wgpu::Face::Back)
+        };
+        let pipe = create_pbr_pipeline(
+            &self.ctx.device,
+            &self.pbr_layout,
+            &sm,
+            msaa,
+            cull,
+            alpha_blend,
+        );
+        self.graph_pipelines.insert(key, pipe);
+        Some(key)
     }
 
     #[must_use]
@@ -672,10 +743,43 @@ impl HeadlessRenderer {
             msaa,
             shadow_res,
         };
+        // Upload optional equirectangular HDRI environment texture and pre-compile any MaterialGraph GPU pipelines.
+        let mut has_hdri = false;
+        if let Some(hdr_tid) = scene.environment.hdr_map
+            && let Some(hdr_tex) = scene.textures.get(&hdr_tid)
+        {
+            self.ensure_gpu_texture(hdr_tid, hdr_tex, budgets);
+            has_hdri = self.tex_cache.contains_key(&hdr_tid);
+        }
+        let mut draw_graph_keys: Vec<Option<u64>> =
+            Vec::with_capacity(opaque_draws.len() + transparent_draws.len());
+        for (is_trans, list) in [(false, &opaque_draws), (true, &transparent_draws)] {
+            for item in list {
+                let gkey = if let Some(ref g) = item.mat.graph {
+                    self.get_or_compile_graph_pipeline(
+                        g,
+                        msaa,
+                        item.mat.double_sided,
+                        is_trans,
+                        budgets,
+                    )
+                } else {
+                    None
+                };
+                draw_graph_keys.push(gkey);
+            }
+        }
+        let mut gkey_iter = draw_graph_keys.into_iter();
+
         self.ensure_targets(target_key);
         let targets = self.cached_targets.as_ref().unwrap();
         let dev = &self.ctx.device;
         let queue = &self.ctx.queue;
+        let env_hdri_view = scene
+            .environment
+            .hdr_map
+            .and_then(|t| self.tex_cache.get(&t).map(|gt| &gt.view))
+            .unwrap_or(&self.white_tex_view);
 
         // Prepare SceneUniform (up to 16 lights per ADR-004)
         let mut gpu_lights = [LightGpu::default(); 16];
@@ -755,6 +859,7 @@ impl HeadlessRenderer {
                 scene.environment.ground_color.b,
                 lcount as f32,
             ],
+            env_extra: [if has_hdri { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
             lights: gpu_lights,
         };
         let scene_buf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -777,6 +882,14 @@ impl HeadlessRenderer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(env_hdri_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&self.mat_sampler),
                 },
             ],
         });
@@ -981,6 +1094,7 @@ impl HeadlessRenderer {
                     None
                 };
 
+                let gkey = gkey_iter.next().flatten();
                 let entry = (
                     item.mesh_key,
                     item.index_offset,
@@ -990,6 +1104,7 @@ impl HeadlessRenderer {
                     ib,
                     m_bg,
                     outline_bg,
+                    gkey,
                 );
                 if is_trans {
                     prepared_trans.push(entry);
@@ -1037,7 +1152,7 @@ impl HeadlessRenderer {
             });
             rpass.set_pipeline(&self.shadow_pipeline);
             rpass.set_bind_group(0, &sbg, &[]);
-            for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _) in &prepared_opaque {
+            for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _, _) in &prepared_opaque {
                 let gm = &self.mesh_cache[mkey];
                 rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
                 rpass.set_vertex_buffer(1, ibuf.slice(..));
@@ -1083,7 +1198,7 @@ impl HeadlessRenderer {
             });
             rpass.set_pipeline(&self.depth_prepass_pipeline);
             rpass.set_bind_group(0, &dbg, &[]);
-            for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _) in &prepared_opaque {
+            for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _, _) in &prepared_opaque {
                 let gm = &self.mesh_cache[mkey];
                 rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
                 rpass.set_vertex_buffer(1, ibuf.slice(..));
@@ -1230,13 +1345,19 @@ impl HeadlessRenderer {
             rpass.set_bind_group(0, &sky_bg, &[]);
             rpass.draw(0..3, 0..1);
 
-            // Opaque geometry
-            for (mkey, ioff, icnt, inst_cnt, double_sided, ibuf, mbg, _) in &prepared_opaque {
-                let pipe = match (msaa > 1, *double_sided) {
-                    (true, false) => &self.pbr_opaque_4x,
-                    (false, false) => &self.pbr_opaque_1x,
-                    (true, true) => &self.pbr_double_4x,
-                    (false, true) => &self.pbr_double_1x,
+            // Opaque geometry (selecting runtime-compiled MaterialGraph pipeline when present!)
+            for (mkey, ioff, icnt, inst_cnt, double_sided, ibuf, mbg, _, gkey) in &prepared_opaque {
+                let pipe = if let Some(k) = gkey
+                    && let Some(gp) = self.graph_pipelines.get(k)
+                {
+                    gp
+                } else {
+                    match (msaa > 1, *double_sided) {
+                        (true, false) => &self.pbr_opaque_4x,
+                        (false, false) => &self.pbr_opaque_1x,
+                        (true, true) => &self.pbr_double_4x,
+                        (false, true) => &self.pbr_double_1x,
+                    }
                 };
                 rpass.set_pipeline(pipe);
                 rpass.set_bind_group(0, &scene_bg, &[]);
@@ -1256,7 +1377,7 @@ impl HeadlessRenderer {
                 } else {
                     &self.outline_1x
                 };
-                for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, outline_opt) in &prepared_opaque {
+                for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, outline_opt, _) in &prepared_opaque {
                     if let Some(obg) = outline_opt {
                         rpass.set_pipeline(opipe);
                         rpass.set_bind_group(0, &outline_scene_bg, &[]);
@@ -1272,12 +1393,15 @@ impl HeadlessRenderer {
             }
 
             // Sorted transparent objects
-            let tpipe = if msaa > 1 {
+            let tpipe_default = if msaa > 1 {
                 &self.pbr_blend_4x
             } else {
                 &self.pbr_blend_1x
             };
-            for (mkey, ioff, icnt, inst_cnt, _, ibuf, mbg, _) in &prepared_trans {
+            for (mkey, ioff, icnt, inst_cnt, _, ibuf, mbg, _, gkey) in &prepared_trans {
+                let tpipe = gkey
+                    .and_then(|k| self.graph_pipelines.get(&k))
+                    .unwrap_or(tpipe_default);
                 rpass.set_pipeline(tpipe);
                 rpass.set_bind_group(0, &scene_bg, &[]);
                 rpass.set_bind_group(1, mbg, &[]);
@@ -1294,7 +1418,7 @@ impl HeadlessRenderer {
                 rpass.set_pipeline(&self.wireframe_pipeline);
                 rpass.set_bind_group(0, &outline_scene_bg, &[]);
                 rpass.set_bind_group(1, wbg, &[]);
-                for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _) in
+                for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _, _) in
                     prepared_opaque.iter().chain(prepared_trans.iter())
                 {
                     let gm = &self.mesh_cache[mkey];

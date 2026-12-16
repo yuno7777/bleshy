@@ -19,6 +19,7 @@ struct SceneUniform {
     sky_zenith: vec4<f32>,         // rgb, w = env_intensity
     sky_horizon: vec4<f32>,        // rgb, w = ambient_fill
     ground_color: vec4<f32>,       // rgb, w = light_count (as f32)
+    env_extra: vec4<f32>,          // x = has_hdri (0 or 1), yzw = reserved
     lights: array<LightUniform, 16>,
 };
 
@@ -51,6 +52,8 @@ struct MaterialUniform {
 @group(0) @binding(0) var<uniform> scene: SceneUniform;
 @group(0) @binding(1) var shadow_tex: texture_depth_2d;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
+@group(0) @binding(3) var env_hdri_tex: texture_2d<f32>;
+@group(0) @binding(4) var env_hdri_sampler: sampler;
 
 @group(1) @binding(0) var<uniform> mat: MaterialUniform;
 @group(1) @binding(1) var base_color_tex: texture_2d<f32>;
@@ -143,12 +146,25 @@ fn f_schlick_roughness(cos_theta: f32, f0: vec3<f32>, roughness: f32) -> vec3<f3
     return f0 + (max_r - f0) * (m2 * m2 * m);
 }
 
-// Analytical studio + sky HDR IBL dome (supports rotation and roughness filtering).
+// Analytical studio + sky HDR IBL dome OR equirectangular HDRI environment texture lookup.
 fn sample_environment_ibl(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
     let c = cos(scene.camera_params.w);
     let s = sin(scene.camera_params.w);
     let d = normalize(vec3<f32>(dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c));
     let up = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+
+    if (scene.env_extra.x > 0.5) {
+        let u = fract(atan2(d.z, d.x) / (2.0 * PI) + 0.5);
+        let v = clamp(acos(clamp(d.y, -1.0, 1.0)) / PI, 0.002, 0.998);
+        let spread = roughness * roughness * 0.085;
+        let c0 = textureSampleLevel(env_hdri_tex, env_hdri_sampler, vec2<f32>(u, v), 0.0).rgb;
+        let c1 = textureSampleLevel(env_hdri_tex, env_hdri_sampler, vec2<f32>(fract(u + spread), clamp(v + spread * 0.5, 0.002, 0.998)), 0.0).rgb;
+        let c2 = textureSampleLevel(env_hdri_tex, env_hdri_sampler, vec2<f32>(fract(u - spread), clamp(v - spread * 0.5, 0.002, 0.998)), 0.0).rgb;
+        let c3 = textureSampleLevel(env_hdri_tex, env_hdri_sampler, vec2<f32>(fract(u + spread * 0.5), clamp(v - spread, 0.002, 0.998)), 0.0).rgb;
+        let c4 = textureSampleLevel(env_hdri_tex, env_hdri_sampler, vec2<f32>(fract(u - spread * 0.5), clamp(v + spread, 0.002, 0.998)), 0.0).rgb;
+        let filtered = c0 * 0.36 + (c1 + c2 + c3 + c4) * 0.16;
+        return filtered * scene.sky_zenith.w;
+    }
 
     var env: vec3<f32>;
     if (d.y >= 0.0) {
@@ -204,11 +220,13 @@ fn encode_id_color(id: u32) -> vec3<f32> {
     return vec3<f32>(r, g, b);
 }
 
+// __BLESHY_MATERIAL_GRAPH_DECL__
+
 @fragment
 fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
     let tex_albedo = textureSample(base_color_tex, mat_sampler, in.uv);
-    let albedo_rgba = mat.base_color * tex_albedo * in.color;
-    let alpha = albedo_rgba.a * mat.emissive_opacity.w;
+    var albedo_rgba = mat.base_color * tex_albedo * in.color;
+    var alpha = albedo_rgba.a * mat.emissive_opacity.w;
 
     // Alpha mask cutout
     let alpha_mode = i32(round(mat.mode_clearcoat.y));
@@ -247,6 +265,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
     if ((mat.ids_and_flags.z & 4u) != 0u) {
         emissive *= em_sample.rgb;
     }
+    // __BLESHY_MATERIAL_GRAPH_CALL__
 
     let render_mode = i32(round(scene.camera_params.y));
     if (render_mode == 1) {

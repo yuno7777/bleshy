@@ -119,6 +119,91 @@ pub fn validate_wgsl_source(name: &str, source: &str) -> bleshy_core::BleshyResu
     Ok(())
 }
 
+/// Load an equirectangular environment image (`.hdr`, `.png`, `.jpg`) safely within `budgets`
+/// for GPU & CPU Image-Based Lighting (`Scene::environment.hdr_map`).
+pub fn load_hdri_environment(
+    path: &std::path::Path,
+    budgets: &bleshy_core::ResourceBudgets,
+) -> bleshy_core::BleshyResult<bleshy_texture::Texture> {
+    let meta = std::fs::metadata(path)?;
+    let fsize = usize::try_from(meta.len()).unwrap_or(usize::MAX);
+    budgets.check_file_size(fsize)?;
+    let dyn_img = image::open(path).map_err(|e| {
+        bleshy_core::BleshyError::new(
+            bleshy_core::ErrorCode::IoError,
+            format!("failed to decode environment map '{}': {e}", path.display()),
+        )
+    })?;
+    let rgba = dyn_img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    budgets.check_texture_dimensions(w, h, 4)?;
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("env_hdri");
+    let mut tex = bleshy_texture::Texture::new_rgba8(
+        name,
+        bleshy_core::TextureRole::BaseColor,
+        w,
+        h,
+        rgba.into_raw(),
+        budgets,
+    )?;
+    tex.generate_mipmaps();
+    Ok(tex)
+}
+
+/// Generate a deterministic synthetic equirectangular HDRI studio lighting map (warm key softbox
+/// + cool rim softbox + dark studio floor) for reproducible offline IBL testing.
+pub fn generate_synthetic_studio_hdri(
+    width: u32,
+    height: u32,
+    budgets: &bleshy_core::ResourceBudgets,
+) -> bleshy_core::BleshyResult<bleshy_texture::Texture> {
+    budgets.check_texture_dimensions(width, height, 4)?;
+    let mut data = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        let v = (y as f32 + 0.5) / height as f32;
+        let phi = v * std::f32::consts::PI; // 0 = zenith (+Y), PI = nadir (-Y)
+        let sp = phi.sin();
+        let cp = phi.cos();
+        for x in 0..width {
+            let u = (x as f32 + 0.5) / width as f32;
+            let theta = (u - 0.5) * std::f32::consts::TAU;
+            let dir = bleshy_math::Vec3::new(theta.cos() * sp, cp, theta.sin() * sp);
+
+            // Distinct directional studio softboxes (warm amber key on +X/+Y, cool cyan fill on -X/+Y)
+            let key = dir
+                .dot(bleshy_math::Vec3::new(0.65, 0.55, 0.52).normalize())
+                .max(0.0)
+                .powf(12.0);
+            let fill = dir
+                .dot(bleshy_math::Vec3::new(-0.75, 0.35, -0.55).normalize())
+                .max(0.0)
+                .powf(8.0);
+            let sky = (cp * 0.5 + 0.5).clamp(0.0, 1.0);
+            let r = (0.08 + 0.14 * sky + key * 2.2 + fill * 0.12).clamp(0.0, 1.0);
+            let g = (0.09 + 0.16 * sky + key * 1.4 + fill * 0.65).clamp(0.0, 1.0);
+            let b = (0.12 + 0.22 * sky + key * 0.55 + fill * 1.8).clamp(0.0, 1.0);
+            let idx = ((y * width + x) * 4) as usize;
+            data[idx] = (r.powf(1.0 / 2.2) * 255.0).round() as u8;
+            data[idx + 1] = (g.powf(1.0 / 2.2) * 255.0).round() as u8;
+            data[idx + 2] = (b.powf(1.0 / 2.2) * 255.0).round() as u8;
+            data[idx + 3] = 255;
+        }
+    }
+    let mut tex = bleshy_texture::Texture::new_rgba8(
+        "synthetic_studio_hdri",
+        bleshy_core::TextureRole::BaseColor,
+        width,
+        height,
+        data,
+        budgets,
+    )?;
+    tex.generate_mipmaps();
+    Ok(tex)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +334,119 @@ mod tests {
             .render_scene_rgba(&mut scene, &cfg, &budgets)
             .unwrap();
         assert_eq!(toon_img.dimensions(), (128, 128));
+    }
+
+    #[test]
+    fn runtime_material_graph_and_equirectangular_hdri_ibl_work_on_cpu_and_gpu() {
+        use bleshy_geometry::primitives::PrimitiveOptions;
+        use bleshy_geometry::{PrimitiveSpec, generate_primitive};
+        use bleshy_material::MaterialDefinition;
+        use bleshy_math::Transform;
+        use bleshy_scene::{InspectionView, LightingPreset, MeshAsset, Scene};
+
+        let budgets = ResourceBudgets::default();
+        let mut scene = Scene::new("graph_and_hdri_test");
+        scene.apply_lighting_preset(LightingPreset::StudioProduct);
+        // Disable direct lights so IBL environment difference is 100% isolated
+        for l in &mut scene.lights {
+            l.enabled = false;
+        }
+        let sphere = generate_primitive(
+            &PrimitiveSpec::UvSphere {
+                radius: 0.7,
+                segments: 24,
+                rings: 18,
+            },
+            &PrimitiveOptions::default(),
+            &budgets,
+        )
+        .unwrap();
+        let mid = scene.add_mesh(MeshAsset::from_editable("chrome_ball", sphere));
+
+        // Build a real MaterialGraph producing a green-gold gradient albedo & low roughness
+        let mut g = MaterialGraph::default();
+        let n_uv = g.add_node(GraphNodeKind::Gradient { angle_deg: 45.0 });
+        let n_c0 = g.add_node(GraphNodeKind::ConstColor {
+            value: LinearColor::rgb(0.10, 0.85, 0.35),
+        });
+        let n_c1 = g.add_node(GraphNodeKind::ConstColor {
+            value: LinearColor::rgb(0.95, 0.72, 0.18),
+        });
+        let n_mix = g.add_node(GraphNodeKind::Mix);
+        let n_met = g.add_node(GraphNodeKind::ConstScalar { value: 0.90 });
+        let n_rgh = g.add_node(GraphNodeKind::ConstScalar { value: 0.14 });
+        g.connect(n_c0, n_mix, "a");
+        g.connect(n_c1, n_mix, "b");
+        g.connect(n_uv, n_mix, "t");
+        g.outputs.base_color = Some(n_mix);
+        g.outputs.metallic = Some(n_met);
+        g.outputs.roughness = Some(n_rgh);
+
+        let mut mat = MaterialDefinition::new("graph_metal");
+        mat.base_color = LinearColor::rgb(0.05, 0.05, 0.05); // dark fallback so graph override is unmistakable!
+        mat.metallic = 0.0;
+        mat.roughness = 0.95;
+        mat.graph = Some(g);
+        let mat_id = scene.materials.insert_definition(mat);
+        let oid = scene
+            .create_object(
+                "chrome_ball",
+                Some(mid),
+                Transform::IDENTITY,
+                None,
+                &budgets,
+            )
+            .unwrap();
+        scene.assign_material(oid, 0, mat_id).unwrap();
+        let bounds = scene.world_bounds();
+        scene
+            .cameras
+            .entry(scene.active_camera.clone())
+            .or_default()
+            .frame_aabb(&bounds, InspectionView::ThreeQuarter, 1.3);
+
+        let mut cfg = RenderConfig::from_preset(bleshy_core::QualityPreset::Preview);
+        cfg.width = 96;
+        cfg.height = 96;
+
+        // 1. CPU baseline (no HDRI) vs CPU with synthetic equirectangular HDRI
+        let cpu = CpuRasterRenderer::new(budgets.clone());
+        let (cpu_no_hdri, _) = cpu.render_scene_rgba(&mut scene, &cfg).unwrap();
+        let hdri = generate_synthetic_studio_hdri(128, 64, &budgets).unwrap();
+        let hdri_id = scene.add_texture(hdri);
+        scene.environment.hdr_map = Some(hdri_id);
+        let (cpu_with_hdri, _) = cpu.render_scene_rgba(&mut scene, &cfg).unwrap();
+
+        let mut cpu_diff = 0u64;
+        for (a, b) in cpu_no_hdri.pixels().zip(cpu_with_hdri.pixels()) {
+            cpu_diff += (a[0].abs_diff(b[0]) as u64)
+                + (a[1].abs_diff(b[1]) as u64)
+                + (a[2].abs_diff(b[2]) as u64);
+        }
+        assert!(
+            cpu_diff > 500,
+            "equirectangular HDRI must visibly change CPU IBL reflections, diff={cpu_diff}"
+        );
+
+        // 2. GPU runtime MaterialGraph pipeline compilation + HDRI IBL (when a GPU adapter is present)
+        if let Ok(mut gpu) = HeadlessRenderer::new() {
+            let (gpu_with_hdri, _) = gpu.render_scene(&mut scene, &cfg, &budgets).unwrap();
+            assert!(
+                gpu.cached_graph_pipeline_count() >= 1,
+                "expected runtime-compiled MaterialGraph GPU pipeline in cache"
+            );
+            scene.environment.hdr_map = None;
+            let (gpu_no_hdri, _) = gpu.render_scene(&mut scene, &cfg, &budgets).unwrap();
+            let mut gpu_diff = 0u64;
+            for (a, b) in gpu_no_hdri.pixels().zip(gpu_with_hdri.pixels()) {
+                gpu_diff += (a[0].abs_diff(b[0]) as u64)
+                    + (a[1].abs_diff(b[1]) as u64)
+                    + (a[2].abs_diff(b[2]) as u64);
+            }
+            assert!(
+                gpu_diff > 500,
+                "equirectangular HDRI must visibly change GPU IBL reflections, diff={gpu_diff}"
+            );
+        }
     }
 }

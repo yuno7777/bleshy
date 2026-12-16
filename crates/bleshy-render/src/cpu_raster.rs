@@ -385,6 +385,12 @@ impl CpuRasterRenderer {
             scene.environment.ground_color.b,
         );
         let env_intensity = scene.environment.intensity;
+        let env_rotation_rad = scene.environment.rotation_deg.to_radians();
+        let env_hdri = scene
+            .environment
+            .hdr_map
+            .and_then(|tid| scene.textures.get(&tid))
+            .map(std::convert::AsRef::as_ref);
 
         let ctx = ShadeContext {
             config,
@@ -396,6 +402,8 @@ impl CpuRasterRenderer {
             sky_horizon,
             ground_color,
             env_intensity,
+            env_rotation_rad,
+            env_hdri,
         };
 
         // Rasterize all tiles in parallel with rayon!
@@ -900,6 +908,8 @@ struct ShadeContext<'a> {
     sky_horizon: Vec3,
     ground_color: Vec3,
     env_intensity: f32,
+    env_rotation_rad: f32,
+    env_hdri: Option<&'a Texture>,
 }
 
 fn eval_background(ctx: &ShadeContext<'_>, v_frac: f32) -> [f32; 4] {
@@ -1038,10 +1048,45 @@ fn rasterize_tri_in_tile(
                 normal = normalize_safe(t_vec * ts.x + b_vec * ts.y + normal * ts.z, normal);
             }
 
+            let mut mat_metallic = mat.def.metallic;
+            let mut mat_roughness = mat.def.roughness;
+            if let Some(ref g) = mat.def.graph {
+                let order: Vec<u32> = g.nodes.iter().map(|n| n.id).collect();
+                let gctx = bleshy_material::SurfaceEvalContext {
+                    uv,
+                    object_pos: world_pos,
+                    world_pos,
+                    normal,
+                    curvature: 0.0,
+                    region: "",
+                };
+                let fallback = bleshy_material::EvaluatedSurface {
+                    base_color: LinearColor::new(base.x, base.y, base.z, alpha),
+                    metallic: mat_metallic,
+                    roughness: mat_roughness,
+                    emissive: mat.def.emissive,
+                    opacity: alpha,
+                    ao: 1.0,
+                    height: 0.0,
+                };
+                let g_out = g.evaluate_cpu(&order, &gctx, fallback);
+                base = Vec3::new(g_out.base_color.r, g_out.base_color.g, g_out.base_color.b);
+                alpha = g_out.opacity;
+                mat_metallic = g_out.metallic;
+                mat_roughness = g_out.roughness;
+            }
+
             let shaded = match ctx.config.pass {
-                RenderPassKind::FinalColor => {
-                    shade_pbr_or_toon(ctx, mat, world_pos, normal, base, alpha)
-                }
+                RenderPassKind::FinalColor => shade_pbr_or_toon(
+                    ctx,
+                    mat,
+                    world_pos,
+                    normal,
+                    base,
+                    alpha,
+                    mat_metallic,
+                    mat_roughness,
+                ),
                 RenderPassKind::UnlitBaseColor => [base.x, base.y, base.z, 1.0],
                 RenderPassKind::Depth => [z, z, z, 1.0],
                 RenderPassKind::WorldNormals => [
@@ -1084,6 +1129,7 @@ fn rasterize_tri_in_tile(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn shade_pbr_or_toon(
     ctx: &ShadeContext<'_>,
     mat: &CpuMaterial,
@@ -1091,11 +1137,13 @@ fn shade_pbr_or_toon(
     n: Vec3,
     base: Vec3,
     alpha: f32,
+    metallic_in: f32,
+    roughness_in: f32,
 ) -> [f32; 4] {
     let v = normalize_safe(ctx.cam_pos - world_pos, Vec3::Z);
     let ndotv = n.dot(v).max(1e-4);
-    let metallic = mat.def.metallic.clamp(0.0, 1.0);
-    let roughness = mat.def.roughness.clamp(0.04, 1.0);
+    let metallic = metallic_in.clamp(0.0, 1.0);
+    let roughness = roughness_in.clamp(0.04, 1.0);
     let f0 = Vec3::splat(0.04).lerp(base, metallic);
 
     let shadow = ctx.shadow_map.map_or(1.0, |sm| sm.sample_pcf(world_pos));
@@ -1195,16 +1243,34 @@ fn shade_pbr_or_toon(
                 lo += (diff + spec) * light.color * (atten * ndotl * sh);
             }
 
-            // Hemisphere procedural IBL ambient
-            let sky_t = (n.y * 0.5 + 0.5).clamp(0.0, 1.0);
-            let hemi = ctx.ground_color.lerp(ctx.sky_zenith, sky_t) * ctx.env_intensity;
+            // Equirectangular HDRI IBL when bound, otherwise hemisphere procedural IBL ambient
             let r_dir = (-v) - n * (2.0 * (-v).dot(n));
-            let refl_t = (r_dir.y * 0.5 + 0.5).clamp(0.0, 1.0);
-            let env_spec = ctx
-                .ground_color
-                .lerp(ctx.sky_horizon.lerp(ctx.sky_zenith, refl_t), refl_t)
-                * ctx.env_intensity
-                * (1.0 - roughness * 0.7);
+            let (hemi, env_spec) = if let Some(hdri) = ctx.env_hdri {
+                let sample_eq = |dir: Vec3| -> Vec3 {
+                    let c = ctx.env_rotation_rad.cos();
+                    let s = ctx.env_rotation_rad.sin();
+                    let d = normalize_safe(
+                        Vec3::new(dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c),
+                        Vec3::Y,
+                    );
+                    let u = (d.z.atan2(d.x) / std::f32::consts::TAU + 0.5).rem_euclid(1.0);
+                    let tv =
+                        (d.y.clamp(-1.0, 1.0).acos() / std::f32::consts::PI).clamp(0.002, 0.998);
+                    let col = hdri.sample(Vec2::new(u, tv));
+                    Vec3::new(col.r, col.g, col.b) * ctx.env_intensity
+                };
+                (sample_eq(n), sample_eq(r_dir) * (1.0 - roughness * 0.55))
+            } else {
+                let sky_t = (n.y * 0.5 + 0.5).clamp(0.0, 1.0);
+                let h = ctx.ground_color.lerp(ctx.sky_zenith, sky_t) * ctx.env_intensity;
+                let refl_t = (r_dir.y * 0.5 + 0.5).clamp(0.0, 1.0);
+                let es = ctx
+                    .ground_color
+                    .lerp(ctx.sky_horizon.lerp(ctx.sky_zenith, refl_t), refl_t)
+                    * ctx.env_intensity
+                    * (1.0 - roughness * 0.7);
+                (h, es)
+            };
             let fres_env = f0 + (Vec3::splat(1.0 - roughness).max(f0) - f0) * (1.0 - ndotv).powi(5);
             let kd_env = (Vec3::ONE - fres_env) * (1.0 - metallic);
             lo += (kd_env * base * hemi + fres_env * env_spec) * 0.45;
