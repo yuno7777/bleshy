@@ -1,0 +1,2138 @@
+{
+  "asset_count": 20,
+  "assets": [
+    {
+      "generation_commands": [
+        "build_parametric_surface(72x56 anime head with jaw/chin/nose/lip/socket sculpting + blush vertex colors)",
+        "build_parametric_surface(sculpted ears, sclera, gradient anime iris with catchlights)",
+        "tube_along_curve(upper lashes, arched brows, gold lapel piping)",
+        "build_parametric_surface(neck/clavicle, tailored high-collar coat + fabric weave normal map, pleated cravat)",
+        "build_tapered_hair_lock x37(side-swept fringe + face-framing locks + layered back volume with silver-lavender gradient)"
+      ],
+      "id": "01_anime_bust",
+      "performance": {
+        "closeup_render_ms": 4.632,
+        "export_glb_and_native_ms": 70.676,
+        "generation_ms": 31.133,
+        "glb_bytes": 1676516,
+        "gpu_cached_mesh_bytes": 1641224,
+        "gpu_cached_texture_bytes": 699048,
+        "gpu_vram_used_mib": 1482.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            0.7200000286102295,
+            0.2800000011920929,
+            1.4800000190734863
+          ],
+          "camera_target": [
+            0.0,
+            0.07999999821186066,
+            0.0
+          ],
+          "cpu_prepare_ms": 15.4921,
+          "draw_calls": 94,
+          "gpu_wait_ms": 6.4637,
+          "height": 1080,
+          "instance_count": 27,
+          "output_path": "out/milestone4\\assets\\01_anime_bust\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 11.3917,
+          "quality": "high",
+          "readback_copy_ms": 1.6353,
+          "render_duration_ms": 23.595299999999998,
+          "texture_memory_bytes": 699048,
+          "triangle_count": 36054,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "01_anime_bust",
+        "native_scene_bytes": 29164116,
+        "process_ram_mib": 221.012,
+        "title": "High-Quality Anime Character Bust",
+        "validation_ms": 19.589,
+        "wireframe_render_ms": 4.771
+      },
+      "secondary_views": [],
+      "target_tri_max": 35000,
+      "target_tri_min": 15000,
+      "title": "High-Quality Anime Character Bust",
+      "validation": {
+        "all_valid": false,
+        "boundary_edges": 606,
+        "degenerate_triangles": 96,
+        "effective_instanced_triangles": 36054,
+        "geometry_memory_bytes": 1641224,
+        "invalid_uv_vertices": 0,
+        "material_count": 11,
+        "non_manifold_edges": 88,
+        "object_count": 24,
+        "objects_with_defects": [
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 48,
+                "detail": "48 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 65,
+                "detail": "65 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 44,
+                "detail": "44 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 48,
+            "non_manifold_edges": 44,
+            "object": "sclera_l",
+            "triangles": 864
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 48,
+                "detail": "48 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 65,
+                "detail": "65 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 44,
+                "detail": "44 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 48,
+            "non_manifold_edges": 44,
+            "object": "sclera_r",
+            "triangles": 864
+          }
+        ],
+        "texture_count": 2,
+        "texture_memory_bytes": 524288,
+        "total_instances": 24,
+        "unique_triangles": 36054,
+        "unique_vertices": 18884
+      },
+      "workarounds_and_notes": [
+        "Facial landmarks & blush shading encoded analytically via parametric surface deformation + vertex color rather than brush-based digital sculpting (not yet in Milestone I).",
+        "Iris highlights use unlit vertex-colored radial geometry because Milestone I lacks UV-painted 2D anime eye texture authoring tools."
+      ]
+    },
+    {
+      "generation_commands": [
+        "build_parametric_surface(sculpted head, fitted tunic, open folded adventurer coat + Solidify modifier)",
+        "build_tapered_hair_lock x22(layered auburn hair)",
+        "tube_along_curve(arms, gold coat trim, 10 articulated individual fingers & thumbs)",
+        "build_parametric_surface(legs, tall cuffed boots) + leather/weave procedural textures"
+      ],
+      "id": "02_full_body_character",
+      "performance": {
+        "closeup_render_ms": 5.076,
+        "export_glb_and_native_ms": 147.769,
+        "generation_ms": 81.406,
+        "glb_bytes": 2264284,
+        "gpu_cached_mesh_bytes": 2080240,
+        "gpu_cached_texture_bytes": 1398096,
+        "gpu_vram_used_mib": 1482.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            1.350000023841858,
+            1.149999976158142,
+            2.549999952316284
+          ],
+          "camera_target": [
+            0.0,
+            0.8999999761581421,
+            0.0
+          ],
+          "cpu_prepare_ms": 30.0702,
+          "draw_calls": 123,
+          "gpu_wait_ms": 2.6966,
+          "height": 1080,
+          "instance_count": 41,
+          "output_path": "out/milestone4\\assets\\02_full_body_character\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 10.2609,
+          "quality": "high",
+          "readback_copy_ms": 2.216,
+          "render_duration_ms": 34.983599999999996,
+          "texture_memory_bytes": 1398096,
+          "triangle_count": 43476,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "02_full_body_character",
+        "native_scene_bytes": 41002481,
+        "process_ram_mib": 222.941,
+        "title": "Full-Body Fantasy Adventurer",
+        "validation_ms": 20.926,
+        "wireframe_render_ms": 5.129
+      },
+      "secondary_views": [
+        "closeup_face.png"
+      ],
+      "target_tri_max": 60000,
+      "target_tri_min": 25000,
+      "title": "Full-Body Fantasy Adventurer",
+      "validation": {
+        "all_valid": false,
+        "boundary_edges": 564,
+        "degenerate_triangles": 164,
+        "effective_instanced_triangles": 43476,
+        "geometry_memory_bytes": 2080240,
+        "invalid_uv_vertices": 0,
+        "material_count": 14,
+        "non_manifold_edges": 146,
+        "object_count": 39,
+        "objects_with_defects": [
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 28,
+                "detail": "28 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 39,
+                "detail": "39 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 24,
+                "detail": "24 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 28,
+            "non_manifold_edges": 24,
+            "object": "adventurer_ear_right",
+            "triangles": 336
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 36,
+                "detail": "36 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 49,
+                "detail": "49 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 32,
+                "detail": "32 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 36,
+            "non_manifold_edges": 32,
+            "object": "adventurer_sclera_left",
+            "triangles": 504
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 36,
+                "detail": "36 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 49,
+                "detail": "49 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 32,
+                "detail": "32 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 36,
+            "non_manifold_edges": 32,
+            "object": "adventurer_sclera_right",
+            "triangles": 504
+          },
+          {
+            "boundary_edges": 36,
+            "defects": [
+              {
+                "count": 36,
+                "detail": "36 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 56,
+                "detail": "56 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 34,
+                "detail": "34 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              },
+              {
+                "count": 36,
+                "detail": "36 open boundary edges",
+                "kind": "boundary_holes",
+                "severity": "info"
+              }
+            ],
+            "degenerate_triangles": 36,
+            "non_manifold_edges": 34,
+            "object": "adventurer_scalp_cap",
+            "triangles": 1440
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 28,
+                "detail": "28 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 39,
+                "detail": "39 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 24,
+                "detail": "24 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 28,
+            "non_manifold_edges": 24,
+            "object": "adventurer_ear_left",
+            "triangles": 336
+          }
+        ],
+        "texture_count": 4,
+        "texture_memory_bytes": 1048576,
+        "total_instances": 39,
+        "unique_triangles": 43476,
+        "unique_vertices": 24352
+      },
+      "workarounds_and_notes": [
+        "Cloth folds are procedurally modulated sinusoidal drapes rather than physical cloth simulation (excluded from Milestone I).",
+        "Static A-pose character without skeletal rigging/skinning (Milestone II+)."
+      ]
+    },
+    {
+      "generation_commands": [
+        "build_parametric_surface(64x44 ergonomic sculpted shell with brow visor recess + dorsal crest)",
+        "build_parametric_surface(curved gold-iridium clearcoat visor + layered titanium chin guard)",
+        "instanced ventilation louvers (5x) & instanced hex fasteners (16x) + ear comms pods + cyan HUD rings",
+        "procedural SurfaceScratches albedo + Sobel normal maps on ceramic composite & brushed titanium"
+      ],
+      "id": "03_advanced_helmet",
+      "performance": {
+        "closeup_render_ms": 4.984,
+        "export_glb_and_native_ms": 207.188,
+        "generation_ms": 127.685,
+        "glb_bytes": 2346080,
+        "gpu_cached_mesh_bytes": 642448,
+        "gpu_cached_texture_bytes": 5592400,
+        "gpu_vram_used_mib": 1422.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            0.6800000071525574,
+            0.2199999988079071,
+            0.9200000166893005
+          ],
+          "camera_target": [
+            0.0,
+            0.019999999552965164,
+            0.0
+          ],
+          "cpu_prepare_ms": 65.96249999999999,
+          "draw_calls": 45,
+          "gpu_wait_ms": 2.5255,
+          "height": 1080,
+          "instance_count": 34,
+          "output_path": "out/milestone4\\assets\\03_advanced_helmet\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 11.067499999999999,
+          "quality": "high",
+          "readback_copy_ms": 1.5393,
+          "render_duration_ms": 70.0279,
+          "texture_memory_bytes": 5592400,
+          "triangle_count": 14980,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "03_advanced_helmet",
+        "native_scene_bytes": 62697196,
+        "process_ram_mib": 221.422,
+        "title": "Advanced Sci-Fi Helmet",
+        "validation_ms": 7.067,
+        "wireframe_render_ms": 4.44
+      },
+      "secondary_views": [],
+      "target_tri_max": 20000,
+      "target_tri_min": 8000,
+      "title": "Advanced Sci-Fi Helmet",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 380,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 14980,
+        "geometry_memory_bytes": 642448,
+        "invalid_uv_vertices": 0,
+        "material_count": 6,
+        "non_manifold_edges": 0,
+        "object_count": 15,
+        "objects_with_defects": [],
+        "texture_count": 4,
+        "texture_memory_bytes": 4194304,
+        "total_instances": 34,
+        "unique_triangles": 13420,
+        "unique_vertices": 7522
+      },
+      "workarounds_and_notes": [
+        "Panel seams are formed by recessed multi-layer shells rather than live Boolean bevel curves."
+      ]
+    },
+    {
+      "generation_commands": [
+        "rounded_cube(pelvis, chest armor, head, shoulder/thigh/shin/forearm shells, feet)",
+        "instanced articulated_joints (10x), hydraulic_piston_rods (12x), robot_fasteners (32x)",
+        "tube_along_curve(4 rubber hydraulic cables + 8 mechanical gripper claws)",
+        "procedural SurfaceScratches weathered hazard-yellow composite + brushed steel + cyan reactor core"
+      ],
+      "id": "04_mechanical_robot",
+      "performance": {
+        "closeup_render_ms": 8.827,
+        "export_glb_and_native_ms": 135.386,
+        "generation_ms": 83.385,
+        "glb_bytes": 1684908,
+        "gpu_cached_mesh_bytes": 618240,
+        "gpu_cached_texture_bytes": 2796200,
+        "gpu_vram_used_mib": 1436.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            1.5499999523162842,
+            1.25,
+            2.450000047683716
+          ],
+          "camera_target": [
+            0.0,
+            0.949999988079071,
+            0.0
+          ],
+          "cpu_prepare_ms": 56.6069,
+          "draw_calls": 81,
+          "gpu_wait_ms": 7.5710999999999995,
+          "height": 1080,
+          "instance_count": 78,
+          "output_path": "out/milestone4\\assets\\04_mechanical_robot\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 14.4757,
+          "quality": "high",
+          "readback_copy_ms": 1.7219,
+          "render_duration_ms": 65.9006,
+          "texture_memory_bytes": 2796200,
+          "triangle_count": 15312,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "04_mechanical_robot",
+        "native_scene_bytes": 35204265,
+        "process_ram_mib": 219.91,
+        "title": "Detailed Mechanical Industrial Robot",
+        "validation_ms": 6.133,
+        "wireframe_render_ms": 5.969
+      },
+      "secondary_views": [],
+      "target_tri_max": 50000,
+      "target_tri_min": 20000,
+      "title": "Detailed Mechanical Industrial Robot",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 48,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 15312,
+        "geometry_memory_bytes": 618240,
+        "invalid_uv_vertices": 0,
+        "material_count": 6,
+        "non_manifold_edges": 0,
+        "object_count": 27,
+        "objects_with_defects": [],
+        "texture_count": 2,
+        "texture_memory_bytes": 2097152,
+        "total_instances": 78,
+        "unique_triangles": 12768,
+        "unique_vertices": 7266
+      },
+      "workarounds_and_notes": [
+        "Heavy use of GPU instancing keeps 54 repeated joints/pistons/bolts to 3 draw calls."
+      ]
+    },
+    {
+      "generation_commands": [
+        "build_parametric_surface(96x72 continuous sculpted body with wheel arches, side air scoops, panel creases)",
+        "build_parametric_surface(wrap-around clearcoat cabin glass, carbon roof, visible seats & steering wheel)",
+        "instanced 4x ribbed treaded tires + 10-spoke alloy rims + red brake calipers",
+        "clearcoat metallic crimson automotive paint + carbon weave splitter/diffuser/GT wing + LED lamps"
+      ],
+      "id": "05_sports_car",
+      "performance": {
+        "closeup_render_ms": 8.995,
+        "export_glb_and_native_ms": 73.844,
+        "generation_ms": 58.228,
+        "glb_bytes": 1389252,
+        "gpu_cached_mesh_bytes": 1196400,
+        "gpu_cached_texture_bytes": 699048,
+        "gpu_vram_used_mib": 1436.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            3.25,
+            1.350000023841858,
+            3.8499999046325684
+          ],
+          "camera_target": [
+            0.0,
+            0.5199999809265137,
+            0.05000000074505806
+          ],
+          "cpu_prepare_ms": 29.016000000000002,
+          "draw_calls": 64,
+          "gpu_wait_ms": 8.3095,
+          "height": 1080,
+          "instance_count": 31,
+          "output_path": "out/milestone4\\assets\\05_sports_car\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 15.741999999999999,
+          "quality": "high",
+          "readback_copy_ms": 2.7501,
+          "render_duration_ms": 40.0765,
+          "texture_memory_bytes": 699048,
+          "triangle_count": 35408,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "05_sports_car",
+        "native_scene_bytes": 22385489,
+        "process_ram_mib": 219.582,
+        "title": "Realistic Sports Car",
+        "validation_ms": 13.693,
+        "wireframe_render_ms": 7.869
+      },
+      "secondary_views": [
+        "rear_three_quarter.png"
+      ],
+      "target_tri_max": 70000,
+      "target_tri_min": 30000,
+      "title": "Realistic Sports Car",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 312,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 35408,
+        "geometry_memory_bytes": 1196400,
+        "invalid_uv_vertices": 0,
+        "material_count": 10,
+        "non_manifold_edges": 0,
+        "object_count": 22,
+        "objects_with_defects": [],
+        "texture_count": 2,
+        "texture_memory_bytes": 524288,
+        "total_instances": 31,
+        "unique_triangles": 26228,
+        "unique_vertices": 13776
+      },
+      "workarounds_and_notes": [
+        "Uses analytical studio dome IBL rather than loaded showroom HDRI cubemap; curved clearcoat reflections reflect studio softboxes cleanly.",
+        "Transparent cabin glass uses alpha-blended Fresnel approximation rather than thick ray-traced glass refraction."
+      ]
+    },
+    {
+      "generation_commands": [
+        "bevel_mesh(stone foundation & plinth) + 32x instanced alternating corner quoins",
+        "timber jetty overhang + gable walls + structural oak beams & diagonal braces",
+        "build_parametric_surface(curved terracotta tile) x 360 GPU instances on 42.5° pitched roof",
+        "sweep_profile(stone arch doorway) + instanced leaded glowing windows + lathed balusters + iron lanterns"
+      ],
+      "id": "06_architecture",
+      "performance": {
+        "closeup_render_ms": 21.895,
+        "export_glb_and_native_ms": 430.386,
+        "generation_ms": 1261.939,
+        "glb_bytes": 2481684,
+        "gpu_cached_mesh_bytes": 205952,
+        "gpu_cached_texture_bytes": 12582896,
+        "gpu_vram_used_mib": 1435.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            5.800000190734863,
+            3.5999999046325684,
+            7.599999904632568
+          ],
+          "camera_target": [
+            0.0,
+            2.700000047683716,
+            0.20000000298023224
+          ],
+          "cpu_prepare_ms": 172.4938,
+          "draw_calls": 72,
+          "gpu_wait_ms": 31.934200000000004,
+          "height": 1080,
+          "instance_count": 347,
+          "output_path": "out/milestone4\\assets\\06_architecture\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 23.453100000000003,
+          "quality": "high",
+          "readback_copy_ms": 3.0564,
+          "render_duration_ms": 207.4855,
+          "texture_memory_bytes": 12582896,
+          "triangle_count": 24056,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "06_architecture",
+        "native_scene_bytes": 122749723,
+        "process_ram_mib": 224.691,
+        "title": "Medieval Half-Timbered Tavern",
+        "validation_ms": 1.382,
+        "wireframe_render_ms": 10.73
+      },
+      "secondary_views": [
+        "balcony_roof_detail.png"
+      ],
+      "target_tri_max": 40000,
+      "target_tri_min": 15000,
+      "title": "Medieval Half-Timbered Tavern",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 80,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 32292,
+        "geometry_memory_bytes": 205952,
+        "invalid_uv_vertices": 0,
+        "material_count": 8,
+        "non_manifold_edges": 0,
+        "object_count": 25,
+        "objects_with_defects": [],
+        "texture_count": 12,
+        "texture_memory_bytes": 9437184,
+        "total_instances": 476,
+        "unique_triangles": 2224,
+        "unique_vertices": 2801
+      },
+      "workarounds_and_notes": [
+        "Instanced roof tiles, quoins, window assemblies, and balusters keep unique geometry compact while rendering >35k effective instanced triangles.",
+        "Lantern point lights illuminate the façade directly; point-light shadows are not cast (only primary directional sun casts PCF shadows)."
+      ]
+    },
+    {
+      "generation_commands": [
+        "extract_sdf_mesh(68x60x88 Dual Contouring Smooth-Union torso+neck+head+jaw+limbs+tail) + smooth_taubin(3)",
+        "build_tapered_hair_lock(swept spiral obsidian horns, cheek spikes, 9 dorsal spines, 12 claws)",
+        "tube_along_curve(articulated bat-wing spars) + build_parametric_surface(scalloped cambered wing membranes)",
+        "procedural Voronoi reptilian scale albedo+normal map + molten amber emissive eyes + 20 instanced ivory fangs"
+      ],
+      "id": "07_organic_creature",
+      "performance": {
+        "closeup_render_ms": 14.697,
+        "export_glb_and_native_ms": 272.694,
+        "generation_ms": 1229.936,
+        "glb_bytes": 2526996,
+        "gpu_cached_mesh_bytes": 1196440,
+        "gpu_cached_texture_bytes": 6291448,
+        "gpu_vram_used_mib": 1435.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            2.950000047683716,
+            2.049999952316284,
+            3.6500000953674316
+          ],
+          "camera_target": [
+            0.05000000074505806,
+            1.25,
+            0.10000000149011612
+          ],
+          "cpu_prepare_ms": 138.48250000000002,
+          "draw_calls": 42,
+          "gpu_wait_ms": 19.4289,
+          "height": 1080,
+          "instance_count": 33,
+          "output_path": "out/milestone4\\assets\\07_organic_creature\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 28.9645,
+          "quality": "high",
+          "readback_copy_ms": 3.419,
+          "render_duration_ms": 161.3314,
+          "texture_memory_bytes": 6291448,
+          "triangle_count": 26706,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "07_organic_creature",
+        "native_scene_bytes": 77012112,
+        "process_ram_mib": 225.883,
+        "title": "Obsidian-Crimson Fantasy Dragon",
+        "validation_ms": 22.139,
+        "wireframe_render_ms": 15.477
+      },
+      "secondary_views": [
+        "wing_span_rear.png"
+      ],
+      "target_tri_max": 60000,
+      "target_tri_min": 25000,
+      "title": "Obsidian-Crimson Fantasy Dragon",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 398,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 26706,
+        "geometry_memory_bytes": 1196440,
+        "invalid_uv_vertices": 0,
+        "material_count": 7,
+        "non_manifold_edges": 0,
+        "object_count": 11,
+        "objects_with_defects": [],
+        "texture_count": 6,
+        "texture_memory_bytes": 4718592,
+        "total_instances": 30,
+        "unique_triangles": 26402,
+        "unique_vertices": 13744
+      },
+      "workarounds_and_notes": [
+        "SDF Dual Contouring yields watertight fused organic anatomy without primitive seams, though UV parametrization relies on angle-chart projection rather than conformal LSCM unwrapping.",
+        "Scale normal bump uses seamless Voronoi cells; fine individual overlapping reptile plate geometry would require higher subdivision or displacement baking."
+      ]
+    },
+    {
+      "generation_commands": [
+        "generate_primitive(Lathe 64-seg 316L steel midcase + mirror bezel + domed sapphire crystal)",
+        "build_parametric_surface(4 curved integrated lugs + wrist-curved padded leather straps)",
+        "instanced 12 applied rose-gold hour indices + 60 luminous minute ticks + 56 saddle stitches",
+        "radial_array(24-flute winding crown) + faceted dauphine hands + sunburst metallic dial"
+      ],
+      "id": "08_wristwatch",
+      "performance": {
+        "closeup_render_ms": 47.802,
+        "export_glb_and_native_ms": 324.424,
+        "generation_ms": 818.415,
+        "glb_bytes": 2304616,
+        "gpu_cached_mesh_bytes": 427536,
+        "gpu_cached_texture_bytes": 8388600,
+        "gpu_vram_used_mib": 1446.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            0.949999988079071,
+            1.3799999952316284,
+            1.9199999570846558
+          ],
+          "camera_target": [
+            0.0,
+            0.14000000059604645,
+            0.019999999552965164
+          ],
+          "cpu_prepare_ms": 143.873,
+          "draw_calls": 61,
+          "gpu_wait_ms": 33.750299999999996,
+          "height": 1080,
+          "instance_count": 113,
+          "output_path": "out/milestone4\\assets\\08_wristwatch\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 14.805,
+          "quality": "high",
+          "readback_copy_ms": 1.9892999999999998,
+          "render_duration_ms": 179.6133,
+          "texture_memory_bytes": 8388600,
+          "triangle_count": 10408,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "08_wristwatch",
+        "native_scene_bytes": 85263737,
+        "process_ram_mib": 224.629,
+        "title": "Mechanical Chronograph Wristwatch",
+        "validation_ms": 4.169,
+        "wireframe_render_ms": 10.003
+      },
+      "secondary_views": [
+        "crown_lug_macro.png"
+      ],
+      "target_tri_max": 25000,
+      "target_tri_min": 8000,
+      "title": "Mechanical Chronograph Wristwatch",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 184,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 13480,
+        "geometry_memory_bytes": 427536,
+        "invalid_uv_vertices": 0,
+        "material_count": 11,
+        "non_manifold_edges": 0,
+        "object_count": 21,
+        "objects_with_defects": [],
+        "texture_count": 6,
+        "texture_memory_bytes": 6291456,
+        "total_instances": 145,
+        "unique_triangles": 7052,
+        "unique_vertices": 5358
+      },
+      "workarounds_and_notes": [
+        "Domed sapphire crystal uses Fresnel alpha-blended specular highlight rather than refractive ray-bending or caustic transmission.",
+        "Dial numerals/brand micro-engraving are omitted because Bleshy has no procedural typography/glyph extrusion generator in Milestone I."
+      ]
+    },
+    {
+      "generation_commands": [
+        "build_parametric_surface(72x72 multi-octave FBM terrain with creek bed & soil-moss vertex blend)",
+        "5x forked-branch woodland trees with buttress roots + 420 instanced ruffled foliage canopy clusters",
+        "7x instanced displaced mossy granite boulders + tube_along_curve(fallen log) + 9 shelf fungi",
+        "420x instanced 5-blade curved grass tufts demonstrating low unique-vertex memory with dense foliage"
+      ],
+      "id": "09_natural_environment",
+      "performance": {
+        "closeup_render_ms": 67.867,
+        "export_glb_and_native_ms": 414.645,
+        "generation_ms": 1167.187,
+        "glb_bytes": 3444224,
+        "gpu_cached_mesh_bytes": 804640,
+        "gpu_cached_texture_bytes": 9786696,
+        "gpu_vram_used_mib": 1464.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            4.400000095367432,
+            2.3499999046325684,
+            6.400000095367432
+          ],
+          "camera_target": [
+            -0.15000000596046448,
+            1.4500000476837158,
+            -0.3499999940395355
+          ],
+          "cpu_prepare_ms": 152.7418,
+          "draw_calls": 42,
+          "gpu_wait_ms": 37.781299999999995,
+          "height": 1080,
+          "instance_count": 749,
+          "output_path": "out/milestone4\\assets\\09_natural_environment\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 35.519299999999994,
+          "quality": "high",
+          "readback_copy_ms": 3.3407,
+          "render_duration_ms": 193.8649,
+          "texture_memory_bytes": 9786696,
+          "triangle_count": 175412,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "09_natural_environment",
+        "native_scene_bytes": 104316902,
+        "process_ram_mib": 226.77,
+        "title": "Sunlit Woodland Forest Clearing",
+        "validation_ms": 11.84,
+        "wireframe_render_ms": 13.437
+      },
+      "secondary_views": [
+        "canopy_overview.png"
+      ],
+      "target_tri_max": 60000,
+      "target_tri_min": 15000,
+      "title": "Sunlit Woodland Forest Clearing",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 658,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 205172,
+        "geometry_memory_bytes": 804640,
+        "invalid_uv_vertices": 0,
+        "material_count": 7,
+        "non_manifold_edges": 0,
+        "object_count": 8,
+        "objects_with_defects": [],
+        "texture_count": 10,
+        "texture_memory_bytes": 7340032,
+        "total_instances": 869,
+        "unique_triangles": 17672,
+        "unique_vertices": 9259
+      },
+      "workarounds_and_notes": [
+        "Canopy uses instanced ruffled botanical clusters rather than alpha-cutout individual leaf cards; dense instancing keeps unique geometry tiny while expanding rendered triangle throughput.",
+        "No wind animation or atmospheric fog scattering pass exists in Milestone I renderer."
+      ]
+    },
+    {
+      "generation_commands": [
+        "9x instanced bevelled octagonal bulkhead frames + 16x instanced recessed wall armor panels",
+        "10x instanced catwalk floor grates + hazard trim + sealed double-leaf blast door + console",
+        "tube_along_curve(4 overhead copper coolant pipes + 4 sagging power cables)",
+        "10 dynamic multi-color cyan/amber corridor point lights + directional shaft + bloom emissives"
+      ],
+      "id": "10_cinematic_environment",
+      "performance": {
+        "closeup_render_ms": 14.941,
+        "export_glb_and_native_ms": 215.41,
+        "generation_ms": 530.62,
+        "glb_bytes": 2012564,
+        "gpu_cached_mesh_bytes": 144560,
+        "gpu_cached_texture_bytes": 6291448,
+        "gpu_vram_used_mib": 1463.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            0.2199999988079071,
+            1.3799999952316284,
+            4.949999809265137
+          ],
+          "camera_target": [
+            -0.03999999910593033,
+            1.3200000524520874,
+            -9.399999618530273
+          ],
+          "cpu_prepare_ms": 79.2085,
+          "draw_calls": 55,
+          "gpu_wait_ms": 13.6589,
+          "height": 1080,
+          "instance_count": 52,
+          "output_path": "out/milestone4\\assets\\10_cinematic_environment\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 32.6936,
+          "quality": "high",
+          "readback_copy_ms": 3.1965000000000003,
+          "render_duration_ms": 96.0647,
+          "texture_memory_bytes": 6291448,
+          "triangle_count": 5384,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "10_cinematic_environment",
+        "native_scene_bytes": 61151993,
+        "process_ram_mib": 222.367,
+        "title": "Abandoned Sci-Fi Station Corridor",
+        "validation_ms": 0.904,
+        "wireframe_render_ms": 6.218
+      },
+      "secondary_views": [
+        "reverse_pipe_perspective.png"
+      ],
+      "target_tri_max": 55000,
+      "target_tri_min": 12000,
+      "title": "Abandoned Sci-Fi Station Corridor",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 0,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 5880,
+        "geometry_memory_bytes": 144560,
+        "invalid_uv_vertices": 0,
+        "material_count": 8,
+        "non_manifold_edges": 0,
+        "object_count": 19,
+        "objects_with_defects": [],
+        "texture_count": 6,
+        "texture_memory_bytes": 4718592,
+        "total_instances": 58,
+        "unique_triangles": 2276,
+        "unique_vertices": 1832
+      },
+      "workarounds_and_notes": [
+        "Atmospheric volumetric light shafts and screen-space reflections (SSR) are not implemented in Milestone I; glossy metallic deck reflections rely on direct multi-light specular lobes + bloom.",
+        "Point lights do not cast per-light shadows (only the primary directional light writes to the PCF shadow map)."
+      ]
+    },
+    {
+      "generation_commands": [
+        "generate_stylised_head(emerald iris, stylization=0.72, neck=true)",
+        "generate_scalp_capped_hair(golden blonde, skull-clearance projection)",
+        "build_parametric_surface(steel cuirass + bilateral pauldrons + gold circlet/gorget)"
+      ],
+      "id": "11_heldout_stylised_knight_bust",
+      "performance": {
+        "closeup_render_ms": 23.809,
+        "export_glb_and_native_ms": 44.561,
+        "generation_ms": 6.428,
+        "glb_bytes": 769040,
+        "gpu_cached_mesh_bytes": 912976,
+        "gpu_cached_texture_bytes": 0,
+        "gpu_vram_used_mib": 1402.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            0.41999998688697815,
+            0.1599999964237213,
+            0.949999988079071
+          ],
+          "camera_target": [
+            0.0,
+            0.05000000074505806,
+            0.0
+          ],
+          "cpu_prepare_ms": 46.8872,
+          "draw_calls": 78,
+          "gpu_wait_ms": 20.3937,
+          "height": 1080,
+          "instance_count": 23,
+          "output_path": "out/milestone4\\assets\\11_heldout_stylised_knight_bust\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 20.8005,
+          "quality": "high",
+          "readback_copy_ms": 2.7532,
+          "render_duration_ms": 70.03479999999999,
+          "texture_memory_bytes": 0,
+          "triangle_count": 19404,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "11_heldout_stylised_knight_bust",
+        "native_scene_bytes": 12892175,
+        "process_ram_mib": 222.773,
+        "title": "Held-Out: Stylised Knight Bust",
+        "validation_ms": 10.29,
+        "wireframe_render_ms": 15.427
+      },
+      "secondary_views": [],
+      "target_tri_max": 35000,
+      "target_tri_min": 10000,
+      "title": "Held-Out: Stylised Knight Bust",
+      "validation": {
+        "all_valid": false,
+        "boundary_edges": 588,
+        "degenerate_triangles": 164,
+        "effective_instanced_triangles": 19404,
+        "geometry_memory_bytes": 912976,
+        "invalid_uv_vertices": 0,
+        "material_count": 10,
+        "non_manifold_edges": 146,
+        "object_count": 22,
+        "objects_with_defects": [
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 28,
+                "detail": "28 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 39,
+                "detail": "39 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 24,
+                "detail": "24 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 28,
+            "non_manifold_edges": 24,
+            "object": "ear_right",
+            "triangles": 336
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 36,
+                "detail": "36 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 49,
+                "detail": "49 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 32,
+                "detail": "32 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 36,
+            "non_manifold_edges": 32,
+            "object": "sclera_left",
+            "triangles": 504
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 36,
+                "detail": "36 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 49,
+                "detail": "49 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 32,
+                "detail": "32 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 36,
+            "non_manifold_edges": 32,
+            "object": "sclera_right",
+            "triangles": 504
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 28,
+                "detail": "28 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 39,
+                "detail": "39 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 24,
+                "detail": "24 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 28,
+            "non_manifold_edges": 24,
+            "object": "ear_left",
+            "triangles": 336
+          },
+          {
+            "boundary_edges": 36,
+            "defects": [
+              {
+                "count": 36,
+                "detail": "36 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 56,
+                "detail": "56 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 34,
+                "detail": "34 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              },
+              {
+                "count": 36,
+                "detail": "36 open boundary edges",
+                "kind": "boundary_holes",
+                "severity": "info"
+              }
+            ],
+            "degenerate_triangles": 36,
+            "non_manifold_edges": 34,
+            "object": "scalp_cap",
+            "triangles": 1440
+          }
+        ],
+        "texture_count": 0,
+        "texture_memory_bytes": 0,
+        "total_instances": 22,
+        "unique_triangles": 19404,
+        "unique_vertices": 10627
+      },
+      "workarounds_and_notes": [
+        "Built strictly from reusable Milestone IV organic head/hair systems without asset-specific hacks."
+      ]
+    },
+    {
+      "generation_commands": [
+        "generate_skeleton_guided_body(1.70m grounded humanoid)",
+        "generate_stylised_head + generate_scalp_capped_hair",
+        "generate_bevelled_panel(cyber visor, messenger satchel) + emissive collar"
+      ],
+      "id": "12_heldout_cyberpunk_courier",
+      "performance": {
+        "closeup_render_ms": 19.553,
+        "export_glb_and_native_ms": 54.797,
+        "generation_ms": 4.881,
+        "glb_bytes": 659144,
+        "gpu_cached_mesh_bytes": 770592,
+        "gpu_cached_texture_bytes": 0,
+        "gpu_vram_used_mib": 1402.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            1.25,
+            1.149999976158142,
+            2.3499999046325684
+          ],
+          "camera_target": [
+            0.0,
+            0.8799999952316284,
+            0.0
+          ],
+          "cpu_prepare_ms": 45.150999999999996,
+          "draw_calls": 87,
+          "gpu_wait_ms": 13.5377,
+          "height": 1080,
+          "instance_count": 29,
+          "output_path": "out/milestone4\\assets\\12_heldout_cyberpunk_courier\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 19.3708,
+          "quality": "high",
+          "readback_copy_ms": 4.2421999999999995,
+          "render_duration_ms": 62.93169999999999,
+          "texture_memory_bytes": 0,
+          "triangle_count": 16072,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "12_heldout_cyberpunk_courier",
+        "native_scene_bytes": 10958399,
+        "process_ram_mib": 221.977,
+        "title": "Held-Out: Cyberpunk Courier",
+        "validation_ms": 21.382,
+        "wireframe_render_ms": 8.467
+      },
+      "secondary_views": [],
+      "target_tri_max": 40000,
+      "target_tri_min": 8000,
+      "title": "Held-Out: Cyberpunk Courier",
+      "validation": {
+        "all_valid": false,
+        "boundary_edges": 404,
+        "degenerate_triangles": 276,
+        "effective_instanced_triangles": 16072,
+        "geometry_memory_bytes": 770592,
+        "invalid_uv_vertices": 0,
+        "material_count": 11,
+        "non_manifold_edges": 242,
+        "object_count": 28,
+        "objects_with_defects": [
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 32,
+                "detail": "32 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 43,
+                "detail": "43 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 28,
+                "detail": "28 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 32,
+            "non_manifold_edges": 28,
+            "object": "foot_left",
+            "triangles": 384
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 24,
+                "detail": "24 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 33,
+                "detail": "33 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 20,
+                "detail": "20 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 24,
+            "non_manifold_edges": 20,
+            "object": "hand_right",
+            "triangles": 240
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 32,
+                "detail": "32 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 43,
+                "detail": "43 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 28,
+                "detail": "28 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 32,
+            "non_manifold_edges": 28,
+            "object": "foot_right",
+            "triangles": 384
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 28,
+                "detail": "28 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 39,
+                "detail": "39 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 24,
+                "detail": "24 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 28,
+            "non_manifold_edges": 24,
+            "object": "ear_left",
+            "triangles": 336
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 36,
+                "detail": "36 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 49,
+                "detail": "49 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 32,
+                "detail": "32 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 36,
+            "non_manifold_edges": 32,
+            "object": "sclera_right",
+            "triangles": 504
+          },
+          {
+            "boundary_edges": 36,
+            "defects": [
+              {
+                "count": 36,
+                "detail": "36 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 56,
+                "detail": "56 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 34,
+                "detail": "34 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              },
+              {
+                "count": 36,
+                "detail": "36 open boundary edges",
+                "kind": "boundary_holes",
+                "severity": "info"
+              }
+            ],
+            "degenerate_triangles": 36,
+            "non_manifold_edges": 34,
+            "object": "scalp_cap",
+            "triangles": 1440
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 28,
+                "detail": "28 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 39,
+                "detail": "39 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 24,
+                "detail": "24 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 28,
+            "non_manifold_edges": 24,
+            "object": "ear_right",
+            "triangles": 336
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 36,
+                "detail": "36 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 49,
+                "detail": "49 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 32,
+                "detail": "32 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 36,
+            "non_manifold_edges": 32,
+            "object": "sclera_left",
+            "triangles": 504
+          },
+          {
+            "boundary_edges": 0,
+            "defects": [
+              {
+                "count": 24,
+                "detail": "24 zero-area or degenerate triangles",
+                "kind": "degenerate_face",
+                "severity": "error"
+              },
+              {
+                "count": 33,
+                "detail": "33 spatially coincident vertices (may include hard/UV seams)",
+                "kind": "duplicate_vertices",
+                "severity": "info"
+              },
+              {
+                "count": 20,
+                "detail": "20 non-manifold edges",
+                "kind": "non_manifold_edge",
+                "severity": "error"
+              }
+            ],
+            "degenerate_triangles": 24,
+            "non_manifold_edges": 20,
+            "object": "hand_left",
+            "triangles": 240
+          }
+        ],
+        "texture_count": 0,
+        "texture_memory_bytes": 0,
+        "total_instances": 28,
+        "unique_triangles": 16072,
+        "unique_vertices": 9027
+      },
+      "workarounds_and_notes": [
+        "Tests Milestone IV full-body generalization on an unfamiliar sci-fi character archetype."
+      ]
+    },
+    {
+      "generation_commands": [
+        "compile_semantic_asset(GroundContact + 4x AttachSocket spatial constraints)",
+        "Lathe(celadon teapot, lid, dual teacups) + tube_along_curve(S-spout, gold handle)"
+      ],
+      "id": "13_heldout_ceramic_tea_set",
+      "performance": {
+        "closeup_render_ms": 14.168,
+        "export_glb_and_native_ms": 130.588,
+        "generation_ms": 387.891,
+        "glb_bytes": 578016,
+        "gpu_cached_mesh_bytes": 143920,
+        "gpu_cached_texture_bytes": 2796200,
+        "gpu_vram_used_mib": 1400.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            0.44999998807907104,
+            0.3400000035762787,
+            0.6200000047683716
+          ],
+          "camera_target": [
+            0.0,
+            0.09000000357627869,
+            0.0
+          ],
+          "cpu_prepare_ms": 58.6222,
+          "draw_calls": 24,
+          "gpu_wait_ms": 9.8818,
+          "height": 1080,
+          "instance_count": 8,
+          "output_path": "out/milestone4\\assets\\13_heldout_ceramic_tea_set\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 22.0082,
+          "quality": "high",
+          "readback_copy_ms": 3.9176999999999995,
+          "render_duration_ms": 72.4225,
+          "texture_memory_bytes": 2796200,
+          "triangle_count": 3012,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "13_heldout_ceramic_tea_set",
+        "native_scene_bytes": 28332961,
+        "process_ram_mib": 221.656,
+        "title": "Held-Out: Glazed Celadon Ceramic Tea Set",
+        "validation_ms": 1.289,
+        "wireframe_render_ms": 7.314
+      },
+      "secondary_views": [],
+      "target_tri_max": 20000,
+      "target_tri_min": 4000,
+      "title": "Held-Out: Glazed Celadon Ceramic Tea Set",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 48,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 3012,
+        "geometry_memory_bytes": 143920,
+        "invalid_uv_vertices": 0,
+        "material_count": 4,
+        "non_manifold_edges": 0,
+        "object_count": 8,
+        "objects_with_defects": [],
+        "texture_count": 2,
+        "texture_memory_bytes": 2097152,
+        "total_instances": 8,
+        "unique_triangles": 3012,
+        "unique_vertices": 1684
+      },
+      "workarounds_and_notes": [
+        "Demonstrates zero-manual-placement constraint solving: floating parts snap cleanly to walnut tray & lid socket."
+      ]
+    },
+    {
+      "generation_commands": [
+        "generate_bevelled_panel(leather body + brushed chrome top/base plates)",
+        "Lathe(stepped 44-seg optical lens barrel) + coated front glass + dials"
+      ],
+      "id": "14_heldout_retro_camera",
+      "performance": {
+        "closeup_render_ms": 21.154,
+        "export_glb_and_native_ms": 34.636,
+        "generation_ms": 65.817,
+        "glb_bytes": 354080,
+        "gpu_cached_mesh_bytes": 147648,
+        "gpu_cached_texture_bytes": 699048,
+        "gpu_vram_used_mib": 1400.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            0.3199999928474426,
+            0.23999999463558197,
+            0.47999998927116394
+          ],
+          "camera_target": [
+            0.0,
+            0.10000000149011612,
+            0.03999999910593033
+          ],
+          "cpu_prepare_ms": 31.982999999999997,
+          "draw_calls": 29,
+          "gpu_wait_ms": 13.329600000000001,
+          "height": 1080,
+          "instance_count": 11,
+          "output_path": "out/milestone4\\assets\\14_heldout_retro_camera\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 16.0684,
+          "quality": "high",
+          "readback_copy_ms": 2.6712,
+          "render_duration_ms": 47.9846,
+          "texture_memory_bytes": 699048,
+          "triangle_count": 2224,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "14_heldout_retro_camera",
+        "native_scene_bytes": 8347144,
+        "process_ram_mib": 222.848,
+        "title": "Held-Out: Retro Rangefinder Camera",
+        "validation_ms": 1.462,
+        "wireframe_render_ms": 6.617
+      },
+      "secondary_views": [],
+      "target_tri_max": 20000,
+      "target_tri_min": 4000,
+      "title": "Held-Out: Retro Rangefinder Camera",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 48,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 2224,
+        "geometry_memory_bytes": 147648,
+        "invalid_uv_vertices": 0,
+        "material_count": 6,
+        "non_manifold_edges": 0,
+        "object_count": 11,
+        "objects_with_defects": [],
+        "texture_count": 2,
+        "texture_memory_bytes": 524288,
+        "total_instances": 11,
+        "unique_triangles": 2224,
+        "unique_vertices": 1890
+      },
+      "workarounds_and_notes": [
+        "Demonstrates crisp hard-surface industrial product design with scale-proportional bevels."
+      ]
+    },
+    {
+      "generation_commands": [
+        "generate_architectural_structure(stories=3, RoofStyle::PagodaCurved, eave_overhang=0.72)"
+      ],
+      "id": "15_heldout_pagoda_shrine",
+      "performance": {
+        "closeup_render_ms": 12.32,
+        "export_glb_and_native_ms": 145.348,
+        "generation_ms": 343.421,
+        "glb_bytes": 890416,
+        "gpu_cached_mesh_bytes": 309984,
+        "gpu_cached_texture_bytes": 3495248,
+        "gpu_vram_used_mib": 1400.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            5.800000190734863,
+            4.199999809265137,
+            8.199999809265137
+          ],
+          "camera_target": [
+            0.0,
+            3.0,
+            0.0
+          ],
+          "cpu_prepare_ms": 102.89479999999999,
+          "draw_calls": 66,
+          "gpu_wait_ms": 23.5302,
+          "height": 1080,
+          "instance_count": 22,
+          "output_path": "out/milestone4\\assets\\15_heldout_pagoda_shrine\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 15.0332,
+          "quality": "high",
+          "readback_copy_ms": 2.4337999999999997,
+          "render_duration_ms": 128.8595,
+          "texture_memory_bytes": 3495248,
+          "triangle_count": 3160,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "15_heldout_pagoda_shrine",
+        "native_scene_bytes": 36487645,
+        "process_ram_mib": 224.113,
+        "title": "Held-Out: 3-Story Pagoda Shrine",
+        "validation_ms": 2.129,
+        "wireframe_render_ms": 14.202
+      },
+      "secondary_views": [],
+      "target_tri_max": 25000,
+      "target_tri_min": 4000,
+      "title": "Held-Out: 3-Story Pagoda Shrine",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 192,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 3160,
+        "geometry_memory_bytes": 309984,
+        "invalid_uv_vertices": 0,
+        "material_count": 7,
+        "non_manifold_edges": 0,
+        "object_count": 22,
+        "objects_with_defects": [],
+        "texture_count": 4,
+        "texture_memory_bytes": 2621440,
+        "total_instances": 22,
+        "unique_triangles": 3160,
+        "unique_vertices": 4251
+      },
+      "workarounds_and_notes": [
+        "Built 100% by Bleshy's reusable architectural grammar (zero custom vertex hacks)."
+      ]
+    },
+    {
+      "generation_commands": [
+        "generate_botanical_tree(golden-angle phyllotaxis branching + instanced foliage pads)",
+        "generate_bevelled_panel(glazed ceramic bonsai pot + 4 grounded feet)"
+      ],
+      "id": "16_heldout_bonsai_pine",
+      "performance": {
+        "closeup_render_ms": 10.16,
+        "export_glb_and_native_ms": 43.859,
+        "generation_ms": 97.008,
+        "glb_bytes": 350348,
+        "gpu_cached_mesh_bytes": 160912,
+        "gpu_cached_texture_bytes": 699048,
+        "gpu_vram_used_mib": 1400.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            1.5499999523162842,
+            1.0499999523162842,
+            2.25
+          ],
+          "camera_target": [
+            0.07999999821186066,
+            0.5799999833106995,
+            0.0
+          ],
+          "cpu_prepare_ms": 26.7441,
+          "draw_calls": 27,
+          "gpu_wait_ms": 8.1539,
+          "height": 1080,
+          "instance_count": 24,
+          "output_path": "out/milestone4\\assets\\16_heldout_bonsai_pine\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 18.0525,
+          "quality": "high",
+          "readback_copy_ms": 3.9114,
+          "render_duration_ms": 38.8103,
+          "texture_memory_bytes": 699048,
+          "triangle_count": 9020,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "16_heldout_bonsai_pine",
+        "native_scene_bytes": 8848322,
+        "process_ram_mib": 222.676,
+        "title": "Held-Out: Potted Bonsai Pine",
+        "validation_ms": 2.073,
+        "wireframe_render_ms": 12.396
+      },
+      "secondary_views": [],
+      "target_tri_max": 20000,
+      "target_tri_min": 3000,
+      "title": "Held-Out: Potted Bonsai Pine",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 400,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 9020,
+        "geometry_memory_bytes": 160912,
+        "invalid_uv_vertices": 0,
+        "material_count": 5,
+        "non_manifold_edges": 0,
+        "object_count": 9,
+        "objects_with_defects": [],
+        "texture_count": 2,
+        "texture_memory_bytes": 524288,
+        "total_instances": 24,
+        "unique_triangles": 3020,
+        "unique_vertices": 1948
+      },
+      "workarounds_and_notes": [
+        "Demonstrates recursive botanical branching with hardware instanced canopy clusters."
+      ]
+    },
+    {
+      "generation_commands": [
+        "extract_sdf_mesh(DualContouring smooth-union elytra/thorax/head) + smooth_taubin",
+        "tube_along_curve(sweeping cephalic horn + 6 grounded articulated legs)"
+      ],
+      "id": "17_heldout_armored_beetle",
+      "performance": {
+        "closeup_render_ms": 11.814,
+        "export_glb_and_native_ms": 40.236,
+        "generation_ms": 138.972,
+        "glb_bytes": 516636,
+        "gpu_cached_mesh_bytes": 621120,
+        "gpu_cached_texture_bytes": 0,
+        "gpu_vram_used_mib": 1442.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            1.0499999523162842,
+            0.6800000071525574,
+            1.3799999952316284
+          ],
+          "camera_target": [
+            0.0,
+            0.23999999463558197,
+            0.14000000059604645
+          ],
+          "cpu_prepare_ms": 20.0894,
+          "draw_calls": 24,
+          "gpu_wait_ms": 10.2935,
+          "height": 1080,
+          "instance_count": 8,
+          "output_path": "out/milestone4\\assets\\17_heldout_armored_beetle\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 13.7181,
+          "quality": "high",
+          "readback_copy_ms": 2.599,
+          "render_duration_ms": 32.982499999999995,
+          "texture_memory_bytes": 0,
+          "triangle_count": 13680,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "17_heldout_armored_beetle",
+        "native_scene_bytes": 8731566,
+        "process_ram_mib": 222.148,
+        "title": "Held-Out: Iridescent Armored Rhinoceros Beetle",
+        "validation_ms": 10.436,
+        "wireframe_render_ms": 7.901
+      },
+      "secondary_views": [],
+      "target_tri_max": 25000,
+      "target_tri_min": 4000,
+      "title": "Held-Out: Iridescent Armored Rhinoceros Beetle",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 48,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 13680,
+        "geometry_memory_bytes": 621120,
+        "invalid_uv_vertices": 0,
+        "material_count": 4,
+        "non_manifold_edges": 0,
+        "object_count": 8,
+        "objects_with_defects": [],
+        "texture_count": 0,
+        "texture_memory_bytes": 0,
+        "total_instances": 8,
+        "unique_triangles": 13680,
+        "unique_vertices": 7140
+      },
+      "workarounds_and_notes": [
+        "Tests non-humanoid organic SDF + curve assembly on an unfamiliar arthropod creature."
+      ]
+    },
+    {
+      "generation_commands": [
+        "generate_bevelled_panel(safety-orange fuselage + avionics bay) + optical gimbal",
+        "4x instanced ducted shrouds, motor hubs, 8x blades + grounded carbon landing skids"
+      ],
+      "id": "18_heldout_mecha_drone",
+      "performance": {
+        "closeup_render_ms": 33.262,
+        "export_glb_and_native_ms": 12.012,
+        "generation_ms": 1.256,
+        "glb_bytes": 158620,
+        "gpu_cached_mesh_bytes": 172384,
+        "gpu_cached_texture_bytes": 0,
+        "gpu_vram_used_mib": 1474.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            0.949999988079071,
+            0.7200000286102295,
+            1.25
+          ],
+          "camera_target": [
+            0.0,
+            0.2800000011920929,
+            0.0
+          ],
+          "cpu_prepare_ms": 43.5993,
+          "draw_calls": 45,
+          "gpu_wait_ms": 26.783,
+          "height": 1080,
+          "instance_count": 28,
+          "output_path": "out/milestone4\\assets\\18_heldout_mecha_drone\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 20.6,
+          "quality": "high",
+          "readback_copy_ms": 4.9323,
+          "render_duration_ms": 75.3156,
+          "texture_memory_bytes": 0,
+          "triangle_count": 5852,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "18_heldout_mecha_drone",
+        "native_scene_bytes": 2145741,
+        "process_ram_mib": 221.992,
+        "title": "Held-Out: Quad-Rotor Mecha Drone",
+        "validation_ms": 1.455,
+        "wireframe_render_ms": 15.968
+      },
+      "secondary_views": [],
+      "target_tri_max": 25000,
+      "target_tri_min": 4000,
+      "title": "Held-Out: Quad-Rotor Mecha Drone",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 48,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 5852,
+        "geometry_memory_bytes": 172384,
+        "invalid_uv_vertices": 0,
+        "material_count": 5,
+        "non_manifold_edges": 0,
+        "object_count": 15,
+        "objects_with_defects": [],
+        "texture_count": 0,
+        "texture_memory_bytes": 0,
+        "total_instances": 28,
+        "unique_triangles": 3048,
+        "unique_vertices": 2122
+      },
+      "workarounds_and_notes": [
+        "Tests hard-surface mechanical instancing and scale-proportional bevels on an unfamiliar robotic drone."
+      ]
+    },
+    {
+      "generation_commands": [
+        "generate_terrain_patch(thermal-talus erosion relaxation) + generate_architectural_structure(Gable)",
+        "generate_botanical_tree x3 instanced alpine pines"
+      ],
+      "id": "19_heldout_alpine_cottage_rock",
+      "performance": {
+        "closeup_render_ms": 14.83,
+        "export_glb_and_native_ms": 14.474,
+        "generation_ms": 2.062,
+        "glb_bytes": 265932,
+        "gpu_cached_mesh_bytes": 303168,
+        "gpu_cached_texture_bytes": 0,
+        "gpu_vram_used_mib": 1474.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            6.800000190734863,
+            4.400000095367432,
+            7.599999904632568
+          ],
+          "camera_target": [
+            0.0,
+            1.5,
+            0.0
+          ],
+          "cpu_prepare_ms": 19.8476,
+          "draw_calls": 39,
+          "gpu_wait_ms": 9.4982,
+          "height": 1080,
+          "instance_count": 38,
+          "output_path": "out/milestone4\\assets\\19_heldout_alpine_cottage_rock\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 18.849999999999998,
+          "quality": "high",
+          "readback_copy_ms": 4.1462,
+          "render_duration_ms": 33.4929,
+          "texture_memory_bytes": 0,
+          "triangle_count": 16416,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "19_heldout_alpine_cottage_rock",
+        "native_scene_bytes": 4019225,
+        "process_ram_mib": 223.289,
+        "title": "Held-Out: Alpine Cottage on Terraced Outcrop",
+        "validation_ms": 2.615,
+        "wireframe_render_ms": 6.079
+      },
+      "secondary_views": [],
+      "target_tri_max": 30000,
+      "target_tri_min": 6000,
+      "title": "Held-Out: Alpine Cottage on Terraced Outcrop",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 368,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 16416,
+        "geometry_memory_bytes": 303168,
+        "invalid_uv_vertices": 0,
+        "material_count": 6,
+        "non_manifold_edges": 0,
+        "object_count": 13,
+        "objects_with_defects": [],
+        "texture_count": 0,
+        "texture_memory_bytes": 0,
+        "total_instances": 38,
+        "unique_triangles": 5488,
+        "unique_vertices": 3708
+      },
+      "workarounds_and_notes": [
+        "Composes all three Milestone IV environment grammars (terrain + architecture + vegetation) together."
+      ]
+    },
+    {
+      "generation_commands": [
+        "Instanced fluted marble columns + Lathe brass capitals + stepped Art Deco arch",
+        "Tiered glowing chandelier + emerald velvet circular banquette + warm point light"
+      ],
+      "id": "20_heldout_art_deco_lobby",
+      "performance": {
+        "closeup_render_ms": 22.877,
+        "export_glb_and_native_ms": 245.958,
+        "generation_ms": 773.086,
+        "glb_bytes": 1591276,
+        "gpu_cached_mesh_bytes": 289088,
+        "gpu_cached_texture_bytes": 5592400,
+        "gpu_vram_used_mib": 1475.0,
+        "hero_1080p_render": {
+          "adapter_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "backend": "Vulkan",
+          "camera_position": [
+            0.6499999761581421,
+            1.850000023841858,
+            4.449999809265137
+          ],
+          "camera_target": [
+            0.0,
+            1.7000000476837158,
+            -1.600000023841858
+          ],
+          "cpu_prepare_ms": 93.7376,
+          "draw_calls": 45,
+          "gpu_wait_ms": 28.714199999999998,
+          "height": 1080,
+          "instance_count": 19,
+          "output_path": "out/milestone4\\assets\\20_heldout_art_deco_lobby\\hero.png",
+          "pass": "final_color",
+          "png_encode_ms": 19.1168,
+          "quality": "high",
+          "readback_copy_ms": 1.9059000000000001,
+          "render_duration_ms": 124.3583,
+          "texture_memory_bytes": 5592400,
+          "triangle_count": 5392,
+          "warnings": [],
+          "width": 1920
+        },
+        "id": "20_heldout_art_deco_lobby",
+        "native_scene_bytes": 57251898,
+        "process_ram_mib": 226.055,
+        "title": "Held-Out: Art Deco Hotel Lobby Vignette",
+        "validation_ms": 2.791,
+        "wireframe_render_ms": 8.714
+      },
+      "secondary_views": [],
+      "target_tri_max": 25000,
+      "target_tri_min": 4000,
+      "title": "Held-Out: Art Deco Hotel Lobby Vignette",
+      "validation": {
+        "all_valid": true,
+        "boundary_edges": 0,
+        "degenerate_triangles": 0,
+        "effective_instanced_triangles": 5648,
+        "geometry_memory_bytes": 289088,
+        "invalid_uv_vertices": 0,
+        "material_count": 5,
+        "non_manifold_edges": 0,
+        "object_count": 15,
+        "objects_with_defects": [],
+        "texture_count": 4,
+        "texture_memory_bytes": 4194304,
+        "total_instances": 21,
+        "unique_triangles": 5072,
+        "unique_vertices": 3566
+      },
+      "workarounds_and_notes": [
+        "Tests architectural interior composition, reflective marble/brass contrast, and warm emissive staging."
+      ]
+    }
+  ]
+}

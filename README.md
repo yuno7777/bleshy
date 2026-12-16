@@ -38,7 +38,7 @@
     </td>
     <td width="33%" valign="top">
       <b>Local-first and open source</b><br>
-      No mandatory accounts, no subscriptions, no telemetry, no neural model required for Milestone I.
+      No mandatory accounts, no subscriptions, no telemetry, and zero neural model dependencies required.
       Apache-2.0 licensed, every line here to read and benchmark yourself.
     </td>
   </tr>
@@ -102,21 +102,21 @@ Full raw JSON and validation analysis are in [docs/validation/PERFORMANCE_RESULT
 
 ## What it does
 
-- **Geometry.** 21 parametric primitives, Bézier/Catmull-Rom/B-spline curves, RMF sweeps/lofts/revolves, half-edge editable topology, 12 non-destructive modifiers, Catmull-Clark & Loop subdivision, Taubin smoothing, SDF Dual Contouring, BSP/SDF CSG booleans, QEM decimation, and mesh validation/repair.
-- **Rendering.** Native `wgpu` + WGSL headless PBR renderer (Cook-Torrance GGX, clearcoat, anisotropy, sheen, wrap-SSS, Fresnel glass), analytical IBL, PCF directional shadows, depth SSAO, HDR bloom/ACES/AgX tone mapping, MSAA/FXAA, stylised toon shading + outlines, Radiance `.hdr` output, and 9 diagnostic passes (wireframe `LineList`, world normals, depth, object/material ID, silhouette mask, AO).
+- **Native Artistic Intelligence & Geometry.** 21 parametric primitives, Bézier/Catmull-Rom/B-spline curves, RMF sweeps/lofts/revolves, half-edge editable topology, 12 non-destructive modifiers, Catmull-Clark & Loop subdivision, Taubin smoothing, sculpting brushes & FFD lattice, landmark-driven organic heads/eyes/scalp-capped hair/bodies/cloth-draping, architecture/botanical/terrain grammars, SDF Dual Contouring, BSP/SDF CSG booleans, typed `SemanticAssetSpec` compiler with damped Gauss-Seidel spatial constraint solving, surface-error-bounded QEM decimation, and mesh validation/repair.
+- **Rendering.** Native `wgpu` + WGSL headless PBR renderer (Cook-Torrance GGX, clearcoat, anisotropy, sheen, wrap-SSS, Fresnel glass), equirectangular `.hdr` IBL + analytical dome fallback, runtime `MaterialGraph` GPU fragment pipelines (bounded 32-pipeline cache + CPU parity), PCF directional shadows, depth SSAO, HDR bloom/ACES/AgX tone mapping, MSAA/FXAA, energy-balanced stylised toon shading + outlines, Radiance `.hdr` output, pure-Rust CPU tile rasterizer (`--backend cpu`), and 9 diagnostic passes.
 - **Materials & textures.** 22 built-in presets (plus 41-material laboratory), 16 deterministic seamless procedural texture generators with Sobel height-to-normal, typed `MaterialGraph` with `naga`-validated WGSL codegen, UV unwrapping/packing, MikkTSpace-style tangents, and BVH high-to-low normal & AO baking.
-- **Scene, I/O & commands.** Hierarchical scene graph with GPU instancing, transactional checkpoints + undo/redo, hardened glTF 2.0 / GLB / OBJ / STL / `.bscene.json` import/export, deterministic visual evaluation (windowed SSIM, Mask IoU, CIE Lab ΔE2000), and a structured JSON CLI.
+- **Agent-Native Control, Studio & Evaluation.** Native JSON-RPC 2.0 stdio MCP server (`bleshy mcp`), compact pipe DSL, editable DAG workflows, zero-LLM native autonomous quality loop (`RunAutonomousQualityLoop`), local CPU-first workbench (`bleshy studio` with `ObjectId` click-picking & dark/light theme), opt-in SSRF-hardened HTTPS research (offline by default), transactional checkpoints + undo/redo, hardened glTF 2.0 / GLB / OBJ / STL / `.bscene.json` I/O, and deterministic visual evaluation (windowed SSIM, Mask IoU, CIE Lab ΔE2000).
 
 <details>
-<summary><b>Known limitations (Milestone I / I.5)</b></summary>
+<summary><b>Known limitations (Milestone IV)</b></summary>
 
-Bleshy is early and deliberately honest about what is not finished yet:
+Bleshy is deliberately honest about what is verified and what remains open:
 
-- **Artistic ceiling:** Pure procedural/parametric geometry scores well on hard-surface products and architecture, but does not yet approach sculpted character fidelity (see [docs/validation/ARTISTIC_QUALITY_REPORT.md](docs/validation/ARTISTIC_QUALITY_REPORT.md)).
-- **Command surface gaps:** Curve sweeps, lofts, revolves, and SDF composite trees exist in `bleshy-geometry` but are not yet exposed as JSON `Command` variants in `bleshy-commands`.
-- **Rendering approximations:** Reflections use analytical studio dome IBL (no HDRI PMREM cubemaps yet); only the primary directional light casts shadows; glass and SSS are real-time approximations; `MaterialGraph` executes via CPU texture baking rather than live per-graph GPU fragment pipelines.
-- **Organic UVs & exact CSG:** Organic SDF meshes rely on angle-chart planar UVs (no conformal LSCM yet); exact BSP CSG is superlinear above 10k faces and falls back to voxel SDF.
-- **Platform verification:** GPU rendering has been hardware-tested on Windows 11 + Vulkan (RTX 4060 Laptop). Linux Vulkan, Windows DX12, and macOS Metal are architecturally targeted via `wgpu` but not yet hardware-verified.
+- **Artistic ceiling & character topology:** Milestone IV significantly improved procedural character faces, scalp-capped hair, cloth clearance, hard-surface visors, and unfamiliar held-out assets (see [docs/milestone4/ARTISTIC_COMPARISON.md](docs/milestone4/ARTISTIC_COMPARISON.md)), though procedural characters still do not match hand-sculpted ZBrush/neural studio assets. Four parametric character heads/eyes (`01`, `02`, `11`, `12`) still flag zero-area triangles at UV-sphere poles (`φ = ±π/2`) under strict validation.
+- **Rendering approximations:** Equirectangular HDRI IBL uses a 5-tap roughness-spread kernel rather than a compute-shader split-sum GGX PMREM mip-chain; only the primary directional light casts shadows; glass and SSS remain real-time approximations.
+- **Organic UVs & exact CSG:** Organic SDF meshes rely on dominant-normal box / angle-chart UVs (no conformal LSCM unwrap yet); exact BSP CSG is superlinear above 10k faces and falls back to voxel SDF.
+- **Studio & neural worker scope:** `bleshy studio` is a lightweight localhost CPU-first workbench (`127.0.0.1`), not a native `winit` desktop window yet; the neural 3D worker IPC bridge is contract-tested without bundled neural model weights.
+- **Platform verification:** GPU rendering (Vulkan) and CPU-only rendering are hardware-tested on Windows 11 (RTX 4060 Laptop). Linux Vulkan, Windows DX12, and macOS Metal are architecturally targeted via `wgpu` and CI-built, not yet hardware-verified on native Linux/macOS GPUs.
 
 </details>
 
@@ -136,11 +136,17 @@ Quick commands:
 # Inspect hardware adapters, presets, and supported formats
 ./target/release/bleshy info
 
-# Run the full Milestone I.5 stress test, 41-material lab, benchmarks, and HTML gallery
-./target/release/bleshy validate-suite all --out out/validation
+# Run the Milestone IV 20-asset benchmark (10 original + 10 held-out) and build the local HTML gallery
+./target/release/bleshy validate-suite m4_20 --out out/milestone4
+./target/release/bleshy validate-suite gallery --out out/milestone4
 
-# Render any GLB / OBJ / STL / .bscene.json headlessly to PNG
+# Render any GLB / OBJ / STL / .bscene.json headlessly (Vulkan GPU or pure-Rust CPU-only)
 ./target/release/bleshy render model.glb -o preview.png --width 1280 --height 720
+./target/release/bleshy render model.glb -o preview_cpu.png --width 512 --height 512 --backend cpu
+
+# Start the native stdio MCP server or local CPU-first Studio workbench
+./target/release/bleshy mcp
+./target/release/bleshy studio --port 7878
 ```
 
 ## Under the hood
@@ -170,15 +176,18 @@ Quick commands:
 <details>
 <summary><b>Validation, tests and security</b></summary>
 
-- **55 automated tests** across all 14 crates (`cargo test --workspace`), including 19-case geometry torture tests, `proptest` topological invariants, I/O security tests, and 2,000+ seeded adversarial fuzz inputs.
+- **90 automated tests** across all 14 crates (`cargo test --workspace --release`), including semantic compiler & constraint solver tests, zero-LLM autonomous quality loop tests, runtime `MaterialGraph` + HDRI IBL CPU/GPU tests, SSRF network guard tests, subprocess stdio MCP framing tests, 19-case geometry torture tests, `proptest` topological invariants, I/O security tests, and 2,000+ seeded adversarial fuzz inputs.
 - **8 `cargo-fuzz` targets** in `fuzz/` covering GLB/glTF, OBJ, STL, native JSON, command JSON, validation, repair, and booleans.
-- **11 Milestone I.5 audit & benchmark reports** in [docs/validation/](docs/validation/MILESTONE_II_READINESS.md), including an independent code audit, honest artistic scoring, and a `CONDITIONALLY READY` Milestone II gate decision.
+- **Milestone IV & Milestone I.5 reports:** 7 Milestone IV reports + raw 20-asset JSON telemetry in [docs/milestone4/](docs/milestone4/RELEASE_READINESS.md), plus 11 Milestone I.5 baseline audit & scalability reports in [docs/validation/](docs/validation/MILESTONE_II_READINESS.md).
 
 </details>
 
 ## Status
 
-Milestone I (Phases 1–4: research, geometry engine, headless GPU renderer, materials/textures) and Milestone I.5 (independent audit, 10-asset artistic stress test, 41-material lab, release scalability benchmarks, and targeted P0/P1 bug fixes) are complete. Milestone II (MCP server, curve/SDF command exposure, conformal UVs, HDRI PMREM IBL, and semantic modeling) has not started yet.
+Milestones I–IV are complete:
+- **Milestone I & I.5:** Core Rust geometry engine, headless `wgpu` + WGSL PBR renderer, procedural materials/textures, 10-asset audit, 41-material lab, and release scalability benchmarks.
+- **Milestone II & III:** Native stdio MCP server, pipe DSL, DAG workflows, pure-Rust CPU tile rasterizer, sculpting/FFD/organic/rigging subsystems, and local CPU-first Studio workbench.
+- **Milestone IV:** Semantic construction compiler & constraint solver, continuous visual-QA organic/hard-surface/grammar overhaul, surface-error-bounded QEM, zero-LLM autonomous quality engine, runtime `MaterialGraph` GPU pipelines + equirectangular HDRI IBL, SSRF-hardened opt-in HTTPS research, and 20-asset benchmark verification (peak RAM `226.8 MiB`).
 
 ## Thanks
 

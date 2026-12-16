@@ -51,3 +51,15 @@ To prevent overfitting to the 10 Milestone I.5 stress assets, the following 10 *
 8. `18_heldout_mecha_drone` — Symmetric hard-surface quad-rotor utility drone with vents, bevelled chassis, camera gimbal, and fasteners.
 9. `19_heldout_amphibian_spirit` — Stylized non-dragon organic creature with smooth blended SDF torso, crest, webbed limbs, and glossy eyes.
 10. `20_heldout_art_deco_lamp` — Architectural/product brass + frosted glass tiered desk lamp with curved arm and base switch.
+
+---
+
+## 4. Phase 8 Opt-In HTTPS Research Security & License Verification
+
+- **Offline by Default:** `NetworkResearchPolicy::default()` sets `allow_network = false`. Any request made without explicit opt-in fails immediately with an error and performs zero DNS or network calls.
+- **SSRF Hardening (`crates/bleshy-commands/src/research.rs`):**
+  - Enforces `https://` scheme only and explicit allowlisted host domains (`api.polyhaven.com`, `dl.polyhaven.org`, `ambientcg.com`, `raw.githubusercontent.com`, `kenney.nl`).
+  - Pre-connect DNS resolution via `std::net::ToSocketAddrs` rejects all resolved loopback (`127.0.0.0/8`, `::1`), RFC1918 private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), link-local/cloud metadata (`169.254.0.0/16`, `fe80::/10`), CGNAT (`100.64.0.0/10`), ULA (`fc00::/7`), and unspecified/broadcast addresses via `is_private_or_loopback_ip`.
+  - Disables HTTP redirects (`--max-redirs 0`), enforces hard response byte caps (`--max-filesize`, default 1 MiB) and timeouts (8 s).
+  - Unit-tested (`opt_in_https_fetch_enforces_offline_default_and_ssrf_ip_guards`).
+- **License & Clean-Room Audit:** Zero GPL/AGPL/LGPL dependencies in `Cargo.lock`; `#![forbid(unsafe_code)]` enforced across all 14 workspace crates; all procedural assets and textures generated natively with Apache-2.0 Rust code.
