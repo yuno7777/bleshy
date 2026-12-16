@@ -207,11 +207,16 @@ impl CpuRasterRenderer {
                     .textures
                     .base_color
                     .and_then(|tid| scene.textures.get(&tid).cloned());
+                let normal_tex = mat_def
+                    .textures
+                    .normal
+                    .and_then(|tid| scene.textures.get(&tid).cloned());
                 let is_transparent =
                     mat_def.alpha_mode == AlphaMode::Blend || mat_def.opacity < 0.999;
                 material_table.push(CpuMaterial {
                     def: mat_def,
                     base_tex,
+                    normal_tex,
                     mat_hash: mat_slot_idx + 1,
                 });
                 let mat_ref = &material_table[mat_slot_idx as usize];
@@ -615,6 +620,7 @@ struct CpuLight {
 struct CpuMaterial {
     def: MaterialDefinition,
     base_tex: Option<std::sync::Arc<Texture>>,
+    normal_tex: Option<std::sync::Arc<Texture>>,
     mat_hash: u32,
 }
 
@@ -1006,10 +1012,31 @@ fn rasterize_tri_in_tile(
             }
 
             let world_pos = st.world[0] * k0 + st.world[1] * k1 + st.world[2] * k2;
-            let normal = normalize_safe(
+            let mut normal = normalize_safe(
                 st.normal[0] * k0 + st.normal[1] * k1 + st.normal[2] * k2,
                 Vec3::Y,
             );
+            // Tangent-space normal mapping on CPU when a normal texture is bound.
+            if let Some(ntex) = &mat.normal_tex {
+                let tuv = Vec2::new(
+                    uv.x * mat.def.uv_scale.x + mat.def.uv_offset.x,
+                    uv.y * mat.def.uv_scale.y + mat.def.uv_offset.y,
+                );
+                let ns = ntex.sample(tuv);
+                let ts = Vec3::new(
+                    (ns.r * 2.0 - 1.0) * mat.def.normal_strength,
+                    (ns.g * 2.0 - 1.0) * mat.def.normal_strength,
+                    (ns.b * 2.0 - 1.0).max(0.1),
+                );
+                let up_ref = if normal.y.abs() > 0.95 {
+                    Vec3::X
+                } else {
+                    Vec3::Y
+                };
+                let t_vec = normalize_safe(up_ref.cross(normal), Vec3::X);
+                let b_vec = normal.cross(t_vec);
+                normal = normalize_safe(t_vec * ts.x + b_vec * ts.y + normal * ts.z, normal);
+            }
 
             let shaded = match ctx.config.pass {
                 RenderPassKind::FinalColor => {

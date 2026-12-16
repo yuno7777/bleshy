@@ -1,0 +1,45 @@
+name: Bleshy Nightly Fuzz & Private Artifacts
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+jobs:
+  nightly-fuzz-smoke:
+    name: Bounded Parser & Geometry Fuzz Corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run fuzz corpus & geometry torture suite
+        run: |
+          cargo test -p bleshy-commands --test fuzz_corpus_tests --release
+          cargo test -p bleshy-geometry --test torture_tests --release
+          cargo test -p bleshy-io --test security_io_tests --release
+
+  private-cross-platform-artifacts:
+    name: Private Binary Artifact (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binary
+        run: cargo build --release --bin bleshy
+      - name: CPU-only smoke test (zero GPU required)
+        shell: bash
+        run: |
+          ./target/release/bleshy info || true
+          cargo test -p bleshy-render --lib --release
+      - name: Upload private CI artifact (never published)
+        uses: actions/upload-artifact@v4
+        with:
+          name: bleshy-${{ matrix.os }}
+          path: target/release/bleshy*
+          retention-days: 7

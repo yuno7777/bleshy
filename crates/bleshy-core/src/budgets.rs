@@ -60,9 +60,33 @@ impl Default for ResourceBudgets {
 impl ResourceBudgets {
     /// Conservative preset for fast low-spec hardware or untrusted agent sandboxes.
     pub fn conservative() -> Self {
+        Self::constrained_8gb()
+    }
+
+    /// Constrained 4 GB RAM CPU-only laptop/container profile.
+    pub fn constrained_4gb() -> Self {
         Self {
-            max_vertices: 100_000,
-            max_triangles: 200_000,
+            max_vertices: 80_000,
+            max_triangles: 150_000,
+            max_subdivision_level: 3,
+            max_sdf_resolution: 64,
+            max_sdf_cells: 262_144,
+            max_texture_dimension: 1024,
+            max_texture_bytes: 16 * 1024 * 1024,
+            max_scene_texture_bytes: 128 * 1024 * 1024,
+            max_graph_nodes: 96,
+            max_graph_depth: 16,
+            max_scene_depth: 24,
+            max_import_file_bytes: 32 * 1024 * 1024,
+            max_modifiers_per_object: 12,
+        }
+    }
+
+    /// Constrained 8 GB RAM CPU-only laptop/container profile.
+    pub fn constrained_8gb() -> Self {
+        Self {
+            max_vertices: 150_000,
+            max_triangles: 300_000,
             max_subdivision_level: 3,
             max_sdf_resolution: 96,
             max_sdf_cells: 1_000_000,

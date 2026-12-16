@@ -5,6 +5,7 @@
 
 mod benchmarks_runner;
 mod gallery;
+mod studio;
 mod validation;
 
 use bleshy_commands::{Command, CommandEngine};
@@ -106,6 +107,13 @@ enum CliCmd {
     },
     /// Run native JSON-RPC 2.0 stdio MCP server exposing Bleshy's 8 compact agent tools.
     Mcp,
+    /// Launch the lightweight CPU-first Bleshy Studio workbench on localhost.
+    Studio {
+        #[arg(long, default_value_t = 7878)]
+        port: u16,
+        #[arg(long, default_value = "cpu")]
+        backend: String,
+    },
 }
 
 fn main() {
@@ -283,6 +291,10 @@ fn run(cli: Cli) -> bleshy_core::BleshyResult<Value> {
                     format!("MCP stdio server error: {e}"),
                 )
             })?;
+            Ok(json!({ "ok": true }))
+        }
+        CliCmd::Studio { port, backend } => {
+            studio::serve_studio(port, parse_backend(&backend), budgets)?;
             Ok(json!({ "ok": true }))
         }
     }
