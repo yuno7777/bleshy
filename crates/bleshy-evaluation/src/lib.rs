@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod color_analysis;
+pub mod evaluators;
 pub mod refinement;
 pub mod telemetry;
 pub mod visual;
@@ -11,6 +12,11 @@ pub mod visual;
 pub use color_analysis::{
     ColorAnalysisReport, ColorCluster, ReferenceDescriptor, analyze_region_color,
     extract_reference_descriptor,
+};
+pub use evaluators::{
+    ExternalCriticConfig, GuardedCriticAdapter, LocalVisualEmbeddingEvaluator,
+    StructuredCriticDefect, VisualEmbedding, hash_image_content, map_tier1_to_dsl_corrections,
+    parse_critic_json,
 };
 pub use refinement::{
     CriticFeedback, MultimodalCritic, RefinementGoal, RefinementLoop, RefinementProfile,

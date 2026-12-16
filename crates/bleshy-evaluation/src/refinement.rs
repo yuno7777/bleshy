@@ -385,8 +385,11 @@ impl<'a> RefinementLoop<'a> {
         let mut rolled_back_steps = 0usize;
         let mut steps = Vec::new();
 
+        let mut consecutive_rollbacks = 0usize;
+        let max_plateau = 3usize;
+
         for iter in 1..=self.profile.max_iterations() {
-            if best_score >= self.profile.target_score() {
+            if best_score >= self.profile.target_score() || consecutive_rollbacks >= max_plateau {
                 break;
             }
             let t_step = Instant::now();
@@ -402,9 +405,11 @@ impl<'a> RefinementLoop<'a> {
                 best_iteration = iter;
                 best_notes = notes.clone();
                 accepted_steps += 1;
+                consecutive_rollbacks = 0;
             } else {
                 on_rollback(iter);
                 rolled_back_steps += 1;
+                consecutive_rollbacks += 1;
             }
             steps.push(RefinementStepRecord {
                 iteration: iter,
