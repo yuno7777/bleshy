@@ -5,6 +5,7 @@
 
 pub mod dsl;
 pub mod mcp;
+pub mod neural_worker;
 pub mod research;
 pub mod skills;
 pub mod workflow;

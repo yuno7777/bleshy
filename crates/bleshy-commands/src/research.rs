@@ -197,3 +197,137 @@ pub fn search_offline_catalog(query: &str, policy: &ResearchPolicy) -> Vec<Prove
         })
         .collect()
 }
+
+/// License usability classification for discovered external assets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LicenseDisposition {
+    RedistributableCc0,
+    AttributionRequired,
+    ReferenceOnly,
+    RejectedNonCommercial,
+}
+
+/// Classify a license string honestly (never equating free download with commercial permission).
+#[must_use]
+pub fn classify_asset_license(license: &str) -> LicenseDisposition {
+    let up = license.trim().to_uppercase();
+    if up.contains("CC0") || up == "MIT" || up == "APACHE-2.0" || up == "BSD-3-CLAUSE" {
+        LicenseDisposition::RedistributableCc0
+    } else if up.contains("CC-BY") && !up.contains("NC") && !up.contains("ND") {
+        LicenseDisposition::AttributionRequired
+    } else if up.contains("NC") || up.contains("NONCOMMERCIAL") || up.contains("GPL") {
+        LicenseDisposition::RejectedNonCommercial
+    } else {
+        LicenseDisposition::ReferenceOnly
+    }
+}
+
+/// Content-addressed persistent research cache entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedResearchEntry {
+    pub url: String,
+    pub url_hash: u64,
+    pub license: String,
+    pub disposition: LicenseDisposition,
+    pub sanitized_excerpt: String,
+}
+
+/// Content-addressed disk cache for retrieved research documents and asset metadata.
+#[derive(Debug, Clone)]
+pub struct ResearchCache {
+    pub dir: std::path::PathBuf,
+}
+
+impl ResearchCache {
+    #[must_use]
+    pub fn new(dir: impl Into<std::path::PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    fn hash_url(url: &str) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in url.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+        h
+    }
+
+    pub fn put(
+        &self,
+        url: &str,
+        license: &str,
+        raw_text: &str,
+        policy: &ResearchPolicy,
+    ) -> BleshyResult<CachedResearchEntry> {
+        validate_research_url(url, policy)?;
+        if raw_text.len() > policy.max_download_bytes {
+            return Err(BleshyError::new(
+                ErrorCode::BudgetExceeded,
+                "research payload exceeds max_download_bytes",
+            ));
+        }
+        let url_hash = Self::hash_url(url);
+        let entry = CachedResearchEntry {
+            url: url.to_string(),
+            url_hash,
+            license: license.to_string(),
+            disposition: classify_asset_license(license),
+            sanitized_excerpt: sanitize_untrusted_text(raw_text, 4096),
+        };
+        std::fs::create_dir_all(&self.dir)?;
+        let path = self.dir.join(format!("{url_hash:016x}.json"));
+        std::fs::write(path, serde_json::to_string_pretty(&entry)?)?;
+        Ok(entry)
+    }
+
+    #[must_use]
+    pub fn get(&self, url: &str) -> Option<CachedResearchEntry> {
+        let path = self.dir.join(format!("{:016x}.json", Self::hash_url(url)));
+        let data = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str(&data).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn research_cache_persists_sanitized_entries_and_classifies_licenses() {
+        let policy = ResearchPolicy::default();
+        assert_eq!(
+            classify_asset_license("CC0-1.0"),
+            LicenseDisposition::RedistributableCc0
+        );
+        assert_eq!(
+            classify_asset_license("CC-BY-4.0"),
+            LicenseDisposition::AttributionRequired
+        );
+        assert_eq!(
+            classify_asset_license("CC-BY-NC-4.0"),
+            LicenseDisposition::RejectedNonCommercial
+        );
+        assert_eq!(
+            classify_asset_license("GPL-3.0"),
+            LicenseDisposition::RejectedNonCommercial
+        );
+
+        let dir = std::env::temp_dir().join("bleshy_research_cache_test");
+        let cache = ResearchCache::new(&dir);
+        let url = "https://polyhaven.com/a/studio_small_09";
+        let stored = cache
+            .put(
+                url,
+                "CC0-1.0",
+                "Studio lighting notes. Token: sk-secret999",
+                &policy,
+            )
+            .unwrap();
+        assert!(!stored.sanitized_excerpt.contains("sk-secret999"));
+        let loaded = cache.get(url).expect("cache hit");
+        assert_eq!(loaded.url_hash, stored.url_hash);
+        assert_eq!(loaded.disposition, LicenseDisposition::RedistributableCc0);
+    }
+}
