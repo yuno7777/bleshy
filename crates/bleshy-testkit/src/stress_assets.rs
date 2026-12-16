@@ -2797,7 +2797,7 @@ pub fn build_asset_05_sports_car(budgets: &ResourceBudgets) -> (Scene, StressAss
             // Open dome arch from -PI/2 (-X) over 0 (+Y top) to +PI/2 (+X) — zero pole pinch or collapsed under-faces.
             let a = (0.5 - u) * PI;
             let z = -1.25 + v * 2.15; // rear fastback to windshield base
-            let arch = 0.08 + 0.92 * (v * PI).sin().powf(0.65);
+            let arch = 0.08 + 0.92 * (v * PI).sin().max(0.0).powf(0.65);
             let w = 0.72 * arch * (1.0 - (v - 0.5).abs() * 0.25);
             let h = 0.68 + arch * 0.47;
             let sy = a.cos().max(0.0);
