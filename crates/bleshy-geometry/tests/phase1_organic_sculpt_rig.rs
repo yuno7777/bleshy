@@ -129,7 +129,41 @@ fn anatomical_head_hand_hair_clumps_cards_and_cloth_drape() {
     let budgets = ResourceBudgets::default();
 
     let head_parts = generate_stylised_head(&AnatomicalHeadParams::default(), &budgets).unwrap();
-    assert_eq!(head_parts.len(), 8); // cranium_jaw, lips, 2x eye, 2x eyelid, 2x ear
+    assert!(head_parts.len() >= 11); // cranium_jaw, 2x (sclera, iris, eyelid, brow, ear), neck
+    // Verify outward +Z iris normals (no backface-culled irises!)
+    for p in head_parts.iter().filter(|p| p.region == "iris") {
+        let avg_nz: f32 = p
+            .mesh
+            .vertices
+            .iter()
+            .filter_map(|v| v.normal.map(|n| n.z))
+            .sum::<f32>()
+            / p.mesh.vertices.len().max(1) as f32;
+        assert!(
+            avg_nz > 0.7,
+            "iris '{}' normals must point +Z outward, got avg_nz={avg_nz:.3}",
+            p.name
+        );
+    }
+
+    // Scalp-capped hair eliminates bald spots & maintains skull clearance
+    let hair_params = bleshy_geometry::ScalpHairParams::default();
+    let hair_parts = bleshy_geometry::generate_scalp_capped_hair(&hair_params, &budgets).unwrap();
+    assert_eq!(hair_parts.len(), 2); // scalp_cap + layered_locks
+    assert!(hair_parts[0].mesh.faces.len() > 200);
+
+    // Skeleton-guided continuous humanoid body grounded near y = 0
+    let body_parts = bleshy_geometry::generate_skeleton_guided_body(
+        &bleshy_geometry::HumanoidBodyParams::default(),
+        &budgets,
+    )
+    .unwrap();
+    assert_eq!(body_parts.len(), 7);
+    let min_y = body_parts
+        .iter()
+        .flat_map(|p| p.mesh.vertices.iter().map(|v| v.position.y))
+        .fold(f32::INFINITY, f32::min);
+    assert!(min_y.abs() < 0.02, "feet should ground at y≈0, got {min_y}");
 
     let hand_parts = generate_articulated_hand(&HandParams::default(), &budgets).unwrap();
     assert_eq!(hand_parts.len(), 6); // palm + 5 individual fingers
@@ -153,6 +187,21 @@ fn anatomical_head_hand_hair_clumps_cards_and_cloth_drape() {
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].mesh.faces.len(), 8);
 
-    let cloth = generate_draped_cloth_panel(&ClothPanelSpec::default(), &budgets).unwrap();
+    let mut cloth = generate_draped_cloth_panel(&ClothPanelSpec::default(), &budgets).unwrap();
     assert!(cloth.mesh.faces.len() == 16 * 20);
+
+    // Cloth-body collision push-out removes all penetrations
+    let colliders = [bleshy_geometry::BodyColliderEllipsoid {
+        center: Vec3::new(0.0, 0.32, 0.0),
+        radii: Vec3::new(0.14, 0.16, 0.10),
+    }];
+    let before_pen = bleshy_geometry::count_cloth_body_penetrations(&cloth.mesh, &colliders);
+    assert!(before_pen > 0);
+    let pushed =
+        bleshy_geometry::resolve_cloth_body_penetrations(&mut cloth.mesh, &colliders, 0.008);
+    assert!(pushed >= before_pen);
+    assert_eq!(
+        bleshy_geometry::count_cloth_body_penetrations(&cloth.mesh, &colliders),
+        0
+    );
 }

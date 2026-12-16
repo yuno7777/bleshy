@@ -147,7 +147,7 @@ fn run(cli: Cli) -> bleshy_core::BleshyResult<Value> {
             Ok(json!({
                 "engine": "bleshy",
                 "version": env!("CARGO_PKG_VERSION"),
-                "milestone": "Milestone I (Phases 1-4)",
+                "milestone": "Milestone IV (Native Artistic Intelligence)",
                 "license": "Apache-2.0",
                 "gpu_adapters": adapters,
                 "material_preset_count": presets.len(),

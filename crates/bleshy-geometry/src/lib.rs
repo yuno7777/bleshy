@@ -30,8 +30,12 @@ pub use curves::{
 pub use modeling::*;
 pub use modifiers::{Modifier, ModifierEntry, ModifierStack};
 pub use organic::{
-    AnatomicalHeadParams, ClothPanelSpec, HairClumpSpec, HandParams, generate_articulated_hand,
-    generate_draped_cloth_panel, generate_hair_cards, generate_hair_clumps, generate_stylised_head,
+    AnatomicalHeadParams, BodyColliderEllipsoid, ClothPanelSpec, HairClumpSpec, HandParams,
+    HumanoidBodyParams, ScalpHairParams, build_outward_ellipsoid, build_outward_iris_disc,
+    count_cloth_body_penetrations, generate_articulated_hand, generate_draped_cloth_panel,
+    generate_hair_cards, generate_hair_clumps, generate_scalp_capped_hair,
+    generate_skeleton_guided_body, generate_stylised_head, project_outside_ellipsoid,
+    resolve_cloth_body_penetrations,
 };
 pub use primitives::{PrimitiveSpec, generate_primitive};
 pub use recipes::{RecipePart, RecipeSpec, generate_recipe};

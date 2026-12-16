@@ -250,10 +250,11 @@ pub fn attach_procedural_maps(
             ..spec
         };
         if let Ok(h) = generate_procedural_texture(&hspec, budgets)
-            && let Ok(nm) = height_to_normal_texture(&h, normal_strength, budgets)
+            && let Ok(nm) =
+                height_to_normal_texture(&h, (normal_strength * 0.45).clamp(0.05, 1.4), budgets)
         {
             mat.textures.normal = Some(scene.add_texture(nm));
-            mat.normal_strength = (normal_strength * 0.22).clamp(0.12, 0.75);
+            mat.normal_strength = (normal_strength * 0.16).clamp(0.06, 0.42);
         }
     }
 }
@@ -363,9 +364,9 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
         &mut scene,
         &mut coat_mat,
         ProceduralTextureKind::FabricWeave,
-        16.0,
+        22.0,
         101,
-        1.2,
+        0.35,
         LinearColor::from_hex("#1B2030").unwrap(),
         LinearColor::from_hex("#2A3147").unwrap(),
         256,
@@ -477,13 +478,13 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
             let mut y = ry * sp + 0.23;
             let mut z = rz * cp * ct;
 
-            z += cheeks * 0.014 - sockets * 0.028
-                + nose_bridge * 0.022
-                + nose_tip * 0.028
-                + upper_lip * 0.012
-                - mouth_part * 0.009
-                + lower_lip * 0.011
-                + brow * 0.009;
+            z += cheeks * 0.015 - sockets * 0.044
+                + nose_bridge * 0.024
+                + nose_tip * 0.030
+                + upper_lip * 0.013
+                - mouth_part * 0.010
+                + lower_lip * 0.012
+                + brow * 0.011;
             // Flatten upper-back neck transition slightly
             if sp < -0.55 && ct < -0.15 {
                 z += (-sp - 0.55) * 0.04;
@@ -568,26 +569,17 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
     let pupil_col = LinearColor::from_hex("#12152E").unwrap();
 
     for sign in [-1.0_f32, 1.0] {
-        let ex = sign * 0.102;
-        let ey = 0.235;
-        let ez = 0.228;
-        // Sclera almond cushion
-        let sclera = build_parametric_surface(
+        let ex = sign * 0.100;
+        let ey = 0.236;
+        let ez = 0.238;
+        // Sclera almond cushion (outward normals, seated proudly inside recessed orbital socket)
+        let sclera = bleshy_geometry::build_outward_ellipsoid(
+            Vec3::new(ex, ey, ez),
+            Vec3::new(0.048, 0.039, 0.026),
             24,
             18,
-            true,
-            false,
             "sclera",
-            |u, v| {
-                let a = u * TAU;
-                let p = (v - 0.5) * PI;
-                Vec3::new(
-                    ex + a.cos() * p.cos() * 0.048,
-                    ey + p.sin() * 0.038,
-                    ez + a.sin() * p.cos() * 0.022,
-                )
-            },
-            |_, _| [1.0, 1.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0, 1.0],
         );
         add_obj(
             &mut scene,
@@ -598,49 +590,18 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
             budgets,
         );
 
-        // Gradient anime iris disc with dark upper crescent, glowing cyan lower half, pupil & bright catchlight
-        let iris = build_parametric_surface(
+        // Outward-facing (+Z normal) gradient anime iris dome with dark pupil & crisp catchlights
+        let iris = bleshy_geometry::build_outward_iris_disc(
+            Vec3::new(ex - sign * 0.002, ey - 0.001, ez + 0.021),
+            0.031,
+            0.035,
+            0.012,
             28,
             14,
-            true,
-            false,
-            "iris",
-            |u, v| {
-                let ang = u * TAU;
-                let r = v;
-                let lx = ang.cos() * r * 0.031;
-                let ly = ang.sin() * r * 0.035;
-                let dome = (1.0 - r * r * 0.85).max(0.0).sqrt() * 0.010;
-                Vec3::new(
-                    ex + lx * 0.95 - sign * 0.002,
-                    ey + ly - 0.001,
-                    ez + 0.017 + dome,
-                )
-            },
-            |u, v| {
-                let ang = u * TAU;
-                let lx = ang.cos() * v;
-                let ly = ang.sin() * v;
-                // Catchlight specular highlight upper-right
-                let hl1 = ((lx - 0.36).powi(2) + (ly - 0.42).powi(2)).sqrt();
-                let hl2 = ((lx + 0.30).powi(2) + (ly + 0.38).powi(2)).sqrt();
-                if hl1 < 0.23 || hl2 < 0.11 {
-                    return [1.0, 1.0, 1.0, 1.0];
-                }
-                if v < 0.36 {
-                    return [pupil_col.r, pupil_col.g, pupil_col.b, 1.0];
-                }
-                if v > 0.86 {
-                    return [iris_top.r * 0.6, iris_top.g * 0.6, iris_top.b * 0.7, 1.0];
-                }
-                let t = (0.5 - ly * 0.55).clamp(0.0, 1.0);
-                let c = if t < 0.5 {
-                    iris_top.lerp(iris_mid, t * 2.0)
-                } else {
-                    iris_mid.lerp(iris_bot, (t - 0.5) * 2.0)
-                };
-                [c.r, c.g, c.b, 1.0]
-            },
+            iris_top,
+            iris_mid,
+            iris_bot,
+            pupil_col,
         );
         add_obj(
             &mut scene,
@@ -651,19 +612,19 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
             budgets,
         );
 
-        // Swept upper eyelash arch & lower lid accent + delicate eyebrow
+        // Swept upper eyelash arch & lower lid accent + delicate eyebrow (seated ahead of iris)
         let lash_curve = Curve3D::CatmullRom {
             points: vec![
-                Vec3::new(ex - sign * 0.052, ey + 0.006, ez + 0.016),
-                Vec3::new(ex - sign * 0.022, ey + 0.036, ez + 0.027),
-                Vec3::new(ex + sign * 0.022, ey + 0.038, ez + 0.024),
-                Vec3::new(ex + sign * 0.056, ey + 0.016, ez + 0.008),
-                Vec3::new(ex + sign * 0.068, ey + 0.024, ez - 0.002),
+                Vec3::new(ex - sign * 0.052, ey + 0.006, ez + 0.022),
+                Vec3::new(ex - sign * 0.022, ey + 0.038, ez + 0.034),
+                Vec3::new(ex + sign * 0.022, ey + 0.040, ez + 0.030),
+                Vec3::new(ex + sign * 0.056, ey + 0.018, ez + 0.014),
+                Vec3::new(ex + sign * 0.068, ey + 0.026, ez + 0.004),
             ],
             closed: false,
             tension: 0.25,
         };
-        let lash = tube_along_curve(&lash_curve, 0.0065, 8, 0.006, false, budgets).unwrap();
+        let lash = tube_along_curve(&lash_curve, 0.0068, 8, 0.006, false, budgets).unwrap();
         add_obj(
             &mut scene,
             if sign < 0.0 { "lash_l" } else { "lash_r" },
@@ -675,9 +636,9 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
 
         let brow_curve = Curve3D::CatmullRom {
             points: vec![
-                Vec3::new(ex - sign * 0.044, ey + 0.064, ez + 0.022),
-                Vec3::new(ex, ey + 0.076, ez + 0.026),
-                Vec3::new(ex + sign * 0.052, ey + 0.066, ez + 0.008),
+                Vec3::new(ex - sign * 0.044, ey + 0.066, ez + 0.026),
+                Vec3::new(ex, ey + 0.078, ez + 0.030),
+                Vec3::new(ex + sign * 0.052, ey + 0.068, ez + 0.012),
             ],
             closed: false,
             tension: 0.25,
@@ -692,26 +653,54 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
             budgets,
         );
 
-        // Sculpted upper eyelid fold + anime specular eye catchlight dot
+        // Sculpted upper eyelid fold
         let lid_curve = Curve3D::CatmullRom {
             points: vec![
-                Vec3::new(ex - sign * 0.044, ey + 0.022, ez + 0.022),
-                Vec3::new(ex, ey + 0.036, ez + 0.030),
-                Vec3::new(ex + sign * 0.046, ey + 0.020, ez + 0.016),
+                Vec3::new(ex - sign * 0.044, ey + 0.024, ez + 0.027),
+                Vec3::new(ex, ey + 0.039, ez + 0.035),
+                Vec3::new(ex + sign * 0.046, ey + 0.022, ez + 0.020),
             ],
             closed: false,
             tension: 0.3,
         };
-        let eyelid = tube_along_curve(&lid_curve, 0.0038, 6, 0.005, false, budgets).unwrap();
+        let eyelid = tube_along_curve(&lid_curve, 0.0036, 6, 0.005, false, budgets).unwrap();
         add_obj(
             &mut scene,
             if sign < 0.0 { "eyelid_l" } else { "eyelid_r" },
             eyelid,
             Transform::IDENTITY,
-            coat_id,
+            lash_id,
             budgets,
         );
     }
+
+    // Delicate anime smile mouth crease (warm rose tint so mouth reads clearly in hero & close-up)
+    let mut lip_mat = MaterialDefinition::new("anime_lip_accent");
+    lip_mat.shading_model = ShadingModel::Toon;
+    lip_mat.base_color = LinearColor::from_hex("#C9757A").unwrap();
+    lip_mat.toon.shadow_tint = LinearColor::from_hex("#9E5158").unwrap();
+    lip_mat.toon.outline_width = 0.0;
+    let lip_id = scene.materials.insert_definition(lip_mat);
+    let smile_curve = Curve3D::CatmullRom {
+        points: vec![
+            Vec3::new(-0.044, 0.112, 0.236),
+            Vec3::new(-0.018, 0.105, 0.252),
+            Vec3::new(0.0, 0.108, 0.256),
+            Vec3::new(0.018, 0.105, 0.252),
+            Vec3::new(0.044, 0.112, 0.236),
+        ],
+        closed: false,
+        tension: 0.35,
+    };
+    let smile = tube_along_curve(&smile_curve, 0.0042, 8, 0.004, true, budgets).unwrap();
+    add_obj(
+        &mut scene,
+        "anime_mouth",
+        smile,
+        Transform::IDENTITY,
+        lip_id,
+        budgets,
+    );
 
     // 4. Sculpted Neck + Clavicle + Tailored Dark Anime High-Collar Coat & Lapels
     let neck_chest = build_parametric_surface(
@@ -779,7 +768,7 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
         budgets,
     );
 
-    // Inner pleated cravat/blouse + gold collar trim + ruby brooch
+    // Inner pleated cravat/blouse + flush gold collar trim + ruby brooch
     let cravat = build_parametric_surface(
         28,
         20,
@@ -787,10 +776,10 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
         false,
         "blouse_cravat",
         |u, v| {
-            let x = (u - 0.5) * (0.14 - v * 0.04);
-            let y = -0.34 + v * 0.24;
-            let pleat = ((u * 5.0 * PI).sin()) * 0.008;
-            let z = 0.175 + (1.0 - (u - 0.5).abs() * 2.0) * 0.03 + pleat + (1.0 - v) * 0.04;
+            let x = (u - 0.5) * (0.18 - (1.0 - v) * 0.06);
+            let y = -0.34 + v * 0.28;
+            let pleat = ((u * 5.0 * PI).sin()) * 0.006;
+            let z = 0.165 + (1.0 - (u - 0.5).abs() * 2.0) * 0.024 + pleat + (1.0 - v) * 0.032;
             Vec3::new(x, y, z)
         },
         |_, _| [1.0, 1.0, 1.0, 1.0],
@@ -804,20 +793,20 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
         budgets,
     );
 
-    // Gold lapel piping curves (left & right)
+    // Gold lapel piping curves seated snugly along coat V-neckline (left & right)
     for sign in [-1.0_f32, 1.0] {
         let lapel = Curve3D::CatmullRom {
             points: vec![
-                Vec3::new(sign * 0.02, -0.34, 0.242),
-                Vec3::new(sign * 0.11, -0.17, 0.238),
-                Vec3::new(sign * 0.15, -0.05, 0.165),
-                Vec3::new(sign * 0.12, -0.01, -0.03),
-                Vec3::new(0.0, 0.00, -0.135),
+                Vec3::new(sign * 0.015, -0.34, 0.218),
+                Vec3::new(sign * 0.095, -0.18, 0.214),
+                Vec3::new(sign * 0.135, -0.07, 0.145),
+                Vec3::new(sign * 0.115, -0.04, -0.025),
+                Vec3::new(0.0, -0.03, -0.125),
             ],
             closed: false,
             tension: 0.25,
         };
-        let pipe = tube_along_curve(&lapel, 0.009, 10, 0.01, false, budgets).unwrap();
+        let pipe = tube_along_curve(&lapel, 0.0085, 10, 0.01, false, budgets).unwrap();
         add_obj(
             &mut scene,
             if sign < 0.0 {
@@ -832,11 +821,11 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
         );
     }
 
-    // Gold brooch frame + faceted ruby jewel at collar center
+    // Gold brooch frame + faceted ruby jewel seated at collar center
     let brooch_ring = generate_primitive(
         &PrimitiveSpec::Torus {
-            major_radius: 0.042,
-            minor_radius: 0.011,
+            major_radius: 0.040,
+            minor_radius: 0.010,
             major_segments: 28,
             minor_segments: 14,
         },
@@ -849,7 +838,7 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
         "collar_brooch_frame",
         brooch_ring,
         Transform::from_euler_deg(
-            Vec3::new(0.0, -0.23, 0.238),
+            Vec3::new(0.0, -0.22, 0.218),
             Vec3::new(82.0, 0.0, 0.0),
             Vec3::ONE,
         ),
@@ -858,7 +847,7 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
     );
     let jewel = generate_primitive(
         &PrimitiveSpec::Icosphere {
-            radius: 0.034,
+            radius: 0.032,
             subdivisions: 2,
         },
         &PrimitiveOptions::default(),
@@ -870,9 +859,9 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
         "collar_brooch_ruby",
         jewel,
         Transform::from_euler_deg(
-            Vec3::new(0.0, -0.23, 0.244),
+            Vec3::new(0.0, -0.22, 0.224),
             Vec3::ZERO,
-            Vec3::new(1.0, 1.25, 0.55),
+            Vec3::new(1.0, 1.22, 0.55),
         ),
         ruby_id,
         budgets,
@@ -895,11 +884,11 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
             let p = -0.15 + v * (PI * 0.5 + 0.15);
             let ct = a.cos();
             let st = a.sin();
-            let front_cut = ct.max(0.0) * (1.0 - v).powf(2.0);
-            let r = 0.278 + (1.0 - v) * 0.025 + (a * 5.0).sin() * 0.008;
+            let front_cut = ct.max(0.0).powf(1.4) * (1.0 - v).powf(1.6);
+            let r = 0.272 + (1.0 - v) * 0.022 + (a * 5.0).sin() * 0.006;
             Vec3::new(
-                st * p.cos() * r * 1.02,
-                0.24 + p.sin() * 0.315 + front_cut * 0.12,
+                st * p.cos() * r * 1.01,
+                0.245 + p.sin() * 0.312 + front_cut * 0.20,
                 ct * p.cos() * r - 0.015,
             )
         },
@@ -918,30 +907,61 @@ pub fn build_asset_01_anime_bust(budgets: &ResourceBudgets) -> (Scene, StressAss
     );
 
     let mut hair_locks: Vec<EditableMesh> = Vec::new();
-    // 5a. Side-swept asymmetric fringe (9 sculpted locks sweeping across forehead from right part to left temple)
-    for i in 0..9 {
-        let f = i as f32 / 8.0;
-        let start_x = 0.07 - f * 0.24;
-        let sweep = -0.11 + f * 0.06;
-        let len = 0.22 + (f * PI).sin() * 0.09;
-        let pts = vec![
-            Vec3::new(0.06, 0.535, 0.06),
-            Vec3::new(start_x * 0.75 + 0.03, 0.45, 0.225),
-            Vec3::new(start_x + sweep * 0.55, 0.34 - len * 0.25, 0.282 - f * 0.02),
+    // 5a. Side-swept asymmetric fringe spanning across ENTIRE forehead from right part (x=+0.08) to both temples
+    let skull_c = Vec3::new(0.0, 0.23, 0.0);
+    let skull_r = Vec3::new(0.255, 0.305, 0.275);
+    // 7 main sweeping bangs flowing left from part + 4 graceful right-sweeping curtain locks
+    for i in 0..7 {
+        let f = i as f32 / 6.0;
+        let start_x = 0.08 - f * 0.26;
+        let sweep = -0.06 + f * 0.03;
+        let arch = (f * PI).sin();
+        let raw_pts = vec![
+            Vec3::new(0.075, 0.545, 0.04),
+            Vec3::new(start_x * 0.78 + 0.04, 0.47, 0.235),
+            Vec3::new(start_x + sweep * 0.5, 0.37 - arch * 0.03, 0.294 - f * 0.02),
             Vec3::new(
                 start_x + sweep,
-                0.22 - len * 0.32,
-                0.268 - (start_x.abs() * 0.25),
+                0.295 - arch * 0.025,
+                0.282 - start_x.abs() * 0.24,
             ),
         ];
+        let pts: Vec<Vec3> = raw_pts
+            .into_iter()
+            .map(|p| bleshy_geometry::project_outside_ellipsoid(p, skull_c, skull_r, 0.015))
+            .collect();
         hair_locks.push(build_tapered_hair_lock(
             pts,
-            0.036 + (i % 2) as f32 * 0.010,
-            0.016,
-            16,
+            0.048,
+            0.019,
+            18,
             silver_root,
             silver_tip,
             "hair_fringe",
+        ));
+    }
+    for i in 0..4 {
+        let f = i as f32 / 3.0;
+        let start_x = 0.08 + f * 0.16;
+        let sweep = 0.045 + f * 0.04;
+        let raw_pts = vec![
+            Vec3::new(0.075, 0.545, 0.04),
+            Vec3::new(start_x * 0.85, 0.46, 0.23 - f * 0.05),
+            Vec3::new(start_x + sweep * 0.55, 0.35 - f * 0.04, 0.275 - f * 0.08),
+            Vec3::new(start_x + sweep, 0.24 - f * 0.10, 0.245 - f * 0.11),
+        ];
+        let pts: Vec<Vec3> = raw_pts
+            .into_iter()
+            .map(|p| bleshy_geometry::project_outside_ellipsoid(p, skull_c, skull_r, 0.015))
+            .collect();
+        hair_locks.push(build_tapered_hair_lock(
+            pts,
+            0.050,
+            0.020,
+            18,
+            silver_root,
+            silver_tip,
+            "hair_fringe_right",
         ));
     }
     // 5b. Long face-framing cheek/shoulder locks (4 per side)
@@ -1068,6 +1088,8 @@ pub fn build_asset_02_full_body_character(
 
     let mut hair_mat = build_preset_material(MaterialPresetKind::Hair);
     hair_mat.base_color = LinearColor::WHITE;
+    hair_mat.roughness = 0.52;
+    hair_mat.extensions.clearcoat = 0.08;
     let hair_id = scene.materials.insert_definition(hair_mat);
 
     let mut coat_mat = build_preset_material(MaterialPresetKind::Cotton);
@@ -1075,9 +1097,9 @@ pub fn build_asset_02_full_body_character(
         &mut scene,
         &mut coat_mat,
         ProceduralTextureKind::FabricWeave,
-        18.0,
+        24.0,
         202,
-        1.5,
+        0.32,
         LinearColor::from_hex("#1F3A35").unwrap(),
         LinearColor::from_hex("#2E544C").unwrap(),
         256,
@@ -1098,9 +1120,9 @@ pub fn build_asset_02_full_body_character(
         &mut scene,
         &mut leather_mat,
         ProceduralTextureKind::Voronoi,
-        20.0,
+        24.0,
         203,
-        1.6,
+        0.42,
         LinearColor::from_hex("#3B2418").unwrap(),
         LinearColor::from_hex("#573726").unwrap(),
         256,
@@ -1121,109 +1143,89 @@ pub fn build_asset_02_full_body_character(
     eye_mat.extensions.clearcoat = 1.0;
     let eye_id = scene.materials.insert_definition(eye_mat);
 
-    // 1. Sculpted head (~1.53m–1.74m, total height 1.75m = 7.3 heads proportion) + facial landmarks + hair
-    let head = build_parametric_surface(
-        48,
-        36,
-        true,
-        false,
-        "head",
-        |u, v| {
-            let a = u * TAU;
-            let p = (v - 0.5) * PI;
-            let ct = a.cos();
-            let st = a.sin();
-            let lower = (-p.sin()).clamp(0.0, 1.0);
-            let rx = 0.095 * (1.0 - lower.powf(1.3) * 0.32);
-            let ry = 0.115;
-            let rz = 0.106 * (1.0 - lower.powf(1.5) * 0.20);
-            let fa = if a > PI { a - TAU } else { a };
-            let nose = (-(fa.powi(2) / 0.014 + (p + 0.12).powi(2) / 0.015)).exp() * 0.018;
-            let brow = (-(fa.powi(2) / 0.28 + (p - 0.18).powi(2) / 0.01)).exp() * 0.008;
-            let lips = (-(fa.powi(2) / 0.025 + (p + 0.32).powi(2) / 0.006)).exp() * 0.008;
-            Vec3::new(
-                rx * p.cos() * st,
-                1.61 + ry * p.sin(),
-                rz * p.cos() * ct + nose + brow + lips,
-            )
-        },
-        |_, _| [1.0, 1.0, 1.0, 1.0],
-    );
-    add_obj(
-        &mut scene,
-        "adventurer_head",
-        head,
-        Transform::IDENTITY,
-        skin_id,
-        budgets,
-    );
+    // 1. Reusable anatomical stylised head + scalp-capped layered auburn hair (zero bald crown!)
+    let mut sclera_m = MaterialDefinition::new("adv_sclera");
+    sclera_m.base_color = LinearColor::from_hex("#F5F4F8").unwrap();
+    sclera_m.roughness = 0.16;
+    let sclera_id = scene.materials.insert_definition(sclera_m);
+    let mut iris_m = MaterialDefinition::new("adv_iris");
+    iris_m.shading_model = ShadingModel::Unlit;
+    iris_m.base_color = LinearColor::WHITE;
+    let iris_id = scene.materials.insert_definition(iris_m);
+    let mut lash_m = MaterialDefinition::new("adv_lash");
+    lash_m.base_color = LinearColor::from_hex("#241914").unwrap();
+    lash_m.roughness = 0.55;
+    let lash_id = scene.materials.insert_definition(lash_m);
+    let mut lip_m = MaterialDefinition::new("adv_lip");
+    lip_m.base_color = LinearColor::from_hex("#C2766E").unwrap();
+    lip_m.roughness = 0.48;
+    let lip_id = scene.materials.insert_definition(lip_m);
 
-    // Eyes
-    for sign in [-1.0_f32, 1.0] {
-        let e = generate_primitive(
-            &PrimitiveSpec::UvSphere {
-                radius: 0.015,
-                segments: 16,
-                rings: 10,
-            },
-            &PrimitiveOptions::default(),
-            budgets,
-        )
-        .unwrap();
+    let head_params = bleshy_geometry::AnatomicalHeadParams {
+        head_height: 0.24,
+        jaw_taper: 0.70,
+        chin_sharpness: 0.65,
+        eye_scale: 1.0,
+        nose_prominence: 0.020,
+        lip_fullness: 0.010,
+        ear_scale: 1.0,
+        stylization: 0.55,
+        iris_color_hex: "#2D7AA6".into(),
+        include_neck: false,
+    };
+    let head_tf = Transform::from_translation(Vec3::new(0.0, 1.50, 0.0));
+    for part in bleshy_geometry::generate_stylised_head(&head_params, budgets).unwrap() {
+        let mid_use = match part.region.as_str() {
+            "eyes" => sclera_id,
+            "iris" => iris_id,
+            "eyelids" => lash_id,
+            "brows" => hair_id,
+            "lips" => lip_id,
+            _ => skin_id,
+        };
         add_obj(
             &mut scene,
-            if sign < 0.0 { "eye_l" } else { "eye_r" },
-            e,
-            Transform::from_translation(Vec3::new(sign * 0.036, 1.615, 0.094)),
-            eye_id,
+            &format!("adventurer_{}", part.name),
+            part.mesh,
+            head_tf,
+            mid_use,
+            budgets,
+        );
+    }
+    let _ = eye_id; // preserved for API compatibility
+
+    let scalp_hair = bleshy_geometry::generate_scalp_capped_hair(
+        &bleshy_geometry::ScalpHairParams {
+            skull_center: Vec3::new(0.0, 1.62, -0.002),
+            skull_radii: Vec3::new(0.104, 0.125, 0.114),
+            length: 0.21,
+            fringe_count: 6,
+            back_lock_count: 18,
+            part_offset_x: 0.022,
+            root_color_hex: "#5E2D1D".into(),
+            tip_color_hex: "#9E5232".into(),
+            clearance: 0.007,
+        },
+        budgets,
+    )
+    .unwrap();
+    for part in scalp_hair {
+        add_obj(
+            &mut scene,
+            &format!("adventurer_{}", part.name),
+            part.mesh,
+            Transform::IDENTITY,
+            hair_id,
             budgets,
         );
     }
 
-    // Layered auburn adventurer hair (22 tapered locks)
-    let h_root = LinearColor::from_hex("#5E2D1D").unwrap();
-    let h_tip = LinearColor::from_hex("#9E5434").unwrap();
-    let mut locks = Vec::new();
-    for i in 0..22 {
-        let f = i as f32 / 21.0;
-        let ang = -0.35 + f * (TAU + 0.1);
-        let front = ang.cos() > 0.35;
-        let r = 0.112;
-        let drop = if front {
-            1.56
-        } else {
-            1.40 - (f * PI).sin() * 0.08
-        };
-        let pts = vec![
-            Vec3::new(0.0, 1.725, -0.01),
-            Vec3::new(ang.sin() * r, 1.66, ang.cos() * r - 0.005),
-            Vec3::new(
-                ang.sin() * (r + 0.025),
-                (1.66 + drop) * 0.5,
-                ang.cos() * (r + 0.025) - 0.01,
-            ),
-            Vec3::new(ang.sin() * (r + 0.035), drop, ang.cos() * (r + 0.03) - 0.01),
-        ];
-        locks.push(build_tapered_hair_lock(
-            pts, 0.022, 0.011, 14, h_root, h_tip, "hair",
-        ));
-    }
-    let lrefs: Vec<&EditableMesh> = locks.iter().collect();
-    add_obj(
-        &mut scene,
-        "adventurer_hair",
-        join_meshes(&lrefs),
-        Transform::IDENTITY,
-        hair_id,
-        budgets,
-    );
-
-    // 2. Neck + Fitted Tunic Torso + Flared Adventurer Coat with Sculpted Cloth Folds
+    // 2. Neck (tucked cleanly under jaw, zero chin clipping!) + Fitted Tunic Torso + Flared Coat
     let neck = generate_primitive(
         &PrimitiveSpec::TruncatedCone {
-            bottom_radius: 0.056,
-            top_radius: 0.048,
-            height: 0.12,
+            bottom_radius: 0.046,
+            top_radius: 0.036,
+            height: 0.095,
             segments: 24,
             capped: true,
         },
@@ -1235,7 +1237,7 @@ pub fn build_asset_02_full_body_character(
         &mut scene,
         "neck",
         neck,
-        Transform::from_translation(Vec3::new(0.0, 1.47, -0.008)),
+        Transform::from_translation(Vec3::new(0.0, 1.445, -0.030)),
         skin_id,
         budgets,
     );
@@ -1248,11 +1250,12 @@ pub fn build_asset_02_full_body_character(
         "tunic",
         |u, v| {
             let a = u * TAU;
-            let y = 0.88 + v * 0.58;
+            let y = 0.88 + v * 0.56;
             let waist_pinch = 1.0 - (-(v - 0.28).powi(2) / 0.05).exp() * 0.24;
-            let chest = (-(v - 0.72).powi(2) / 0.08).exp() * 0.045;
-            let rx = (0.145 + v * 0.045) * waist_pinch;
-            let rz = (0.095 + chest) * waist_pinch;
+            let chest = (-(v - 0.68).powi(2) / 0.08).exp() * 0.024;
+            let top_taper = ((v - 0.86) / 0.14).clamp(0.0, 1.0);
+            let rx = (0.132 + v * 0.026 - top_taper * 0.045) * waist_pinch;
+            let rz = (0.088 + chest - top_taper * 0.028) * waist_pinch;
             Vec3::new(a.sin() * rx, y, a.cos() * rz)
         },
         |_, _| [1.0, 1.0, 1.0, 1.0],
@@ -1279,9 +1282,10 @@ pub fn build_asset_02_full_body_character(
             let y = 0.44 + v * 1.06;
             let skirt_flare = (1.0 - (v / 0.52).clamp(0.0, 1.0)).powf(1.5);
             let waist = 1.0 - (-(v - 0.54).powi(2) / 0.025).exp() * 0.18;
-            let shoulder = (-(v - 0.88).powi(2) / 0.015).exp() * 0.06;
-            let rx = (0.175 + skirt_flare * 0.14 + shoulder) * waist;
-            let rz = (0.125 + skirt_flare * 0.11 + shoulder * 0.4) * waist;
+            let shoulder = (-(v - 0.86).powi(2) / 0.018).exp() * 0.028;
+            let collar_taper = ((v - 0.90) / 0.10).clamp(0.0, 1.0);
+            let rx = (0.168 + skirt_flare * 0.13 + shoulder - collar_taper * 0.055) * waist;
+            let rz = (0.118 + skirt_flare * 0.10 + shoulder * 0.3 - collar_taper * 0.035) * waist;
             // Sculpted vertical cloth folds strongest along lower coat tail
             let folds = (a * 9.0 + v * 2.5).sin() * 0.016 * skirt_flare
                 + (a * 17.0).cos() * 0.005 * skirt_flare;

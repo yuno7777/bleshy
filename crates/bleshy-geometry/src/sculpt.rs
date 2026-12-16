@@ -79,7 +79,7 @@ pub struct SculptUndoDelta {
     pub modified_vertices: Vec<(usize, Vec3, Vec3)>,
 }
 
-pub(crate) fn recompute_normals(mesh: &mut EditableMesh) {
+pub fn recompute_normals(mesh: &mut EditableMesh) {
     let mut acc = vec![Vec3::ZERO; mesh.vertices.len()];
     for fi in 0..mesh.faces.len() {
         let n = mesh.face_normal(fi);

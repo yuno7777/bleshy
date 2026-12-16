@@ -979,20 +979,20 @@ pub fn build_asset_07_organic_creature(
 
     // Materials
     let mut scale_mat = MaterialDefinition::new("obsidian_crimson_dragon_scales");
-    scale_mat.roughness = 0.44;
-    scale_mat.metallic = 0.08;
-    scale_mat.extensions.clearcoat = 0.25;
-    scale_mat.extensions.clearcoat_roughness = 0.32;
-    scale_mat.uv_scale = Vec2::new(6.0, 6.0);
+    scale_mat.roughness = 0.64;
+    scale_mat.metallic = 0.04;
+    scale_mat.extensions.clearcoat = 0.06;
+    scale_mat.extensions.clearcoat_roughness = 0.48;
+    scale_mat.uv_scale = Vec2::new(4.2, 4.2);
     attach_procedural_maps(
         &mut scene,
         &mut scale_mat,
         ProceduralTextureKind::Voronoi,
         16.0,
         701,
-        3.2,
-        LinearColor::from_hex("#231214").unwrap(),
-        LinearColor::from_hex("#7A201A").unwrap(),
+        0.55,
+        LinearColor::from_hex("#2B1316").unwrap(),
+        LinearColor::from_hex("#9E2F22").unwrap(),
         512,
         budgets,
     );
@@ -1187,19 +1187,35 @@ pub fn build_asset_07_organic_creature(
         extract_sdf_mesh(&dragon_sdf, &sdf_opts, budgets, &CancellationToken::new())
             .expect("extract dragon SDF");
     smooth_taubin(&mut dragon_body, 3, 0.42, -0.44, true);
-    // Color dorsal-to-ventral scale gradient via vertex colors + triplanar-like UVs
+    bleshy_geometry::sculpt::recompute_normals(&mut dragon_body);
+    // Color dorsal-to-ventral scale gradient (warm golden-ochre belly/throat) + isotropic box-projected UVs
     for v in &mut dragon_body.vertices {
         let p = v.position;
-        let belly = ((1.0 - (p.y - 0.55).clamp(0.0, 0.85) / 0.85)
-            * (1.0 - (p.x.abs() / 0.38).clamp(0.0, 1.0)))
+        let n = v.normal.unwrap_or(Vec3::Y);
+        let belly = ((1.0 - (p.y - 0.55).clamp(0.0, 0.95) / 0.95)
+            * (1.0 - (p.x.abs() / 0.36).clamp(0.0, 1.0))
+            * ((-n.y * 0.5 + 0.5).max(0.2)))
         .clamp(0.0, 1.0);
+        let throat = ((-(p.y - 1.55).powi(2) / 0.22 - p.x.powi(2) / 0.04).exp() * n.z.max(0.0))
+            .clamp(0.0, 1.0);
+        let vent = (belly + throat * 0.75).clamp(0.0, 1.0);
         v.color = [
-            0.82 + 0.18 * belly,
-            0.66 + 0.26 * belly,
-            0.58 + 0.12 * belly,
+            0.84 + 0.16 * vent,
+            0.66 + 0.30 * vent,
+            0.56 + 0.22 * vent,
             1.0,
         ];
-        v.uv = Vec2::new(p.z * 0.45 + p.x * 0.35, p.y * 0.45);
+        // Dominant-axis triplanar-style UV assignment eliminates diagonal streaking across snout/limbs
+        let ax = n.x.abs();
+        let ay = n.y.abs();
+        let az = n.z.abs();
+        v.uv = if ax >= ay && ax >= az {
+            Vec2::new(p.z * 0.55, p.y * 0.55)
+        } else if ay >= ax && ay >= az {
+            Vec2::new(p.x * 0.55, p.z * 0.55)
+        } else {
+            Vec2::new(p.x * 0.55, p.y * 0.55)
+        };
     }
     add_obj(
         &mut scene,
@@ -1310,18 +1326,18 @@ pub fn build_asset_07_organic_creature(
         (0.38, -0.30),
     ] {
         for ci in -1..=1 {
-            let ox = ci as f32 * 0.065;
+            let ox = ci as f32 * 0.068;
             horn_parts.push(build_tapered_hair_lock(
                 vec![
-                    Vec3::new(fx + ox, 0.14, fz),
-                    Vec3::new(fx + ox * 1.15, 0.12, fz + 0.11),
-                    Vec3::new(fx + ox * 1.25, 0.03, fz + 0.19),
+                    Vec3::new(fx + ox, 0.24, fz),
+                    Vec3::new(fx + ox * 1.15, 0.23, fz + 0.12),
+                    Vec3::new(fx + ox * 1.25, 0.15, fz + 0.22),
                 ],
-                0.024,
-                0.024,
+                0.028,
+                0.026,
                 8,
                 LinearColor::from_hex("#1B1718").unwrap(),
-                LinearColor::from_hex("#3E3638").unwrap(),
+                LinearColor::from_hex("#4E4240").unwrap(),
                 "claw",
             ));
         }
@@ -1336,11 +1352,21 @@ pub fn build_asset_07_organic_creature(
         budgets,
     );
 
-    // 3. Glowing molten-amber eyes + instanced curved ivory fangs
+    // 3. Glowing molten-amber eyes with dark slit pupils + instanced curved ivory fangs
     let eye_mesh = generate_primitive(
         &PrimitiveSpec::Icosphere {
-            radius: 0.048,
+            radius: 0.056,
             subdivisions: 2,
+        },
+        &PrimitiveOptions::default(),
+        budgets,
+    )
+    .unwrap();
+    let slit_mesh = generate_primitive(
+        &PrimitiveSpec::Box {
+            width: 0.016,
+            height: 0.072,
+            depth: 0.022,
         },
         &PrimitiveOptions::default(),
         budgets,
@@ -1355,8 +1381,24 @@ pub fn build_asset_07_organic_creature(
                 "dragon_eye_r"
             },
             eye_mesh.clone(),
-            Transform::from_translation(Vec3::new(sx * 0.135, 1.99, 1.18)),
+            Transform::from_translation(Vec3::new(sx * 0.148, 1.985, 1.22)),
             eye_id,
+            budgets,
+        );
+        add_obj(
+            &mut scene,
+            if sx < 0.0 {
+                "dragon_pupil_l"
+            } else {
+                "dragon_pupil_r"
+            },
+            slit_mesh.clone(),
+            Transform::from_euler_deg(
+                Vec3::new(sx * 0.185, 1.985, 1.255),
+                Vec3::new(0.0, sx * 32.0, 0.0),
+                Vec3::ONE,
+            ),
+            horn_id,
             budgets,
         );
     }
