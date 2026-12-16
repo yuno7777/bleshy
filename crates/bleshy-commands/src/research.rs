@@ -290,9 +290,174 @@ impl ResearchCache {
     }
 }
 
+/// Check whether a resolved `IpAddr` is loopback, private RFC1918, link-local, or unspecified (SSRF defense).
+#[must_use]
+pub fn is_private_or_loopback_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Opt-in, bounded, SSRF-hardened HTTPS retrieval for allowlisted research URLs.
+///
+/// Guarantees:
+/// - Refuses any network I/O when `policy.allow_network == false` (default).
+/// - Validates HTTPS scheme, domain allowlist, and resolves DNS BEFORE connecting,
+///   rejecting any private/loopback/link-local IP address.
+/// - Disables redirects (`--max-redirs 0`), enforces `--max-filesize` and 8s timeout,
+///   sanitizes untrusted output, and persists to `ResearchCache` when supplied.
+pub fn fetch_allowlisted_https(
+    url: &str,
+    license: &str,
+    policy: &ResearchPolicy,
+    cache: Option<&ResearchCache>,
+) -> BleshyResult<CachedResearchEntry> {
+    if !policy.allow_network {
+        return Err(BleshyError::new(
+            ErrorCode::SecurityViolation,
+            "live network research is disabled by default (allow_network=false)",
+        )
+        .with_remediation("opt in explicitly by setting ResearchPolicy::allow_network = true"));
+    }
+    let host = validate_research_url(url, policy)?;
+    if let Some(c) = cache
+        && let Some(hit) = c.get(url)
+    {
+        return Ok(hit);
+    }
+
+    // DNS pre-check: reject private/loopback/link-local IPs before spawning any client
+    use std::net::ToSocketAddrs;
+    let addrs: Vec<std::net::SocketAddr> = (host.as_str(), 443)
+        .to_socket_addrs()
+        .map_err(|e| {
+            BleshyError::new(
+                ErrorCode::IoError,
+                format!("DNS resolution failed for '{host}': {e}"),
+            )
+        })?
+        .collect();
+    if addrs.is_empty() || addrs.iter().any(|a| is_private_or_loopback_ip(a.ip())) {
+        return Err(BleshyError::new(
+            ErrorCode::SecurityViolation,
+            format!("blocked DNS resolution for '{host}' targeting private or loopback IP"),
+        ));
+    }
+
+    let max_bytes_str = policy.max_download_bytes.to_string();
+    let out = std::process::Command::new("curl")
+        .args([
+            "--proto",
+            "=https",
+            "--max-redirs",
+            "0",
+            "--max-time",
+            "8",
+            "--max-filesize",
+            &max_bytes_str,
+            "--silent",
+            "--show-error",
+            "--fail",
+            url,
+        ])
+        .output()
+        .map_err(|e| {
+            BleshyError::new(
+                ErrorCode::IoError,
+                format!("bounded HTTPS fetch failed to start curl: {e}"),
+            )
+        })?;
+    if !out.status.success() {
+        return Err(BleshyError::new(
+            ErrorCode::IoError,
+            format!(
+                "bounded HTTPS fetch failed (status {:?}): {}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
+    }
+    if out.stdout.len() > policy.max_download_bytes {
+        return Err(BleshyError::new(
+            ErrorCode::BudgetExceeded,
+            "downloaded research payload exceeded max_download_bytes",
+        ));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    if let Some(c) = cache {
+        c.put(url, license, &raw, policy)
+    } else {
+        Ok(CachedResearchEntry {
+            url: url.to_string(),
+            url_hash: ResearchCache::hash_url(url),
+            license: license.to_string(),
+            disposition: classify_asset_license(license),
+            sanitized_excerpt: sanitize_untrusted_text(&raw, 4096),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opt_in_https_fetch_enforces_offline_default_and_ssrf_ip_guards() {
+        let default_policy = ResearchPolicy::default();
+        assert!(!default_policy.allow_network);
+        // Offline default MUST refuse network fetch
+        let err = fetch_allowlisted_https(
+            "https://polyhaven.com/a/studio_small_09",
+            "CC0-1.0",
+            &default_policy,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::SecurityViolation);
+
+        // Even with allow_network = true, private/non-allowlisted/http URLs MUST fail
+        let live_policy = ResearchPolicy {
+            allow_network: true,
+            ..Default::default()
+        };
+        assert!(
+            fetch_allowlisted_https("http://polyhaven.com/a/test", "CC0-1.0", &live_policy, None)
+                .is_err()
+        );
+        assert!(
+            fetch_allowlisted_https("https://127.0.0.1/secret", "CC0-1.0", &live_policy, None)
+                .is_err()
+        );
+        assert!(
+            fetch_allowlisted_https("https://evil.example.com/x", "CC0-1.0", &live_policy, None)
+                .is_err()
+        );
+
+        // Private/loopback IP classification checks
+        assert!(is_private_or_loopback_ip("127.0.0.1".parse().unwrap()));
+        assert!(is_private_or_loopback_ip("10.0.0.5".parse().unwrap()));
+        assert!(is_private_or_loopback_ip("192.168.1.1".parse().unwrap()));
+        assert!(is_private_or_loopback_ip(
+            "169.254.169.254".parse().unwrap()
+        ));
+        assert!(is_private_or_loopback_ip("::1".parse().unwrap()));
+        assert!(!is_private_or_loopback_ip("1.1.1.1".parse().unwrap()));
+    }
 
     #[test]
     fn research_cache_persists_sanitized_entries_and_classifies_licenses() {

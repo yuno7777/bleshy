@@ -187,6 +187,56 @@ impl StudioSession {
         }
     }
 
+    /// Pick the visible scene object under normalized viewport coordinates `(u, v) in [0, 1]^2`
+    /// using the engine's deterministic `RenderPassKind::ObjectId` pass.
+    pub fn pick_object_at(&mut self, norm_x: f32, norm_y: f32) -> Option<ObjectId> {
+        let mut cfg = RenderConfig::from_preset(QualityPreset::Preview);
+        cfg.width = self.width;
+        cfg.height = self.height;
+        cfg.pass = RenderPassKind::ObjectId;
+        let budgets = self.engine.budgets.clone();
+        let (img, _) = self
+            .renderer
+            .render_scene_rgba(&mut self.engine.scene, &cfg, &budgets)
+            .ok()?;
+        let px = ((norm_x.clamp(0.0, 0.999)) * self.width as f32) as u32;
+        let py = ((norm_y.clamp(0.0, 0.999)) * self.height as f32) as u32;
+        let p = img.get_pixel(px, py);
+        if p[3] == 0 || (p[0] == 0 && p[1] == 0 && p[2] == 0) {
+            self.selected = None;
+            return None;
+        }
+        // Match against deterministic ObjectId hash colors (supports both CPU and GPU encoders)
+        let mut counter = 1u32;
+        for obj in self.engine.scene.objects.values() {
+            if !obj.visible || obj.mesh.is_none() {
+                continue;
+            }
+            let h = counter;
+            counter = counter.wrapping_add(1).max(1);
+            // GPU WGSL encoder
+            let gr = (((h.wrapping_mul(67).wrapping_add(37)) % 240) + 15) as u8;
+            let gg = (((h.wrapping_mul(139).wrapping_add(71)) % 240) + 15) as u8;
+            let gb = (((h.wrapping_mul(211).wrapping_add(19)) % 240) + 15) as u8;
+            // CPU rasterizer encoder
+            let mut x = h.wrapping_mul(0x9E37_79B9);
+            x ^= x >> 16;
+            let cr = ((((x & 0xFF) as f32 / 255.0).max(0.15)) * 255.0).round() as u8;
+            let cg = (((((x >> 8) & 0xFF) as f32 / 255.0).max(0.15)) * 255.0).round() as u8;
+            let cb = (((((x >> 16) & 0xFF) as f32 / 255.0).max(0.15)) * 255.0).round() as u8;
+            let match_gpu =
+                p[0].abs_diff(gr) <= 3 && p[1].abs_diff(gg) <= 3 && p[2].abs_diff(gb) <= 3;
+            let match_cpu =
+                p[0].abs_diff(cr) <= 3 && p[1].abs_diff(cg) <= 3 && p[2].abs_diff(cb) <= 3;
+            if match_gpu || match_cpu {
+                self.selected = Some(obj.id);
+                self.last_telemetry.selected_object = Some(obj.id);
+                return Some(obj.id);
+            }
+        }
+        None
+    }
+
     pub fn render_png_bytes(&mut self) -> BleshyResult<Vec<u8>> {
         let mut cfg = RenderConfig::from_preset(QualityPreset::Preview);
         cfg.width = self.width;
@@ -339,6 +389,11 @@ fn handle_http(mut stream: std::net::TcpStream, session: &mut StudioSession) {
                     "redo" => {
                         let _ = session.engine.execute(Command::Redo);
                     }
+                    "pick" => {
+                        let x = v["x"].as_f64().unwrap_or(0.5) as f32;
+                        let y = v["y"].as_f64().unwrap_or(0.5) as f32;
+                        let _ = session.pick_object_at(x, y);
+                    }
                     _ => {}
                 }
             }
@@ -366,6 +421,7 @@ const STUDIO_HTML: &str = r#"<!doctype html>
 <title>Bleshy Studio</title>
 <style>
 :root{--bg:#0d0e11;--panel:#14161b;--border:#262932;--fg:#e6e8ec;--muted:#8a909e;--accent:#ffffff;}
+body.light{--bg:#f4f5f7;--panel:#ffffff;--border:#d4d8e0;--fg:#181a20;--muted:#5a6070;--accent:#111318;}
 *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;}
 body{background:var(--bg);color:var(--fg);height:100vh;display:grid;grid-template-columns:48px 280px 1fr;grid-template-rows:1fr 28px;overflow:hidden;}
 .rail{background:#090a0d;border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:10px;}
@@ -391,6 +447,7 @@ button.btn:hover{border-color:#5a6070;}
   <button title="Depth" onclick="act({type:'pass',pass:'depth'})">D</button>
   <button title="Undo" onclick="act({type:'undo'})">↶</button>
   <button title="Redo" onclick="act({type:'redo'})">↷</button>
+  <button title="Toggle Dark/Light Theme" onclick="document.body.classList.toggle('light')">◐</button>
 </nav>
 <aside class="side">
   <h3>Camera Presets</h3>
@@ -421,12 +478,14 @@ async function refresh(){
 }
 async function act(payload){
   await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-  refresh();
+  img.ondblclick=e=>{const r=img.getBoundingClientRect();act({type:'pick',x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height});};
+refresh();
 }
 img.onmousedown=e=>{drag=true;lx=e.clientX;ly=e.clientY;};
 window.onmouseup=()=>drag=false;
 window.onmousemove=e=>{if(!drag)return;const dx=(e.clientX-lx)*0.01,dy=(e.clientY-ly)*0.01;lx=e.clientX;ly=e.clientY;act({type:'orbit',dyaw:-dx,dpitch:dy});};
 img.onwheel=e=>{e.preventDefault();act({type:'zoom',factor:e.deltaY>0?1.12:0.89});};
+img.ondblclick=e=>{const r=img.getBoundingClientRect();act({type:'pick',x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height});};
 refresh();
 </script>
 </body>
@@ -448,6 +507,11 @@ mod tests {
         assert!(png.len() > 200);
         assert_eq!(s.last_telemetry.backend, "cpu_tile_raster");
         assert!(s.last_telemetry.triangle_count > 100);
+        let picked = s.pick_object_at(0.5, 0.5);
+        assert!(
+            picked.is_some(),
+            "center click should pick a visible helmet part"
+        );
         let n = s
             .run_dsl("box 0.4 0.4 0.4 as extra | move 0.5 0.2 0")
             .unwrap();
