@@ -294,10 +294,15 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
     let shadow = sample_shadow_pcf(in.shadow_pos);
     let light_count = min(i32(round(scene.ground_color.w)), 16);
 
-    // Stylised Toon / Cel Shading pipeline (Section 38)
+    // Stylised Toon / Cel Shading pipeline (Section 38 — energy-balanced cel ramp)
     if (shading_model == 1) {
-        var total_lit = vec3<f32>(0.0);
         let bands = max(mat.toon_shadow.w, 2.0);
+        var key_ramp = 0.0;
+        var key_tint = vec3<f32>(1.0);
+        var fill_lift = vec3<f32>(0.0);
+        var spec_total = vec3<f32>(0.0);
+        var has_key = false;
+
         for (var i: i32 = 0; i < light_count; i = i + 1) {
             let light = scene.lights[i];
             if (light.cones_enabled.z < 0.5) {
@@ -315,21 +320,41 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
                 atten = (fall * fall) / (1.0 + dist * dist * 0.25);
             }
             let vis = select(1.0, shadow, light.color_intensity.w > 0.5);
-            let ndl = dot(n, l_dir) * 0.5 + 0.5;
-            let lit_raw = clamp(ndl * vis, 0.0, 1.0);
-            let stepped = floor(lit_raw * bands) / (bands - 1.0);
-            let ramp = smoothstep(0.18, 0.24, lit_raw) * 0.55 + stepped * 0.45;
-            let toon_col = mix(albedo_rgba.rgb * mat.toon_shadow.rgb, albedo_rgba.rgb, clamp(ramp, 0.0, 1.0));
+            let l_max = max(max(light.color_intensity.r, light.color_intensity.g), max(light.color_intensity.b, 1.0));
+            let norm_col = light.color_intensity.rgb / l_max;
+            let raw_ndl = dot(n, l_dir);
+
+            if (!has_key) {
+                has_key = true;
+                // Map directional dot cleanly across terminator [-0.15, 0.85] -> [0, 1]
+                let lit_raw = clamp((raw_ndl + 0.15) * vis, 0.0, 1.0);
+                let stepped = floor(lit_raw * bands) / max(bands - 1.0, 1.0);
+                let soft_term = smoothstep(0.18, 0.34, lit_raw);
+                key_ramp = clamp(soft_term * 0.55 + stepped * 0.45, 0.0, 1.0);
+                key_tint = mix(vec3<f32>(1.0), norm_col, 0.45);
+            } else {
+                // Secondary/fill lights gently lift shadows without blowing out highlights
+                let fill_ndl = max(raw_ndl, 0.0) * atten * vis;
+                fill_lift += norm_col * fill_ndl * 0.16;
+            }
+
             let h = normalize(l_dir + v);
             let spec_band = smoothstep(
-                mat.toon_spec_flags.y - 0.02,
-                mat.toon_spec_flags.y + 0.02,
-                pow(max(dot(n, h), 0.0), 28.0)
-            ) * mat.toon_spec_flags.z * vis;
-            total_lit += (toon_col + vec3<f32>(spec_band)) * light.color_intensity.rgb * (0.36 * atten);
+                mat.toon_spec_flags.y - 0.03,
+                mat.toon_spec_flags.y + 0.03,
+                pow(max(dot(n, h), 0.0), 36.0)
+            ) * mat.toon_spec_flags.z * vis * select(0.35, 1.0, i == 0);
+            spec_total += norm_col * spec_band * atten;
         }
-        let rim = pow(clamp(1.0 - n_dot_v, 0.0, 1.0), max(mat.toon_spec_flags.x, 1.0)) * mat.toon_rim.w;
-        let out_rgb = total_lit + albedo_rgba.rgb * scene.sky_horizon.w * 0.65 + mat.toon_rim.rgb * rim + emissive;
+
+        let shadow_col = albedo_rgba.rgb * mat.toon_shadow.rgb;
+        let cel_base = mix(shadow_col, albedo_rgba.rgb * key_tint, key_ramp);
+        let fill_clamped = min(fill_lift, vec3<f32>(0.24));
+        let hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+        let env_fill = albedo_rgba.rgb * mix(scene.ground_color.rgb, scene.sky_zenith.rgb, hemi) * (scene.sky_horizon.w * 0.14);
+        let rim_mask = 0.35 + 0.65 * key_ramp;
+        let rim = pow(clamp(1.0 - n_dot_v, 0.0, 1.0), max(mat.toon_spec_flags.x, 1.2)) * mat.toon_rim.w * rim_mask;
+        let out_rgb = cel_base * (vec3<f32>(1.0) + fill_clamped) + env_fill + spec_total * 0.45 + mat.toon_rim.rgb * rim * 0.55 + emissive;
         return vec4<f32>(out_rgb * ao, alpha);
     }
 

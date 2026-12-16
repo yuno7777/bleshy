@@ -65,12 +65,12 @@ pub fn mcp_tool_definitions() -> Value {
     json!([
         {
             "name": "bleshy_discover",
-            "description": "Search Bleshy skills, recipes, primitives, and material presets.",
+            "description": "Search Bleshy skills, recipes, construction knowledge library, primitives, and material presets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "description": "Keyword filter (empty returns full index)" },
-                    "category": { "type": "string", "enum": ["all", "skills", "recipes", "materials"] }
+                    "category": { "type": "string", "enum": ["all", "skills", "recipes", "materials", "knowledge"] }
                 }
             }
         },
@@ -265,11 +265,26 @@ fn dispatch_tool(session: &mut McpSession, name: &str, args: &Value) -> Result<V
             } else {
                 vec![]
             };
+            let knowledge: Vec<bleshy_geometry::ConstructionKnowledgeEntry> =
+                if cat == "all" || cat == "knowledge" {
+                    let ql = q.to_lowercase();
+                    bleshy_geometry::construction_knowledge_library()
+                        .into_iter()
+                        .filter(|e| {
+                            ql.is_empty()
+                                || format!("{:?}", e.category).to_lowercase().contains(&ql)
+                                || e.summary.to_lowercase().contains(&ql)
+                        })
+                        .collect()
+                } else {
+                    vec![]
+                };
             Ok(json!({
                 "ok": true,
                 "skills": skills,
                 "recipes": recipes,
                 "materials": materials,
+                "knowledge": knowledge,
             }))
         }
         "bleshy_exec" => {

@@ -1109,7 +1109,12 @@ fn shade_pbr_or_toon(
         ShadingModel::Toon => {
             let toon = &mat.def.toon;
             let bands = toon.bands.max(2) as f32;
-            let mut key_lit = 0.0_f32;
+            let mut key_ramp = 0.0_f32;
+            let mut key_tint = Vec3::ONE;
+            let mut fill_lift = Vec3::ZERO;
+            let mut spec_total = Vec3::ZERO;
+            let mut has_key = false;
+
             for (li, light) in ctx.lights.iter().enumerate() {
                 let (l_dir, atten) = eval_light_dir_atten(light, world_pos);
                 let sh = if li == 0 && light.kind == CpuLightKind::Directional {
@@ -1117,25 +1122,42 @@ fn shade_pbr_or_toon(
                 } else {
                     1.0
                 };
-                let ndotl = (n.dot(l_dir) * 0.5 + 0.5) * sh;
-                let stepped = (ndotl * bands).floor() / (bands - 1.0).max(1.0);
-                key_lit = key_lit.max(stepped.clamp(0.0, 1.0));
+                let l_max = light.color.x.max(light.color.y).max(light.color.z).max(1.0);
+                let norm_col = light.color / l_max;
+                let raw_ndl = n.dot(l_dir);
+
+                if !has_key {
+                    has_key = true;
+                    let lit_raw = ((raw_ndl + 0.15) * sh).clamp(0.0, 1.0);
+                    let stepped = (lit_raw * bands).floor() / (bands - 1.0).max(1.0);
+                    let t = ((lit_raw - 0.18) / (0.34 - 0.18)).clamp(0.0, 1.0);
+                    let soft_term = t * t * (3.0 - 2.0 * t);
+                    key_ramp = (soft_term * 0.55 + stepped * 0.45).clamp(0.0, 1.0);
+                    key_tint = Vec3::ONE.lerp(norm_col, 0.45);
+                } else {
+                    fill_lift += norm_col * (raw_ndl.max(0.0) * atten * sh * 0.16);
+                }
 
                 // Stylised specular
                 let h = normalize_safe(l_dir + v, n);
-                let spec_amt = n.dot(h).max(0.0).powf(48.0);
-                let spec_band = if spec_amt > toon.specular_threshold.clamp(0.05, 0.99) {
-                    toon.specular_strength
-                } else {
-                    0.0
-                };
-                lo += light.color * atten * sh * spec_band * 0.35;
+                let spec_amt = n.dot(h).max(0.0).powf(36.0);
+                let thresh = toon.specular_threshold.clamp(0.05, 0.99);
+                let st = ((spec_amt - (thresh - 0.03)) / 0.06).clamp(0.0, 1.0);
+                let spec_band = st * st * (3.0 - 2.0 * st) * toon.specular_strength * sh;
+                let w_spec = if li == 0 { 1.0 } else { 0.35 };
+                spec_total += norm_col * (spec_band * atten * w_spec);
             }
             let shadow_tint = Vec3::new(toon.shadow_tint.r, toon.shadow_tint.g, toon.shadow_tint.b);
-            let lit_col = base * (shadow_tint.lerp(Vec3::ONE, key_lit));
-            let rim = (1.0 - ndotv).powf(toon.rim_power.max(1.0)) * toon.rim_strength;
-            let rim_col = Vec3::new(toon.rim_color.r, toon.rim_color.g, toon.rim_color.b) * rim;
-            lo += lit_col + rim_col;
+            let cel_base = (base * shadow_tint).lerp(base * key_tint, key_ramp);
+            let fill_clamped = fill_lift.min(Vec3::splat(0.24));
+            let hemi_t = (n.y * 0.5 + 0.5).clamp(0.0, 1.0);
+            let env_fill =
+                base * ctx.ground_color.lerp(ctx.sky_zenith, hemi_t) * (ctx.env_intensity * 0.14);
+            let rim_mask = 0.35 + 0.65 * key_ramp;
+            let rim = (1.0 - ndotv).powf(toon.rim_power.max(1.2)) * toon.rim_strength * rim_mask;
+            let rim_col =
+                Vec3::new(toon.rim_color.r, toon.rim_color.g, toon.rim_color.b) * (rim * 0.55);
+            lo += cel_base * (Vec3::ONE + fill_clamped) + env_fill + spec_total * 0.45 + rim_col;
         }
         ShadingModel::PbrMetallicRoughness => {
             let a = roughness * roughness;

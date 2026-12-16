@@ -17,11 +17,15 @@ use bleshy_core::{
 use bleshy_evaluation::{AgentTelemetry, analyze_region_color, compare_images, load_rgba_image};
 use bleshy_geometry::primitives::PrimitiveOptions;
 use bleshy_geometry::{
-    BooleanOp, BooleanOptions, Curve3D, Modifier, PrimitiveSpec, RecipeSpec, RepairOptions,
-    SdfExtractOptions, SdfNode, SemanticSelector, analyze_assembly_craftsmanship, catmull_clark,
-    certify_mesh, evaluate_selector, execute_boolean, extract_sdf_mesh, generate_primitive,
-    generate_recipe, loft_profiles, loop_subdivide, repair_mesh, revolve_profile, smooth_taubin,
-    tube_along_curve, validate_mesh,
+    AnatomicalHeadParams, BooleanOp, BooleanOptions, ClothPanelSpec, Curve3D, FfdLattice,
+    HairClumpSpec, HandParams, Modifier, PrimitiveSpec, RecipeSpec, RepairOptions, SculptStroke,
+    SdfExtractOptions, SdfNode, SemanticAssetSpec, SemanticSelector,
+    adaptive_subdivide_by_curvature, analyze_assembly_craftsmanship, apply_sculpt_stroke,
+    catmull_clark, certify_mesh, compile_semantic_asset, evaluate_selector, execute_boolean,
+    extract_sdf_mesh, generate_articulated_hand, generate_draped_cloth_panel, generate_hair_clumps,
+    generate_primitive, generate_recipe, generate_stylised_head, loft_profiles, loop_subdivide,
+    quad_dominant_retopologize, repair_mesh, revolve_profile, smooth_taubin, tube_along_curve,
+    validate_mesh,
 };
 use bleshy_io::{
     AssetFormat, export_glb, export_gltf, export_obj, export_stl_binary, import_gltf_or_glb,
@@ -174,6 +178,54 @@ pub enum Command {
     },
     ExecuteDsl {
         source: String,
+    },
+    CompileSemanticAsset {
+        spec: SemanticAssetSpec,
+    },
+    SculptMesh {
+        object_id: ObjectId,
+        stroke: SculptStroke,
+    },
+    DeformLattice {
+        object_id: ObjectId,
+        lattice: FfdLattice,
+    },
+    AdaptiveSubdivide {
+        object_id: ObjectId,
+        #[serde(default = "default_curv_deg")]
+        min_curvature_deg: f32,
+        #[serde(default)]
+        max_edge_length: f32,
+    },
+    RetopologizeQuad {
+        object_id: ObjectId,
+        #[serde(default = "default_retopo_deg")]
+        max_dihedral_deg: f32,
+    },
+    CreateStylisedHead {
+        prefix: String,
+        #[serde(default)]
+        params: AnatomicalHeadParams,
+        #[serde(default)]
+        transform: Transform,
+    },
+    CreateArticulatedHand {
+        prefix: String,
+        #[serde(default)]
+        params: HandParams,
+        #[serde(default)]
+        transform: Transform,
+    },
+    CreateHairClumps {
+        prefix: String,
+        clumps: Vec<HairClumpSpec>,
+        #[serde(default)]
+        transform: Transform,
+    },
+    CreateDrapedCloth {
+        spec: ClothPanelSpec,
+        #[serde(default)]
+        transform: Transform,
     },
     TransformObject {
         object_id: ObjectId,
@@ -476,6 +528,12 @@ fn default_tau() -> f32 {
 }
 fn default_contact_tol() -> f32 {
     0.02
+}
+fn default_curv_deg() -> f32 {
+    15.0
+}
+fn default_retopo_deg() -> f32 {
+    35.0
 }
 
 /// Compact machine-readable envelope returned for every executed `Command`.
@@ -832,36 +890,8 @@ impl CommandEngine {
                 let parts = generate_recipe(&spec, &self.budgets)?;
                 self.history
                     .record_snapshot(format!("recipe_{prefix}"), &self.scene);
-                let root_id =
-                    self.scene
-                        .create_object(&prefix, None, transform, None, &self.budgets)?;
-                let mut part_records = Vec::with_capacity(parts.len());
-                let mut total_tris = 0usize;
-                for part in parts {
-                    let full_name = format!("{prefix}_{}", part.name);
-                    let asset = MeshAsset::from_editable(&full_name, part.mesh);
-                    let tris = asset.render.triangle_count();
-                    total_tris += tris;
-                    let mid = self.scene.add_mesh(asset);
-                    let oid = self.scene.create_object(
-                        &full_name,
-                        Some(mid),
-                        part.transform,
-                        Some(root_id),
-                        &self.budgets,
-                    )?;
-                    if let Some(preset) = parse_preset_name(&part.suggested_material) {
-                        let mat = build_preset_material(preset);
-                        let mat_id = self.scene.materials.insert_definition(mat);
-                        let _ = self.scene.assign_material(oid, 0, mat_id);
-                    }
-                    part_records.push(json!({
-                        "object_id": oid,
-                        "name": full_name,
-                        "region": part.region,
-                        "triangles": tris,
-                    }));
-                }
+                let (root_id, part_records, total_tris) =
+                    self.insert_recipe_parts(&prefix, transform, parts)?;
                 Ok((
                     format!(
                         "Created recipe '{prefix}' ({} parts, {total_tris} tris)",
@@ -1077,6 +1107,180 @@ impl CommandEngine {
                     json!({ "executed": responses.len(), "bindings": bindings }),
                     vec![],
                     None,
+                ))
+            }
+            Command::CompileSemanticAsset { spec } => {
+                let compiled = compile_semantic_asset(&spec, &self.budgets)?;
+                self.history
+                    .record_snapshot(format!("semantic_{}", compiled.name), &self.scene);
+                let (root_id, part_records, total_tris) =
+                    self.insert_recipe_parts(&compiled.name, Transform::IDENTITY, compiled.parts)?;
+                Ok((
+                    format!(
+                        "Compiled semantic asset '{}' ({} parts, {total_tris} tris, converged={}, iters={})",
+                        compiled.name,
+                        part_records.len(),
+                        compiled.converged,
+                        compiled.iterations_used
+                    ),
+                    json!({
+                        "root_id": root_id,
+                        "parts": part_records,
+                        "total_triangles": total_tris,
+                        "converged": compiled.converged,
+                        "iterations_used": compiled.iterations_used,
+                        "max_residual": compiled.max_residual,
+                        "diagnostics": compiled.diagnostics,
+                    }),
+                    compiled.warnings,
+                    Some(total_tris),
+                ))
+            }
+            Command::SculptMesh { object_id, stroke } => {
+                let mut em = self.object_editable_mesh(object_id)?;
+                let delta = apply_sculpt_stroke(&mut em, &stroke)?;
+                self.history.record_snapshot("sculpt_mesh", &self.scene);
+                let tris = self.replace_object_editable(object_id, em)?;
+                Ok((
+                    format!(
+                        "Sculpted {:?} ({} vertices modified)",
+                        stroke.kind,
+                        delta.modified_vertices.len()
+                    ),
+                    json!({ "object_id": object_id, "modified_vertices": delta.modified_vertices.len() }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::DeformLattice { object_id, lattice } => {
+                let mut em = self.object_editable_mesh(object_id)?;
+                let delta = lattice.deform_mesh(&mut em);
+                self.history.record_snapshot("deform_lattice", &self.scene);
+                let tris = self.replace_object_editable(object_id, em)?;
+                Ok((
+                    format!(
+                        "Deformed mesh with FFD lattice ({} vertices moved)",
+                        delta.modified_vertices.len()
+                    ),
+                    json!({ "object_id": object_id, "modified_vertices": delta.modified_vertices.len() }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::AdaptiveSubdivide {
+                object_id,
+                min_curvature_deg,
+                max_edge_length,
+            } => {
+                let em = self.object_editable_mesh(object_id)?;
+                let sub = adaptive_subdivide_by_curvature(
+                    &em,
+                    min_curvature_deg,
+                    max_edge_length,
+                    &self.budgets,
+                )?;
+                self.history
+                    .record_snapshot("adaptive_subdivide", &self.scene);
+                let tris = self.replace_object_editable(object_id, sub)?;
+                Ok((
+                    format!("Adaptive curvature subdivision -> {tris} tris"),
+                    json!({ "object_id": object_id, "triangles": tris }),
+                    vec![],
+                    Some(tris),
+                ))
+            }
+            Command::RetopologizeQuad {
+                object_id,
+                max_dihedral_deg,
+            } => {
+                let em = self.object_editable_mesh(object_id)?;
+                let (retopo, rep) = quad_dominant_retopologize(&em, max_dihedral_deg);
+                self.history.record_snapshot("retopo_quad", &self.scene);
+                self.replace_object_editable(object_id, retopo)?;
+                Ok((
+                    format!(
+                        "Quad-dominant retopology: {} quads + {} tris ({:.1}% quads)",
+                        rep.quad_faces,
+                        rep.tri_faces,
+                        rep.quad_fraction * 100.0
+                    ),
+                    json!({ "object_id": object_id, "report": rep }),
+                    vec![],
+                    Some(rep.output_faces),
+                ))
+            }
+            Command::CreateStylisedHead {
+                prefix,
+                params,
+                transform,
+            } => {
+                let parts = generate_stylised_head(&params, &self.budgets)?;
+                self.history
+                    .record_snapshot(format!("head_{prefix}"), &self.scene);
+                let (root_id, records, total_tris) =
+                    self.insert_recipe_parts(&prefix, transform, parts)?;
+                Ok((
+                    format!(
+                        "Created stylised head '{prefix}' ({} parts, {total_tris} tris)",
+                        records.len()
+                    ),
+                    json!({ "root_id": root_id, "parts": records, "total_triangles": total_tris }),
+                    vec![],
+                    Some(total_tris),
+                ))
+            }
+            Command::CreateArticulatedHand {
+                prefix,
+                params,
+                transform,
+            } => {
+                let parts = generate_articulated_hand(&params, &self.budgets)?;
+                self.history
+                    .record_snapshot(format!("hand_{prefix}"), &self.scene);
+                let (root_id, records, total_tris) =
+                    self.insert_recipe_parts(&prefix, transform, parts)?;
+                Ok((
+                    format!(
+                        "Created articulated hand '{prefix}' ({} parts, {total_tris} tris)",
+                        records.len()
+                    ),
+                    json!({ "root_id": root_id, "parts": records, "total_triangles": total_tris }),
+                    vec![],
+                    Some(total_tris),
+                ))
+            }
+            Command::CreateHairClumps {
+                prefix,
+                clumps,
+                transform,
+            } => {
+                let parts = generate_hair_clumps(&clumps, &self.budgets)?;
+                self.history
+                    .record_snapshot(format!("hair_{prefix}"), &self.scene);
+                let (root_id, records, total_tris) =
+                    self.insert_recipe_parts(&prefix, transform, parts)?;
+                Ok((
+                    format!(
+                        "Created hair clumps '{prefix}' ({} clumps, {total_tris} tris)",
+                        records.len()
+                    ),
+                    json!({ "root_id": root_id, "parts": records, "total_triangles": total_tris }),
+                    vec![],
+                    Some(total_tris),
+                ))
+            }
+            Command::CreateDrapedCloth { spec, transform } => {
+                let part = generate_draped_cloth_panel(&spec, &self.budgets)?;
+                let name = part.name.clone();
+                self.history
+                    .record_snapshot(format!("cloth_{name}"), &self.scene);
+                let (root_id, records, total_tris) =
+                    self.insert_recipe_parts(&name, transform, vec![part])?;
+                Ok((
+                    format!("Created draped cloth panel '{name}' ({total_tris} tris)"),
+                    json!({ "root_id": root_id, "parts": records, "total_triangles": total_tris }),
+                    vec![],
+                    Some(total_tris),
                 ))
             }
             Command::CreateSdfMesh { name, sdf, options } => {
@@ -2191,6 +2395,45 @@ impl CommandEngine {
                 }
             }
         }
+    }
+
+    fn insert_recipe_parts(
+        &mut self,
+        prefix: &str,
+        transform: Transform,
+        parts: Vec<bleshy_geometry::RecipePart>,
+    ) -> BleshyResult<(ObjectId, Vec<Value>, usize)> {
+        let root_id = self
+            .scene
+            .create_object(prefix, None, transform, None, &self.budgets)?;
+        let mut part_records = Vec::with_capacity(parts.len());
+        let mut total_tris = 0usize;
+        for part in parts {
+            let full_name = format!("{prefix}_{}", part.name);
+            let asset = MeshAsset::from_editable(&full_name, part.mesh);
+            let tris = asset.render.triangle_count();
+            total_tris += tris;
+            let mid = self.scene.add_mesh(asset);
+            let oid = self.scene.create_object(
+                &full_name,
+                Some(mid),
+                part.transform,
+                Some(root_id),
+                &self.budgets,
+            )?;
+            if let Some(preset) = parse_preset_name(&part.suggested_material) {
+                let mat = build_preset_material(preset);
+                let mat_id = self.scene.materials.insert_definition(mat);
+                let _ = self.scene.assign_material(oid, 0, mat_id);
+            }
+            part_records.push(json!({
+                "object_id": oid,
+                "name": full_name,
+                "region": part.region,
+                "triangles": tris,
+            }));
+        }
+        Ok((root_id, part_records, total_tris))
     }
 
     fn object_editable_mesh(&mut self, object_id: ObjectId) -> BleshyResult<EditableMesh> {

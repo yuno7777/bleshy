@@ -62,6 +62,22 @@ pub enum DslOp {
     ValidateBound { alias: String },
     /// Safe bounded geometry repair on `alias`.
     RepairBound { alias: String },
+    /// Curvature-aware adaptive subdivision on `alias`.
+    AdaptiveSubdivBound {
+        alias: String,
+        min_curvature_deg: f32,
+        max_edge_length: f32,
+    },
+    /// Quad-dominant retopology on `alias`.
+    RetopoBound {
+        alias: String,
+        max_dihedral_deg: f32,
+    },
+    /// Sculpt brush stroke on `alias`.
+    SculptBound {
+        alias: String,
+        stroke: bleshy_geometry::SculptStroke,
+    },
     /// Define (or reuse) a material preset / color and assign it to `alias`.
     AssignMaterialBound {
         alias: String,
@@ -241,6 +257,74 @@ pub fn compile_dsl(source: &str) -> Result<CompiledDsl, DslDiagnostic> {
                     transform: Transform::IDENTITY,
                 }));
             }
+            "head" => {
+                let alias = head_tokens
+                    .get(1)
+                    .cloned()
+                    .unwrap_or_else(|| "stylised_head".into());
+                let jaw_taper = head_tokens
+                    .get(2)
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(0.68);
+                let params = bleshy_geometry::AnatomicalHeadParams {
+                    jaw_taper: jaw_taper.clamp(0.4, 1.0),
+                    ..Default::default()
+                };
+                ops.push(DslOp::CreateBound {
+                    alias: alias.clone(),
+                    cmd: Command::CreateStylisedHead {
+                        prefix: alias.clone(),
+                        params,
+                        transform: Transform::IDENTITY,
+                    },
+                });
+                active_alias = Some(alias);
+            }
+            "hand" => {
+                let alias = head_tokens
+                    .get(1)
+                    .cloned()
+                    .unwrap_or_else(|| "hand_r".into());
+                let curl = head_tokens
+                    .get(2)
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(0.25);
+                let params = bleshy_geometry::HandParams {
+                    finger_curl_rad: curl.clamp(0.0, 1.2),
+                    ..Default::default()
+                };
+                ops.push(DslOp::CreateBound {
+                    alias: alias.clone(),
+                    cmd: Command::CreateArticulatedHand {
+                        prefix: alias.clone(),
+                        params,
+                        transform: Transform::IDENTITY,
+                    },
+                });
+                active_alias = Some(alias);
+            }
+            "cloth" => {
+                let alias = head_tokens
+                    .get(1)
+                    .cloned()
+                    .unwrap_or_else(|| "cloth_panel".into());
+                let width = parse_f32(&head_tokens, 2, 0.55, line_no)?;
+                let height = parse_f32(&head_tokens, 3, 0.75, line_no)?;
+                let spec = bleshy_geometry::ClothPanelSpec {
+                    name: alias.clone(),
+                    width,
+                    height,
+                    ..Default::default()
+                };
+                ops.push(DslOp::CreateBound {
+                    alias: alias.clone(),
+                    cmd: Command::CreateDrapedCloth {
+                        spec,
+                        transform: Transform::IDENTITY,
+                    },
+                });
+                active_alias = Some(alias);
+            }
             "box" | "cube" | "sphere" | "cylinder" | "cone" | "torus" | "capsule" | "plane" => {
                 let (spec, alias) =
                     parse_primitive_head(&kw, &head_tokens[1..], &mut auto_idx, line_no)?;
@@ -374,6 +458,49 @@ pub fn compile_dsl(source: &str) -> Result<CompiledDsl, DslDiagnostic> {
                         alias: alias.clone(),
                     });
                 }
+                "adaptive_subdiv" => {
+                    let min_deg = parse_f32(&toks, 1, 18.0, line_no)?;
+                    let max_edge = parse_f32(&toks, 2, 0.08, line_no)?;
+                    ops.push(DslOp::AdaptiveSubdivBound {
+                        alias: alias.clone(),
+                        min_curvature_deg: min_deg,
+                        max_edge_length: max_edge,
+                    });
+                }
+                "retopo" => {
+                    let max_deg = parse_f32(&toks, 1, 28.0, line_no)?;
+                    ops.push(DslOp::RetopoBound {
+                        alias: alias.clone(),
+                        max_dihedral_deg: max_deg,
+                    });
+                }
+                "sculpt" => {
+                    let kind = match toks.get(1).map(String::as_str).unwrap_or("inflate") {
+                        "grab" => bleshy_geometry::SculptBrushKind::Grab,
+                        "smooth" => bleshy_geometry::SculptBrushKind::Smooth,
+                        "crease" => bleshy_geometry::SculptBrushKind::Crease,
+                        "flatten" => bleshy_geometry::SculptBrushKind::Flatten,
+                        _ => bleshy_geometry::SculptBrushKind::Inflate,
+                    };
+                    let cx = parse_f32(&toks, 2, 0.0, line_no)?;
+                    let cy = parse_f32(&toks, 3, 0.0, line_no)?;
+                    let cz = parse_f32(&toks, 4, 0.0, line_no)?;
+                    let radius = parse_f32(&toks, 5, 0.2, line_no)?;
+                    let strength = parse_f32(&toks, 6, 0.05, line_no)?;
+                    ops.push(DslOp::SculptBound {
+                        alias: alias.clone(),
+                        stroke: bleshy_geometry::SculptStroke {
+                            kind,
+                            center: Vec3::new(cx, cy, cz),
+                            radius,
+                            strength,
+                            delta: Vec3::new(0.0, 0.0, strength),
+                            falloff: bleshy_geometry::BrushFalloff::Smooth,
+                            symmetry_x: false,
+                            mask: None,
+                        },
+                    });
+                }
                 "material" | "mat" => {
                     let name = toks.get(1).map(String::as_str).unwrap_or("brushed_steel");
                     let preset = parse_preset(name).ok_or_else(|| DslDiagnostic {
@@ -465,7 +592,10 @@ pub fn execute_dsl(
                         BleshyError::new(ErrorCode::InternalError, "DSL create failed")
                     }));
                 }
-                if let Some(oid_val) = resp.data.as_ref().and_then(|d| d.get("object_id"))
+                if let Some(oid_val) = resp
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.get("object_id").or_else(|| d.get("root_id")))
                     && let Ok(oid) =
                         serde_json::from_value::<bleshy_core::ObjectId>(oid_val.clone())
                 {
@@ -566,6 +696,41 @@ pub fn execute_dsl(
                     .get(&alias)
                     .ok_or_else(|| BleshyError::not_found("dsl alias", &alias))?;
                 responses.push(engine.execute(Command::RepairMesh { object_id: oid }));
+            }
+            DslOp::AdaptiveSubdivBound {
+                alias,
+                min_curvature_deg,
+                max_edge_length,
+            } => {
+                let oid = *bindings
+                    .get(&alias)
+                    .ok_or_else(|| BleshyError::not_found("dsl alias", &alias))?;
+                responses.push(engine.execute(Command::AdaptiveSubdivide {
+                    object_id: oid,
+                    min_curvature_deg,
+                    max_edge_length,
+                }));
+            }
+            DslOp::RetopoBound {
+                alias,
+                max_dihedral_deg,
+            } => {
+                let oid = *bindings
+                    .get(&alias)
+                    .ok_or_else(|| BleshyError::not_found("dsl alias", &alias))?;
+                responses.push(engine.execute(Command::RetopologizeQuad {
+                    object_id: oid,
+                    max_dihedral_deg,
+                }));
+            }
+            DslOp::SculptBound { alias, stroke } => {
+                let oid = *bindings
+                    .get(&alias)
+                    .ok_or_else(|| BleshyError::not_found("dsl alias", &alias))?;
+                responses.push(engine.execute(Command::SculptMesh {
+                    object_id: oid,
+                    stroke,
+                }));
             }
             DslOp::AssignMaterialBound {
                 alias,

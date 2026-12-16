@@ -15,6 +15,7 @@ pub mod recipes;
 pub mod sculpt;
 pub mod sdf;
 pub mod selectors;
+pub mod semantic_compiler;
 pub mod spatial_reasoning;
 pub mod subdivision;
 pub mod validation;
@@ -43,6 +44,11 @@ pub use sdf::{
     extract_sdf_mesh_with_stats,
 };
 pub use selectors::{SelectionResult, SemanticSelector, evaluate_selector};
+pub use semantic_compiler::{
+    AssetCategory, CompiledSemanticAsset, ConstraintDiagnostic, ConstructionKnowledgeEntry,
+    DetailQualityTier, SemanticAssetSpec, SemanticPartSpec, SpatialConstraint, StyleProfile,
+    compile_semantic_asset, construction_knowledge_library, solve_spatial_constraints,
+};
 pub use spatial_reasoning::{
     CraftsmanshipReport, CrossSectionSlice, OrientedBoundingBox, PartContactEdge,
     aabb_signed_clearance, analyze_assembly_craftsmanship, compute_cross_section, compute_obb,
