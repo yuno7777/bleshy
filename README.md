@@ -26,13 +26,15 @@
   <tr>
     <td width="33%" valign="top">
       <b>Built for agents, not clicks</b><br>
-      Native JSON-RPC 2.0 stdio MCP server (<code>bleshy mcp</code>), compact pipe-style DSL,
-      8 parametric recipes, declarative DAG workflows, semantic selectors, CoW branches, and closed-loop visual refinement.
+      Native JSON-RPC 2.0 stdio MCP server (<code>bleshy mcp</code>), parameterized pipe DSL,
+      editable DAG workflows, sculpting brushes &amp; FFD lattice, anatomical/hair/cloth builders,
+      glTF 2.0 skinning &amp; animations, local Tier 2 visual evaluation, and optional neural worker IPC.
     </td>
     <td width="33%" valign="top">
       <b>CPU-first &amp; GPU-native Rust</b><br>
       14 crates with <code>#![forbid(unsafe_code)]</code>, zero C/C++ build scripts,
-      pure-Rust multithreaded CPU tile rasterizer (<code>--backend cpu</code>, zero GPU init), and native <code>wgpu</code> + WGSL PBR.
+      pure-Rust CPU tile rasterizer with normal mapping (<code>--backend cpu</code>, zero GPU init),
+      lightweight CPU-first studio (<code>bleshy studio</code>), and native <code>wgpu</code> + WGSL PBR.
     </td>
     <td width="33%" valign="top">
       <b>Local-first and open source</b><br>
