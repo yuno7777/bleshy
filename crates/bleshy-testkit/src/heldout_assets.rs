@@ -45,7 +45,24 @@ pub fn build_all_heldout_assets(budgets: &ResourceBudgets) -> Vec<(Scene, Stress
 }
 
 // -------------------------------------------------------------------------------------------------
-// 11. Held-Out Stylised Female Knight Bust
+fn trim(
+    scene: &mut Scene,
+    name: &str,
+    points: Vec<Vec3>,
+    radius: f32,
+    material: bleshy_core::MaterialId,
+    b: &ResourceBudgets,
+) {
+    let path = Curve3D::CatmullRom {
+        points,
+        closed: false,
+        tension: 0.35,
+    };
+    let mesh = tube_along_curve(&path, radius, 8, radius * 0.6, true, b).unwrap();
+    add_obj(scene, name, mesh, Transform::IDENTITY, material, b);
+}
+
+// 11. Stylised Female Knight Bust
 // -------------------------------------------------------------------------------------------------
 pub fn build_asset_11_heldout_stylised_knight_bust(
     budgets: &ResourceBudgets,
@@ -72,11 +89,12 @@ pub fn build_asset_11_heldout_stylised_knight_bust(
     let mut hair = build_preset_material(MaterialPresetKind::AnimeHair);
     hair.base_color = LinearColor::WHITE;
     hair.toon.shadow_tint = LinearColor::from_hex("#8E6E46").unwrap();
+    hair.toon.outline_width = 0.0006;
     let hair_id = scene.materials.insert_definition(hair);
 
     let mut armor = build_preset_material(MaterialPresetKind::PolishedSteel);
-    armor.base_color = LinearColor::from_hex("#C8D0DC").unwrap();
-    armor.roughness = 0.22;
+    armor.base_color = LinearColor::from_hex("#455675").unwrap();
+    armor.roughness = 0.32;
     let armor_id = scene.materials.insert_definition(armor);
 
     let mut gold = build_preset_material(MaterialPresetKind::Gold);
@@ -254,6 +272,71 @@ pub fn build_asset_11_heldout_stylised_knight_bust(
         );
     }
 
+    // Follow the breastplate cross-sections, sweeping the inlay toward the collar.
+    for side in [-1., 1.] {
+        for band in [0., 1.] {
+            let points = (0..=12)
+                .map(|i| {
+                    let t = i as f32 / 12.;
+                    let v = 0.24 + 0.47 * t + band * 0.085;
+                    let a = side * (0.04 + 1.17 * t.powf(1.6));
+                    let flare = (-(v - 0.65).powi(2) / 0.09).exp() * 0.06;
+                    Vec3::new(
+                        a.sin() * (0.203 + flare),
+                        -0.33 + v * 0.30,
+                        a.cos() * (0.143 + flare * 0.5 + 0.022 * a.cos().powi(6)) - 0.015,
+                    )
+                })
+                .collect();
+            trim(&mut scene, "cuirass_inlay", points, 0.004, gold_id, budgets);
+        }
+        trim(
+            &mut scene,
+            "crown_filigree",
+            vec![
+                Vec3::new(0., 0.218, 0.19),
+                Vec3::new(side * 0.065, 0.243, 0.181),
+                Vec3::new(side * 0.135, 0.257, 0.119),
+                Vec3::new(side * 0.16, 0.253, 0.035),
+            ],
+            0.005,
+            gold_id,
+            budgets,
+        );
+    }
+    let mut gem = build_preset_material(MaterialPresetKind::PolishedSteel);
+    gem.base_color = LinearColor::from_hex("#059C86").unwrap();
+    gem.metallic = 0.42;
+    let jewel = scene.materials.insert_definition(gem);
+    for (name, y, z, size) in [
+        ("gorget_jewel", -0.116, 0.18, 0.035),
+        ("crown_jewel", 0.229, 0.193, 0.016),
+    ] {
+        for (layer, mat) in [(1.22, gold_id), (1., jewel)] {
+            let mesh = generate_primitive(
+                &PrimitiveSpec::UvSphere {
+                    radius: size * layer,
+                    segments: 10,
+                    rings: 6,
+                },
+                &PrimitiveOptions::default(),
+                budgets,
+            )
+            .unwrap();
+            add_obj(
+                &mut scene,
+                name,
+                mesh,
+                Transform::from_euler_deg(
+                    Vec3::new(0., y, z + (1.22 - layer) * size * 1.6),
+                    Vec3::ZERO,
+                    Vec3::new(0.75, 1., 0.44),
+                ),
+                mat,
+                budgets,
+            );
+        }
+    }
     // Navy cape clasp drape behind shoulders
     let cape = generate_primitive(
         &PrimitiveSpec::TruncatedCone {
@@ -320,12 +403,12 @@ pub fn build_asset_12_heldout_cyberpunk_courier(
     let hair_id = scene.materials.insert_definition(hair);
 
     let mut jacket = build_preset_material(MaterialPresetKind::Leather);
-    jacket.base_color = LinearColor::from_hex("#222632").unwrap();
+    jacket.base_color = LinearColor::from_hex("#374369").unwrap();
     jacket.roughness = 0.42;
     let jacket_id = scene.materials.insert_definition(jacket);
 
     let mut pants = build_preset_material(MaterialPresetKind::Denim);
-    pants.base_color = LinearColor::from_hex("#1B1F29").unwrap();
+    pants.base_color = LinearColor::from_hex("#30253E").unwrap();
     let pants_id = scene.materials.insert_definition(pants);
 
     let mut boots = build_preset_material(MaterialPresetKind::Rubber);
@@ -447,6 +530,81 @@ pub fn build_asset_12_heldout_cyberpunk_courier(
         budgets,
     );
 
+    let mut accent = build_preset_material(MaterialPresetKind::Leather);
+    accent.base_color = LinearColor::from_hex("#E75A33").unwrap();
+    let orange = scene.materials.insert_definition(accent);
+    let chrome = scene
+        .materials
+        .insert_definition(build_preset_material(MaterialPresetKind::PolishedSteel));
+    let strap = vec![
+        Vec3::new(-0.17, 0.96, 0.084),
+        Vec3::new(-0.09, 1.073, 0.091),
+        Vec3::new(0., 1.2, 0.123),
+        Vec3::new(0.102, 1.35, 0.104),
+        Vec3::new(0.145, 1.419, 0.),
+        Vec3::new(0.105, 1.34, -0.108),
+        Vec3::new(-0.02, 1.18, -0.134),
+        Vec3::new(-0.18, 1., -0.13),
+    ];
+    trim(&mut scene, "crossbody_strap", strap, 0.019, orange, budgets);
+    for offset in [-1., 1.] {
+        trim(
+            &mut scene,
+            "jacket_piping",
+            vec![
+                Vec3::new(offset * 0.095, 0.86, 0.097),
+                Vec3::new(offset * 0.075, 1.08, 0.082),
+                Vec3::new(offset * 0.096, 1.26, 0.105),
+                Vec3::new(offset * 0.16, 1.37, 0.077),
+            ],
+            0.004,
+            neon_id,
+            budgets,
+        );
+    }
+    for (name, pos, dims, mat) in [
+        (
+            "utility_buckle",
+            [0., 1.20, 0.142],
+            [0.062, 0.055, 0.018],
+            chrome,
+        ),
+        (
+            "buckle_insert",
+            [0., 1.20, 0.154],
+            [0.041, 0.032, 0.01],
+            boots_id,
+        ),
+        (
+            "visor_bridge",
+            [0., 1.59, 0.132],
+            [0.095, 0.005, 0.005],
+            neon_id,
+        ),
+        (
+            "hip_pocket",
+            [0.102, 0.91, 0.094],
+            [0.097, 0.114, 0.05],
+            boots_id,
+        ),
+        (
+            "pocket_flap",
+            [0.102, 0.939, 0.124],
+            [0.10, 0.043, 0.016],
+            orange,
+        ),
+    ] {
+        let [w, h, d] = dims;
+        let mesh = generate_bevelled_panel(w, h, d, 0.15, budgets).unwrap();
+        add_obj(
+            &mut scene,
+            name,
+            mesh,
+            Transform::from_translation(Vec3::from_array(pos)),
+            mat,
+            budgets,
+        );
+    }
     let satchel = generate_bevelled_panel(0.28, 0.22, 0.10, 0.12, budgets).unwrap();
     add_obj(
         &mut scene,
@@ -2173,4 +2331,31 @@ pub fn build_asset_20_heldout_art_deco_lobby(
         ],
     };
     (scene, desc)
+}
+
+#[cfg(test)]
+mod character_tests {
+    use super::*;
+    #[test]
+    fn character_outfits_have_editable_fasteners_and_trim() {
+        let budgets = ResourceBudgets::default();
+        for (builder, names) in [
+            (
+                build_asset_11_heldout_stylised_knight_bust
+                    as fn(&ResourceBudgets) -> (Scene, StressAssetDescriptor),
+                ["gorget_jewel", "cuirass_inlay"],
+            ),
+            (
+                build_asset_12_heldout_cyberpunk_courier,
+                ["crossbody_strap", "utility_buckle"],
+            ),
+        ] {
+            let (scene, _) = builder(&budgets);
+            for name in names {
+                let id = scene.find_object_by_name(name).expect(name);
+                let mesh = &scene.meshes[&scene.objects[&id].mesh.unwrap()].render;
+                assert!(bleshy_geometry::validate_mesh(mesh, false).valid);
+            }
+        }
+    }
 }

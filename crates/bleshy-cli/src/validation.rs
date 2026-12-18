@@ -35,6 +35,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Instant;
 
+mod assembly;
+
 fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
@@ -230,6 +232,7 @@ pub fn run_validation_suite(stage: &str, out_root: &Path) -> BleshyResult<Value>
             | "assets"
             | "heldout"
             | "m4_20"
+            | "m5_40"
             | "materials"
             | "references"
             | "polygons"
@@ -253,7 +256,7 @@ pub fn run_validation_suite(stage: &str, out_root: &Path) -> BleshyResult<Value>
         )?;
         results.insert("assets".into(), val);
     }
-    if stage == "heldout" || stage == "m4_20" {
+    if matches!(stage, "heldout" | "m4_20" | "m5_40") {
         let r = renderer_opt.as_mut().unwrap();
         let val = run_assets_stage(
             r,
@@ -348,7 +351,7 @@ fn run_assets_stage(
             v.extend(heldout_builders);
             v
         }
-        "m4_20" => {
+        "m4_20" | "m5_40" => {
             let mut v = orig_builders;
             v.extend(heldout_builders);
             v
@@ -357,10 +360,19 @@ fn run_assets_stage(
     };
 
     let mut summary = Vec::new();
-    for builder in builders {
+    let tasks: Vec<assembly::Task> = if subset == "m5_40" {
+        serde_json::from_str(include_str!("../../../docs/milestone5/tasks.json"))?
+    } else {
+        Vec::new()
+    };
+    for index in 0..builders.len() + tasks.len() {
         renderer.clear_caches();
         let t_gen = Instant::now();
-        let (mut scene, desc) = builder(budgets);
+        let (mut scene, desc) = if let Some(builder) = builders.get(index) {
+            builder(budgets)
+        } else {
+            assembly::build(&tasks[index - builders.len()], &builders, budgets)?
+        };
         let gen_ms = t_gen.elapsed().as_secs_f64() * 1000.0;
         eprintln!(
             "  -> {} ({}) built in {:.1} ms",
@@ -415,6 +427,17 @@ fn run_assets_stage(
         hero_cfg.height = 1080;
         let (_, hero_meta) =
             renderer.render_to_png(&mut scene, &hero_cfg, budgets, &dir.join("hero.png"))?;
+
+        if subset == "m5_40" {
+            std::fs::write(
+                dir.join("input.json"),
+                serde_json::to_vec_pretty(&json!({
+                    "descriptor":desc, "task":index.checked_sub(builders.len()).map(|i| &tasks[i]),
+                    "mode":"native", "seed":null, "source":"built-in procedural builders"
+                }))?,
+            )?;
+            assembly::clay(renderer, &scene, budgets, &dir)?;
+        }
 
         // 2. Diagnostic passes from hero camera (Wireframe, Normals, Depth)
         let mut wire_cfg = RenderConfig::from_preset(QualityPreset::Diagnostic);
@@ -2022,4 +2045,38 @@ fn run_usability_stage(
         serde_json::to_string_pretty(&report)?,
     )?;
     Ok(report)
+}
+
+#[test]
+#[ignore = "requires a GPU, writes local review images"]
+fn portrait_review() -> BleshyResult<()> {
+    use bleshy_testkit::heldout_assets::*;
+    let dir = Path::new("../../out/m5/preview");
+    std::fs::create_dir_all(dir)?;
+    let mut renderer = HeadlessRenderer::new()?;
+    let budgets = ResourceBudgets::default();
+    for builder in [
+        build_asset_11_heldout_stylised_knight_bust,
+        build_asset_12_heldout_cyberpunk_courier,
+    ] {
+        let (mut scene, d) = builder(&budgets);
+        let report = validate_scene_geometry(&mut scene, &budgets);
+        assert_eq!(report["all_valid"], true, "{report}");
+        for (name, eye, target, fov) in [
+            ("face", d.closeup_eye, d.closeup_target, d.closeup_fov_deg),
+            ("body", d.hero_eye, d.hero_target, d.hero_fov_deg),
+        ] {
+            set_cam(&mut scene, eye, target, fov);
+            let mut cfg = RenderConfig::from_preset(QualityPreset::High);
+            cfg.width = 512;
+            cfg.height = 512;
+            renderer.render_to_png(
+                &mut scene,
+                &cfg,
+                &budgets,
+                &dir.join(format!("{}-{name}.png", &d.id[..2])),
+            )?;
+        }
+    }
+    Ok(())
 }
