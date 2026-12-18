@@ -71,6 +71,9 @@ pub fn generate_stylised_head(
     let h = params.head_height.clamp(0.14, 0.65);
     let r = h * 0.48;
     let styl = params.stylization.clamp(0.0, 1.0);
+    // CC0 MakeHuman eye markers / crown-to-jaw span (docs/milestone5).
+    let eye_offset = h * (0.2675 + styl * (0.336 - 0.2675)) * 0.5;
+    let socket_angle = (eye_offset / (r * 0.88)).asin();
     let mut parts = Vec::new();
 
     let skin_base = LinearColor::from_hex("#F8E1D3").unwrap();
@@ -82,14 +85,20 @@ pub fn generate_stylised_head(
     let mut head = EditableMesh::empty();
     let seg_u = 48usize;
     let seg_v = 36usize;
-    for iv in 0..=seg_v {
+    for iv in 1..seg_v {
         let v = iv as f32 / seg_v as f32; // 0 = chin/base, 1 = crown
-        let phi = (v - 0.5) * PI * 0.96;
+        let phi = (v - 0.5) * PI;
         let cp = phi.cos();
         let sp = phi.sin();
         for iu in 0..=seg_u {
             let u = iu as f32 / seg_u as f32;
-            let theta = u * TAU;
+            // Put the UV seam behind the ears and concentrate samples on facial landmarks.
+            let longitude = (u - 0.5) * TAU;
+            let theta = if iu == seg_u {
+                -PI
+            } else {
+                longitude - 0.48 * longitude.sin()
+            };
             let st = theta.sin(); // X (-left, +right)
             let ct = theta.cos(); // Z (+front, -back)
             let front = ct.max(0.0);
@@ -99,13 +108,16 @@ pub fn generate_stylised_head(
             let lower = (-sp).clamp(0.0, 1.0);
             let jaw_w = 1.0 - lower.powf(1.25) * (1.0 - params.jaw_taper.clamp(0.45, 0.95));
             let chin_mask = ((-sp - 0.50) / 0.36).clamp(0.0, 1.0) * front.powf(2.5);
-            let chin_pull = chin_mask * r * 0.14 * params.chin_sharpness;
+            let chin_pull =
+                chin_mask * r * 0.14 * params.chin_sharpness.clamp(0.0, 1.0) * (cp * 3.0).min(1.0);
 
             // Concave eye sockets (deep enough that proud sclera/iris sit cleanly in socket)
-            let sock_l =
-                (-((front_ang + 0.40).powi(2) / 0.042 + (phi - 0.02).powi(2) / 0.028)).exp();
-            let sock_r =
-                (-((front_ang - 0.40).powi(2) / 0.042 + (phi - 0.02).powi(2) / 0.028)).exp();
+            let sock_l = (-((front_ang + socket_angle).powi(2) / 0.042
+                + (phi - 0.02).powi(2) / 0.028))
+                .exp();
+            let sock_r = (-((front_ang - socket_angle).powi(2) / 0.042
+                + (phi - 0.02).powi(2) / 0.028))
+                .exp();
             let socket = (sock_l + sock_r) * front * r * 0.13;
 
             // Soft cheekbones & brow arch
@@ -153,7 +165,7 @@ pub fn generate_stylised_head(
         }
     }
     let stride = (seg_u + 1) as u32;
-    for iv in 0..seg_v as u32 {
+    for iv in 0..(seg_v - 2) as u32 {
         for iu in 0..seg_u as u32 {
             let a = iv * stride + iu;
             let b = a + 1;
@@ -163,7 +175,19 @@ pub fn generate_stylised_head(
             head.add_face(EditFace::new(vec![a, b, c, d]).with_region("face"));
         }
     }
-    crate::sculpt::recompute_normals(&mut head);
+    for (ring, sign) in [(0, -1.0), ((seg_v - 2) * (seg_u + 1), 1.0)] {
+        let color = head.vertices[ring].color;
+        add_pole_fan(
+            &mut head,
+            ring,
+            seg_u,
+            Vec3::new(0.0, h * 0.5 + sign * r * 1.08, 0.0),
+            color,
+            sign > 0.0,
+            "face",
+        );
+    }
+    smooth_latitudes(&mut head, seg_u, seg_v - 1);
     parts.push(RecipePart {
         name: "cranium_jaw".into(),
         mesh: head,
@@ -184,21 +208,28 @@ pub fn generate_stylised_head(
     let pupil_col = LinearColor::from_hex("#121528").unwrap();
 
     for (side, s) in [("left", -1.0_f32), ("right", 1.0)] {
-        let ex = s * r * 0.35;
+        let ex = s * eye_offset;
         let ey = h * 0.51;
         // Seat sclera forward of recessed socket floor so it NEVER buries behind skin
         let ez = r * 0.855;
         let er = r * (0.14 + 0.045 * styl) * params.eye_scale.clamp(0.6, 1.5);
 
         // Sclera almond cushion (outward normals)
-        let sclera = build_outward_ellipsoid(
+        let aperture = 0.50 + 0.20 * styl;
+        let mut sclera = build_outward_ellipsoid(
             Vec3::new(ex, ey, ez),
-            Vec3::new(er * 1.12, er * 0.92, er * 0.55),
+            Vec3::new(er * 1.12, er * aperture, er * 0.45),
             18,
             14,
             "sclera",
             [0.98, 0.98, 0.99, 1.0],
         );
+        for vertex in &mut sclera.vertices {
+            let u = (vertex.position.x - ex) * s / (er * 1.12);
+            vertex.position.y = ey + (vertex.position.y - ey) * (1. - 0.34 * u * u) + er * 0.09 * u;
+            vertex.position.z -= er * (0.20 * u + 0.11 * u * u);
+        }
+        crate::sculpt::recompute_normals(&mut sclera);
         parts.push(RecipePart {
             name: format!("sclera_{side}"),
             mesh: sclera,
@@ -208,10 +239,10 @@ pub fn generate_stylised_head(
         });
 
         // Outward-facing curved iris cap with limbal ring, vertical gradient, dark pupil & dual catchlights
-        let iris = build_outward_iris_disc(
-            Vec3::new(ex - s * er * 0.04, ey, ez + er * 0.46),
-            er * 0.68,
-            er * 0.78,
+        let mut iris = build_outward_iris_disc(
+            Vec3::new(ex - s * er * 0.04, ey, ez + er * 0.38),
+            er * aperture * 0.88,
+            er * aperture * 0.97,
             er * 0.22,
             24,
             12,
@@ -220,6 +251,10 @@ pub fn generate_stylised_head(
             iris_bot,
             pupil_col,
         );
+        for v in &mut iris.vertices {
+            v.position.z -= s * (v.position.x - ex) * 0.18;
+        }
+        crate::sculpt::recompute_normals(&mut iris);
         parts.push(RecipePart {
             name: format!("iris_{side}"),
             mesh: iris,
@@ -229,17 +264,27 @@ pub fn generate_stylised_head(
         });
 
         // Upper eyelash arch sitting cleanly ahead of iris
-        let lash_curve = Curve3D::CatmullRom {
-            points: vec![
-                Vec3::new(ex - s * er * 1.15, ey + er * 0.18, ez + er * 0.44),
-                Vec3::new(ex - s * er * 0.35, ey + er * 0.88, ez + er * 0.70),
-                Vec3::new(ex + s * er * 0.55, ey + er * 0.84, ez + er * 0.62),
-                Vec3::new(ex + s * er * 1.25, ey + er * 0.30, ez + er * 0.25),
-            ],
+        let lid_points = (0..=18)
+            .map(|i| {
+                let angle = PI * i as f32 / 18.;
+                let u = -angle.cos();
+                Vec3::new(
+                    ex + s * er * u * 1.15,
+                    ey + er * (aperture * angle.sin() * (1. - 0.28 * u * u) + 0.09 * u + 0.03),
+                    ez + er * (0.22 + 0.19 * angle.sin() - 0.21 * u - 0.12 * u * u),
+                )
+            })
+            .collect();
+        let lash_curve = Curve3D::Polyline {
+            points: lid_points,
             closed: false,
-            tension: 0.30,
         };
-        let eyelid = tube_along_curve(&lash_curve, er * 0.16, 8, 0.004, true, budgets)?;
+        let mut eyelid = tube_along_curve(&lash_curve, er * 0.083, 6, 0.002, true, budgets)?;
+        for v in &mut eyelid.vertices {
+            let u = ((v.position.x - ex) * s / er).max(0.);
+            v.position.y += er * 0.22 * u.powi(6);
+        }
+        crate::sculpt::recompute_normals(&mut eyelid);
         parts.push(RecipePart {
             name: format!("eyelid_{side}"),
             mesh: eyelid,
@@ -271,9 +316,9 @@ pub fn generate_stylised_head(
         let ear = build_outward_ellipsoid(
             Vec3::new(s * r * 0.87, h * 0.47, -r * 0.06),
             Vec3::new(
-                r * 0.08 * params.ear_scale,
-                r * 0.22 * params.ear_scale,
-                r * 0.13 * params.ear_scale,
+                r * 0.08 * params.ear_scale.clamp(0.5, 1.5),
+                r * 0.22 * params.ear_scale.clamp(0.5, 1.5),
+                r * 0.13 * params.ear_scale.clamp(0.5, 1.5),
             ),
             14,
             12,
@@ -290,21 +335,41 @@ pub fn generate_stylised_head(
     }
 
     // Delicate sculpted mouth line seated gently along the lip parting crease
-    let mouth_y = h * 0.305;
-    let mouth_z = r * 0.875;
-    let mouth_w = r * 0.22;
-    let mouth_curve = Curve3D::CatmullRom {
-        points: vec![
-            Vec3::new(-mouth_w, mouth_y + r * 0.015, mouth_z - r * 0.045),
-            Vec3::new(-mouth_w * 0.4, mouth_y, mouth_z + r * 0.012),
-            Vec3::new(0.0, mouth_y + r * 0.006, mouth_z + r * 0.022),
-            Vec3::new(mouth_w * 0.4, mouth_y, mouth_z + r * 0.012),
-            Vec3::new(mouth_w, mouth_y + r * 0.015, mouth_z - r * 0.045),
-        ],
+    // Sample the actual triangulated lip surface so changing chin or lip
+    // parameters cannot bury the smile behind the cheek.
+    let skin = parts[0].mesh.to_render_mesh();
+    let points = (0..=16)
+        .map(|i| {
+            let u = i as f32 / 8. - 1.;
+            let x = u * r * 0.212;
+            let y = h * 0.32 + r * (0.027 * u * u + 0.006 * (u * TAU).cos());
+            let mut z = 0_f32;
+            for tri in skin.indices.chunks_exact(3) {
+                let a = skin.positions[tri[0] as usize];
+                let b = skin.positions[tri[1] as usize] - a;
+                let c = skin.positions[tri[2] as usize] - a;
+                let d = Vec2::new(x, y) - a.truncate();
+                let det = b.truncate().perp_dot(c.truncate());
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let v = d.perp_dot(c.truncate()) / det;
+                let w = b.truncate().perp_dot(d) / det;
+                if v >= -1e-5 && w >= -1e-5 && v + w <= 1.00001 {
+                    z = z.max(a.z + v * b.z + w * c.z);
+                }
+            }
+            Vec3::new(x, y, z + r * 0.006)
+        })
+        .collect();
+    let mouth_curve = Curve3D::Polyline {
+        points,
         closed: false,
-        tension: 0.35,
     };
-    let mouth = tube_along_curve(&mouth_curve, r * 0.024, 6, 0.003, true, budgets)?;
+    let mut mouth = tube_along_curve(&mouth_curve, r * 0.010, 6, r * 0.01, true, budgets)?;
+    for v in &mut mouth.vertices {
+        v.color = [0.48, 0.11, 0.13, 1.];
+    }
     parts.push(RecipePart {
         name: "mouth_line".into(),
         mesh: mouth,
@@ -359,6 +424,52 @@ pub fn generate_stylised_head(
     Ok(parts)
 }
 
+// Each UV wedge gets its own pole vertex so interpolation never crosses the seam.
+// The welded surface shares a single geometric pole.
+fn add_pole_fan(
+    mesh: &mut EditableMesh,
+    ring: usize,
+    segments: usize,
+    pole: Vec3,
+    color: [f32; 4],
+    top: bool,
+    region: &str,
+) {
+    for i in 0..segments {
+        let u = (i as f32 + 0.5) / segments as f32;
+        let tip = mesh.add_vertex(
+            EditVertex::new(pole)
+                .with_uv(Vec2::new(u, if top { 1.0 } else { 0.0 }))
+                .with_color(color),
+        );
+        let a = (ring + i) as u32;
+        let indices = if top {
+            vec![a, a + 1, tip]
+        } else {
+            vec![a + 1, a, tip]
+        };
+        mesh.add_face(EditFace::new(indices).with_region(region));
+    }
+}
+
+fn smooth_latitudes(mesh: &mut EditableMesh, segments: usize, rings: usize) {
+    crate::sculpt::recompute_normals(mesh);
+    let (grid, poles) = mesh.vertices.split_at_mut((segments + 1) * rings);
+    for row in grid.chunks_exact_mut(segments + 1) {
+        let n = normalize_safe(
+            row[0].normal.unwrap() + row[segments].normal.unwrap(),
+            Vec3::Z,
+        );
+        row[0].normal = Some(n);
+        row[segments].normal = Some(n);
+    }
+    for wedge in poles.chunks_exact_mut(segments) {
+        let n = normalize_safe(wedge.iter().map(|v| v.normal.unwrap()).sum(), Vec3::Y);
+        for v in wedge {
+            v.normal = Some(n);
+        }
+    }
+}
 /// Build an ellipsoid with guaranteed outward-pointing normals.
 pub fn build_outward_ellipsoid(
     center: Vec3,
@@ -369,14 +480,16 @@ pub fn build_outward_ellipsoid(
     color: [f32; 4],
 ) -> EditableMesh {
     let mut mesh = EditableMesh::empty();
-    for iv in 0..=seg_v {
+    let seg_u = seg_u.max(3);
+    let seg_v = seg_v.max(2);
+    for iv in 1..seg_v {
         let v = iv as f32 / seg_v as f32;
         let phi = (v - 0.5) * PI;
         let cp = phi.cos();
         let sp = phi.sin();
         for iu in 0..=seg_u {
             let u = iu as f32 / seg_u as f32;
-            let theta = u * TAU;
+            let theta = if iu == seg_u { 0.0 } else { u * TAU };
             let p = center
                 + Vec3::new(
                     theta.sin() * cp * radii.x,
@@ -391,7 +504,7 @@ pub fn build_outward_ellipsoid(
         }
     }
     let stride = (seg_u + 1) as u32;
-    for iv in 0..seg_v as u32 {
+    for iv in 0..(seg_v - 2) as u32 {
         for iu in 0..seg_u as u32 {
             let a = iv * stride + iu;
             let b = a + 1;
@@ -401,7 +514,18 @@ pub fn build_outward_ellipsoid(
             mesh.add_face(EditFace::new(vec![a, b, c, d]).with_region(region));
         }
     }
-    crate::sculpt::recompute_normals(&mut mesh);
+    let offset = Vec3::Y * radii.y;
+    add_pole_fan(&mut mesh, 0, seg_u, center - offset, color, false, region);
+    add_pole_fan(
+        &mut mesh,
+        (seg_v - 2) * (seg_u + 1),
+        seg_u,
+        center + offset,
+        color,
+        true,
+        region,
+    );
+    smooth_latitudes(&mut mesh, seg_u, seg_v - 1);
     mesh
 }
 
@@ -541,7 +665,7 @@ pub fn generate_scalp_capped_hair(
     let mut cap = EditableMesh::empty();
     let cu = 36usize;
     let cv = 20usize;
-    for iv in 0..=cv {
+    for iv in 0..cv {
         let v = iv as f32 / cv as f32; // 0 = hairline/nape rim, 1 = crown apex
         let phi = -0.18 + v * (PI * 0.5 + 0.18);
         let cp = phi.cos();
@@ -549,7 +673,7 @@ pub fn generate_scalp_capped_hair(
         let col = mid_col.lerp(root_col, v);
         for iu in 0..=cu {
             let u = iu as f32 / cu as f32;
-            let theta = u * TAU;
+            let theta = if iu == cu { 0.0 } else { u * TAU };
             let ct = theta.cos();
             let st = theta.sin();
             // Raise front hairline smoothly over forehead so eyes/brows stay completely uncovered
@@ -568,7 +692,7 @@ pub fn generate_scalp_capped_hair(
         }
     }
     let stride = (cu + 1) as u32;
-    for iv in 0..cv as u32 {
+    for iv in 0..(cv - 1) as u32 {
         for iu in 0..cu as u32 {
             let a = iv * stride + iu;
             let b = a + 1;
@@ -577,7 +701,16 @@ pub fn generate_scalp_capped_hair(
             cap.add_face(EditFace::new(vec![a, b, cc, d]).with_region("hair_cap"));
         }
     }
-    crate::sculpt::recompute_normals(&mut cap);
+    add_pole_fan(
+        &mut cap,
+        (cv - 1) * (cu + 1),
+        cu,
+        c + Vec3::new(0.0, r.y + clr * 1.3, -clr * 0.4),
+        [root_col.r, root_col.g, root_col.b, 1.0],
+        true,
+        "hair_cap",
+    );
+    smooth_latitudes(&mut cap, cu, cv);
     parts.push(RecipePart {
         name: "scalp_cap".into(),
         mesh: cap,
@@ -592,7 +725,7 @@ pub fn generate_scalp_capped_hair(
     for i in 0..fringe_n {
         let f = i as f32 / (fringe_n - 1).max(1) as f32;
         let x0 = params.part_offset_x + (0.5 - f) * r.x * 1.45;
-        let sweep = -r.x * 0.35 + f * r.x * 0.25;
+        let sweep = -r.x * 0.30 + f * r.x * 0.24 + (i as f32 * 2.4).sin() * r.x * 0.10;
         let raw_pts = vec![
             Vec3::new(
                 c.x + params.part_offset_x,
@@ -602,12 +735,12 @@ pub fn generate_scalp_capped_hair(
             Vec3::new(c.x + x0 * 0.72, c.y + r.y * 0.80, c.z + r.z * 0.96),
             Vec3::new(
                 c.x + x0 + sweep * 0.55,
-                c.y + r.y * 0.32,
+                c.y + r.y * 0.55,
                 c.z + r.z * 1.12 - x0.abs() * 0.22,
             ),
             Vec3::new(
                 c.x + x0 + sweep,
-                c.y + r.y * (0.04 - (f * PI).sin() * 0.18),
+                c.y + r.y * (0.28 + (f * PI).sin() * 0.10 + (f * 3.0 * PI).sin() * 0.045),
                 c.z + r.z * 1.04 - x0.abs() * 0.35,
             ),
         ];
@@ -617,7 +750,7 @@ pub fn generate_scalp_capped_hair(
             .collect();
         lock_meshes.push(sweep_sculpted_hair_lock(
             &safe_pts,
-            r.x * 0.22,
+            r.x * 0.185,
             r.x * 0.085,
             16,
             root_col,
@@ -652,7 +785,7 @@ pub fn generate_scalp_capped_hair(
             ),
             Vec3::new(
                 c.x + s * r.x * (layer_r + 0.22) - wave * 0.5,
-                c.y - params.length,
+                c.y - params.length * (0.87 + 0.12 * (i as f32 * 2.4).cos()),
                 c.z + co * r.z * (layer_r + 0.22),
             ),
         ];
@@ -705,7 +838,7 @@ fn sweep_sculpted_hair_lock(
     let mut mesh = EditableMesh::empty();
     for (fi, fr) in frames.iter().enumerate() {
         let t = fi as f32 / (frames.len() - 1).max(1) as f32;
-        let taper = (0.72 + 0.42 * (t * PI).sin()) * (1.0 - t.powf(1.85) * 0.90);
+        let taper = (0.74 + 0.47 * (t * PI).sin()) * (1.0 - t.powf(1.55) * 0.96);
         let w = root_w * taper;
         let th = root_t * taper;
         let c = root_col.lerp(tip_col, t);
@@ -811,24 +944,37 @@ pub fn generate_skeleton_guided_body(
 
     // 2. Bilateral tapered arms + legs + grounded sculpted feet + articulated hands
     for (side, sx) in [("left", -1.0_f32), ("right", 1.0)] {
-        let arm_curve = Curve3D::CatmullRom {
-            points: vec![
-                Vec3::new(sx * params.shoulder_width * 0.46, 1.36 * s, 0.0),
-                Vec3::new(
-                    sx * (params.shoulder_width * 0.56 + 0.04 * s),
-                    1.12 * s,
-                    -0.015 * s,
-                ),
-                Vec3::new(
-                    sx * (params.shoulder_width * 0.62 + 0.06 * s),
-                    0.88 * s,
-                    0.03 * s,
-                ),
-            ],
-            closed: false,
-            tension: 0.3,
+        // Asymmetric relaxed stance. Cross sections run from cuff to shoulder
+        // and ankle to hip, with a soft bend at each joint.
+        let limb = |levels: &[(f32, f32, f32, f32, f32)]| {
+            let profiles: Vec<Vec<Vec3>> = levels
+                .iter()
+                .map(|&(y, x, z, rx, rz)| {
+                    (0..16)
+                        .map(|i| {
+                            let a = TAU * i as f32 / 16.;
+                            Vec3::new(sx * x + s * rx * a.sin(), y * s, s * (z + rz * a.cos()))
+                        })
+                        .collect()
+                })
+                .collect();
+            loft_profiles(&profiles, true, true, budgets)
         };
-        let arm = tube_along_curve(&arm_curve, 0.046 * s, 14, 0.01, true, budgets)?;
+        let shoulder = params.shoulder_width * 0.46;
+        let reach = if sx > 0. { 0.19 } else { 0.045 };
+        let wx = shoulder + 0.064 * s;
+        let wy = if sx > 0. { 0.96 } else { 0.865 };
+        let arm = limb(&[
+            (wy, wx, reach, 0.036, 0.036),
+            (wy + 0.045, wx, reach * 0.8, 0.039, 0.041),
+            (wy + 0.055, wx, reach * 0.77, 0.049, 0.048),
+            (1.075, wx + 0.013 * s, reach * 0.4, 0.057, 0.057),
+            (1.13, wx + 0.014 * s, -0.012, 0.051, 0.056),
+            (1.23, wx - 0.008 * s, -0.018, 0.06, 0.068),
+            (1.33, shoulder + 0.018 * s, 0., 0.069, 0.076),
+            (1.38, shoulder, 0., 0.061, 0.065),
+            (1.41, shoulder - 0.015 * s, 0., 0.032, 0.038),
+        ])?;
         parts.push(RecipePart {
             name: format!("arm_{side}"),
             mesh: arm,
@@ -837,38 +983,55 @@ pub fn generate_skeleton_guided_body(
             region: "arms".into(),
         });
 
-        // Sculpted hand seated cleanly at wrist tip
-        let wrist = Vec3::new(
-            sx * (params.shoulder_width * 0.62 + 0.06 * s),
-            0.84 * s,
-            0.035 * s,
-        );
-        let hand_blob = build_outward_ellipsoid(
-            wrist,
-            Vec3::new(0.028 * s, 0.055 * s, 0.036 * s),
-            12,
-            10,
-            "hand",
-            [1.0, 1.0, 1.0, 1.0],
-        );
+        let wrist = Vec3::new(sx * wx, (wy + 0.012) * s, reach * s);
+        let hand = generate_articulated_hand(
+            &HandParams {
+                palm_width: 0.073 * s,
+                palm_length: 0.082 * s,
+                finger_curl_rad: 0.54,
+                ..Default::default()
+            },
+            budgets,
+        )?;
+        let mut hand = hand;
+        for p in &mut hand {
+            for v in &mut p.mesh.vertices {
+                let q = v.position + p.transform.translation;
+                v.position = wrist + Vec3::new(sx * q.y, -q.z, -q.x);
+            }
+            if sx < 0. {
+                for face in &mut p.mesh.faces {
+                    face.vertices.reverse();
+                }
+            }
+            for face in &mut p.mesh.faces {
+                face.region.clone_from(&p.name);
+            }
+            crate::sculpt::recompute_normals(&mut p.mesh);
+        }
+        let refs: Vec<_> = hand.iter().map(|part| &part.mesh).collect();
         parts.push(RecipePart {
             name: format!("hand_{side}"),
-            mesh: hand_blob,
+            mesh: crate::modeling::join_meshes(&refs),
             transform: Transform::IDENTITY,
             suggested_material: "anime_skin".into(),
             region: "hands".into(),
         });
-
-        let leg_curve = Curve3D::CatmullRom {
-            points: vec![
-                Vec3::new(sx * params.hip_width * 0.28, 0.88 * s, 0.0),
-                Vec3::new(sx * params.hip_width * 0.30, 0.48 * s, 0.015 * s),
-                Vec3::new(sx * params.hip_width * 0.32, 0.08 * s, -0.01 * s),
-            ],
-            closed: false,
-            tension: 0.25,
-        };
-        let leg = tube_along_curve(&leg_curve, 0.062 * s, 16, 0.01, true, budgets)?;
+        let hip = params.hip_width * 0.24;
+        let ankle = hip + (0.045 + sx * 0.022) * s;
+        let step = -sx * 0.085;
+        let leg = limb(&[
+            (0.058, ankle, step, 0.049, 0.056),
+            (0.13, ankle, step, 0.048, 0.056),
+            (0.16, ankle, step, 0.056, 0.062),
+            (0.29, ankle - 0.009 * s, step * 0.74 - 0.016, 0.065, 0.075),
+            (0.41, hip + 0.02 * s, step * 0.55, 0.058, 0.062),
+            (0.47, hip + 0.017 * s, step * 0.5 + 0.026, 0.062, 0.069),
+            (0.53, hip + 0.014 * s, step * 0.38 + 0.02, 0.06, 0.068),
+            (0.72, hip + 0.009 * s, step * 0.19, 0.079, 0.092),
+            (0.86, hip, 0., 0.083, 0.103),
+            (0.91, hip, 0., 0.068, 0.084),
+        ])?;
         parts.push(RecipePart {
             name: format!("leg_{side}"),
             mesh: leg,
@@ -879,7 +1042,7 @@ pub fn generate_skeleton_guided_body(
 
         // Sculpted boot foot strictly grounded at y = 0
         let foot = build_outward_ellipsoid(
-            Vec3::new(sx * params.hip_width * 0.32, 0.045 * s, 0.045 * s),
+            Vec3::new(sx * ankle, 0.045 * s, (step + 0.045) * s),
             Vec3::new(0.052 * s, 0.045 * s, 0.115 * s),
             16,
             12,
@@ -1246,4 +1409,161 @@ pub fn count_cloth_body_penetrations(
         }
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::validation::validate_mesh;
+
+    #[test]
+    fn ellipsoid_poles_are_closed_outward_with_a_split_uv_seam() {
+        for x in [-0.04, 0.04] {
+            let center = Vec3::new(x, 0.15, 0.11);
+            let mesh = build_outward_ellipsoid(
+                center,
+                Vec3::new(0.02, 0.015, 0.008),
+                24,
+                18,
+                "eye",
+                [1.0; 4],
+            );
+            let render = mesh.to_render_mesh();
+            let report = validate_mesh(&render, false);
+            assert_eq!(report.stats.degenerate_triangles, 0);
+            assert_eq!(report.stats.boundary_edges, 0);
+            assert!(report.valid, "{:?}", report.defects);
+            for tri in render.indices.chunks_exact(3) {
+                let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| render.positions[i as usize]);
+                assert!((b - a).cross(c - a).dot(a - center) > 0.0);
+            }
+            for row in mesh.vertices[..17 * 25].chunks_exact(25) {
+                assert_eq!(row[0].position, row[24].position);
+                assert_eq!(row[0].normal, row[24].normal);
+                assert_eq!(row[0].uv.x, 0.0);
+                assert_eq!(row[24].uv.x, 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn scalp_only_opens_at_the_hairline() {
+        let hair =
+            generate_scalp_capped_hair(&Default::default(), &ResourceBudgets::default()).unwrap();
+        let cap = validate_mesh(&hair[0].mesh.to_render_mesh(), false);
+        assert_eq!(cap.stats.degenerate_triangles, 0);
+        assert_eq!(cap.stats.boundary_edges, 36);
+        assert!(cap.valid, "{:?}", cap.defects);
+    }
+
+    #[test]
+    fn cranium_closed_and_parts_valid_at_proportion_limits() {
+        for (head_height, eye_scale, ear_scale, stylization) in
+            [(0.14, 0.6, 0.5, 0.0), (0.65, 1.5, 1.5, 1.0)]
+        {
+            let params = AnatomicalHeadParams {
+                head_height,
+                eye_scale,
+                ear_scale,
+                stylization,
+                ..Default::default()
+            };
+            for part in generate_stylised_head(&params, &ResourceBudgets::default()).unwrap() {
+                let report = validate_mesh(&part.mesh.to_render_mesh(), false);
+                assert!(report.valid, "{} {:?}", part.name, report.defects);
+                if part.name == "cranium_jaw" {
+                    assert_eq!(report.stats.boundary_edges, 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn eyelids_frame_a_wider_than_tall_eye() {
+        for stylization in [0., 1.] {
+            let params = AnatomicalHeadParams {
+                stylization,
+                ..Default::default()
+            };
+            let parts = generate_stylised_head(&params, &Default::default()).unwrap();
+            let bounds = |name: &str| {
+                parts
+                    .iter()
+                    .find(|p| p.name == name)
+                    .unwrap()
+                    .mesh
+                    .to_render_mesh()
+                    .aabb()
+            };
+            let white = bounds("sclera_right");
+            assert!(white.size().x > white.size().y * 1.5);
+            assert!(bounds("eyelid_right").max.y > white.max.y);
+            assert!(bounds("iris_right").max.z > white.max.z);
+        }
+    }
+
+    #[test]
+    fn body_has_fingers_and_weight_shift() {
+        let parts =
+            generate_skeleton_guided_body(&Default::default(), &Default::default()).unwrap();
+        assert_eq!(
+            parts
+                .iter()
+                .flat_map(|p| p.mesh.faces.iter().map(move |f| (&p.name, &f.region)))
+                .filter(|(_, region)| region.starts_with("finger_"))
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            10
+        );
+        let feet: Vec<_> = parts
+            .iter()
+            .filter(|p| p.name.starts_with("foot_"))
+            .map(|p| p.mesh.to_render_mesh().aabb())
+            .collect();
+        assert!((feet[0].center().z - feet[1].center().z).abs() > 0.10);
+        for p in parts {
+            assert!(
+                validate_mesh(&p.mesh.to_render_mesh(), false).valid,
+                "{}",
+                p.name
+            );
+        }
+    }
+
+    #[test]
+    fn realistic_eye_spacing_tracks_reference_at_both_scales() {
+        for h in [0.14, 0.65] {
+            let params = AnatomicalHeadParams {
+                head_height: h,
+                stylization: 0.,
+                ..Default::default()
+            };
+            let parts = generate_stylised_head(&params, &ResourceBudgets::default()).unwrap();
+            let center = |side: &str| {
+                parts
+                    .iter()
+                    .find(|part| part.name == side)
+                    .unwrap()
+                    .mesh
+                    .to_render_mesh()
+                    .aabb()
+                    .center()
+            };
+            let distance = center("sclera_right").x - center("sclera_left").x;
+            assert!((distance / h - 0.2675).abs() < 0.001, "{}", distance / h);
+        }
+    }
+
+    #[test]
+    fn fringe_clears_the_eye_line() {
+        let params = ScalpHairParams::default();
+        let hair = generate_scalp_capped_hair(&params, &ResourceBudgets::default()).unwrap();
+        let mesh = &hair[1].mesh;
+        for v in &mesh.vertices {
+            let p = v.position - params.skull_center;
+            if p.z > params.skull_radii.z * 0.8 && p.x.abs() < params.skull_radii.x * 0.65 {
+                assert!(p.y > params.skull_radii.y * 0.2, "{p:?}");
+            }
+        }
+    }
 }
