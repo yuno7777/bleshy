@@ -48,6 +48,25 @@ fn real_subprocess_stdio_mcp_framing_malformed_recovery_workflows_and_eof() {
         .to_string(),
     );
     assert_eq!(dsl_resp["result"]["isError"], false);
+    let analysis = send_recv(&json!({
+        "jsonrpc":"2.0","id":10,"method":"tools/call",
+        "params":{"name":"bleshy_exec","arguments":{"command":{"op":"analyze_asset","name":"base"}}}
+    }).to_string());
+    let payload: Value =
+        serde_json::from_str(analysis["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(payload["data"]["components"], 1);
+    assert_eq!(payload["data"]["boundary_edges"], 0);
+    assert_eq!(payload["data"]["blockout"]["spec"]["height"], 0.5);
+    let blockout = send_recv(
+        &json!({
+            "jsonrpc":"2.0","id":11,"method":"tools/call",
+            "params":{"name":"bleshy_exec","arguments":{"command":payload["data"]["blockout"]}}
+        })
+        .to_string(),
+    );
+    let generated: Value =
+        serde_json::from_str(blockout["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(generated["ok"], true);
 
     // 4. Revision-keyed delta inspection
     let delta_resp = send_recv(

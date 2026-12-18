@@ -1,0 +1,119 @@
+[
+  {
+    "name": "MakeHuman",
+    "source": "https://raw.githubusercontent.com/makehumancommunity/makehuman/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/3dobjs/base.obj",
+    "version": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+    "license": "CC0-1.0",
+    "license_evidence": "https://raw.githubusercontent.com/makehumancommunity/makehuman/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md",
+    "author": "MakeHuman Team. 2020 Data Collection AB, Joel Palmius, Jonas Hauquier",
+    "sha256": "8e761e6624b8f54536409135d1636da63b32486a90d4897f84e121d144f6fb4c",
+    "bytes": 1749303,
+    "local": "out/m5-references/8e761e6624b8f54536409135d1636da63b32486a90d4897f84e121d144f6fb4c.obj",
+    "mode": "imported-only",
+    "permitted": [
+      "analysis",
+      "modification",
+      "redistribution",
+      "commercial"
+    ],
+    "attribution": "No credit required"
+  },
+  {
+    "name": "RiggedFigure",
+    "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/RiggedFigure/glTF-Binary/RiggedFigure.glb",
+    "version": "6927e3f720516e33929f0361d564a2c075f4b3d2",
+    "license": "CC-BY-4.0",
+    "license_evidence": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/REUSE.toml",
+    "author": "2017 Cesium",
+    "sha256": "d6be85417d3e256861ee733eea6916093a7af7c79c16366181fd8abcaeb38cf5",
+    "bytes": 50116,
+    "local": "out/m5-references/d6be85417d3e256861ee733eea6916093a7af7c79c16366181fd8abcaeb38cf5.glb",
+    "mode": "imported-only",
+    "permitted": [
+      "analysis",
+      "modification",
+      "redistribution",
+      "commercial"
+    ],
+    "attribution": "Credit 2017 Cesium, link source and https://creativecommons.org/licenses/by/4.0/ and indicate changes. Original unmodified."
+  },
+  {
+    "name": "ScatteringSkull",
+    "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/ScatteringSkull/glTF-Binary/ScatteringSkull.glb",
+    "version": "6927e3f720516e33929f0361d564a2c075f4b3d2",
+    "license": "CC0-1.0",
+    "license_evidence": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/REUSE.toml",
+    "author": "2025 Adobe Inc., model by Vladimir Petkovic",
+    "sha256": "88a385136eb874ca1b598965e0d673c055e2860e135408a8cd40b586e46f0c3a",
+    "bytes": 8959408,
+    "local": "out/m5-references/88a385136eb874ca1b598965e0d673c055e2860e135408a8cd40b586e46f0c3a.glb",
+    "mode": "imported-only",
+    "permitted": [
+      "analysis",
+      "modification",
+      "redistribution",
+      "commercial"
+    ],
+    "attribution": "No credit required"
+  },
+  {
+    "name": "Avocado",
+    "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/Avocado/glTF-Binary/Avocado.glb",
+    "version": "6927e3f720516e33929f0361d564a2c075f4b3d2",
+    "license": "CC0-1.0",
+    "license_evidence": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/REUSE.toml",
+    "author": "2017 Public",
+    "sha256": "ccc9c3ce56423720b09399c2351537207cd5a65f859f9e6e2f30922762f3abd4",
+    "bytes": 8110040,
+    "local": "out/m5-references/ccc9c3ce56423720b09399c2351537207cd5a65f859f9e6e2f30922762f3abd4.glb",
+    "mode": "imported-only",
+    "permitted": [
+      "analysis",
+      "modification",
+      "redistribution",
+      "commercial"
+    ],
+    "attribution": "No credit required"
+  },
+  {
+    "name": "Lantern",
+    "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/Lantern/glTF-Binary/Lantern.glb",
+    "version": "6927e3f720516e33929f0361d564a2c075f4b3d2",
+    "license": "CC0-1.0",
+    "license_evidence": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/REUSE.toml",
+    "author": [
+      "2017 Microsoft",
+      "2018 Frank Galligan"
+    ],
+    "sha256": "a79458c4b02d695187a952f23a63b8bf278e7bc3d316a3c2a314f2d6974181f1",
+    "bytes": 9564264,
+    "local": "out/m5-references/a79458c4b02d695187a952f23a63b8bf278e7bc3d316a3c2a314f2d6974181f1.glb",
+    "mode": "imported-only",
+    "permitted": [
+      "analysis",
+      "modification",
+      "redistribution",
+      "commercial"
+    ],
+    "attribution": "No credit required"
+  },
+  {
+    "name": "WaterBottle",
+    "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/WaterBottle/glTF-Binary/WaterBottle.glb",
+    "version": "6927e3f720516e33929f0361d564a2c075f4b3d2",
+    "license": "CC0-1.0",
+    "license_evidence": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/REUSE.toml",
+    "author": "2017 Public",
+    "sha256": "b337e526fd6a162013c2984aeec163f5fbb4f717252724dfc3f3458bd51df94b",
+    "bytes": 8966700,
+    "local": "out/m5-references/b337e526fd6a162013c2984aeec163f5fbb4f717252724dfc3f3458bd51df94b.glb",
+    "mode": "imported-only",
+    "permitted": [
+      "analysis",
+      "modification",
+      "redistribution",
+      "commercial"
+    ],
+    "attribution": "No credit required"
+  }
+]

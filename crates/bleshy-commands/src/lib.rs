@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod asset_analysis;
 pub mod dsl;
 pub mod mcp;
 pub mod neural_worker;
@@ -66,6 +67,12 @@ pub enum Command {
         name: String,
     },
     InspectScene,
+    AnalyzeAsset {
+        object_id: Option<ObjectId>,
+        name: Option<String>,
+        #[serde(default)]
+        landmarks: Vec<asset_analysis::Landmark>,
+    },
     SaveScene {
         path: PathBuf,
     },
@@ -694,6 +701,20 @@ impl CommandEngine {
                     vec![],
                     None,
                 ))
+            }
+            Command::AnalyzeAsset {
+                object_id,
+                name,
+                landmarks,
+            } => {
+                let analysis = asset_analysis::analyze(
+                    &mut self.scene,
+                    &self.budgets,
+                    object_id,
+                    name,
+                    landmarks,
+                )?;
+                Ok(("Local mesh analysis".into(), json!(analysis), vec![], None))
             }
             Command::InspectScene => {
                 let bounds = self.scene.world_bounds();

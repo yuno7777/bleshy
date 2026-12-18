@@ -549,6 +549,22 @@ pub fn import_gltf_from_bytes(
     let parsed = gltf::Gltf::from_slice(bytes)
         .map_err(|e| BleshyError::new(ErrorCode::IoError, format!("glTF parse failed: {e}")))?;
     let doc = parsed.document;
+    for ext in doc.extensions_used().chain(doc.extensions_required()) {
+        if matches!(
+            ext,
+            "KHR_draco_mesh_compression"
+                | "EXT_meshopt_compression"
+                | "KHR_meshopt_compression"
+                | "KHR_texture_basisu"
+        ) {
+            return Err(BleshyError::new(
+                ErrorCode::UnsupportedFormat,
+                format!(
+                    "unsupported compressed glTF extension {ext}, convert to uncompressed glTF first"
+                ),
+            ));
+        }
+    }
 
     // Resolve all buffers safely (GLB blob, base64 data URI, or traversal-checked relative path).
     let mut buffers: Vec<Vec<u8>> = Vec::new();
