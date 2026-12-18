@@ -106,6 +106,21 @@ fn real_subprocess_stdio_mcp_framing_malformed_recovery_workflows_and_eof() {
     );
     assert_eq!(run_wf["result"]["isError"], false);
 
+    for (id, arguments) in [
+        (
+            21,
+            json!({"command":{"op":"create_character","name":"Scout","outfit":{"belt":true,"hem":0.23,"stride":0.25}}}),
+        ),
+        (22, json!({"dsl":"character Guide hoodie"})),
+    ] {
+        let reply=send_recv(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"bleshy_exec","arguments":arguments}}).to_string());
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+    }
+    let query = send_recv(&json!({"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"bleshy_exec","arguments":{"command":{"op":"analyze_asset","name":"Guide/folded_hood"}}}}).to_string());
+    let result: Value =
+        serde_json::from_str(query["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(result["data"]["triangles"].as_u64().unwrap() > 100);
+
     // 6. Close stdin -> server must exit cleanly with status 0
     drop(stdin);
     let status = child.wait().unwrap();

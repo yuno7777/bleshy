@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod asset_analysis;
+pub mod character;
 pub mod dsl;
 pub mod mcp;
 pub mod neural_worker;
@@ -67,6 +68,11 @@ pub enum Command {
         name: String,
     },
     InspectScene,
+    CreateCharacter {
+        name: String,
+        #[serde(flatten)]
+        spec: character::CharacterSpec,
+    },
     AnalyzeAsset {
         object_id: Option<ObjectId>,
         name: Option<String>,
@@ -700,6 +706,20 @@ impl CommandEngine {
                     json!({ "scene_id": self.scene.id, "name": name }),
                     vec![],
                     None,
+                ))
+            }
+            Command::CreateCharacter { name, spec } => {
+                let mut candidate = self.scene.clone();
+                let (root, count, total) =
+                    character::build(&mut candidate, &name, &spec, &self.budgets)?;
+                self.history
+                    .record_snapshot(format!("character_{name}"), &self.scene);
+                self.scene = candidate;
+                Ok((
+                    format!("Created {name}"),
+                    json!({"root_id":root,"part_count":count,"total_triangles":total,"mode":"native"}),
+                    vec![],
+                    Some(total),
                 ))
             }
             Command::AnalyzeAsset {

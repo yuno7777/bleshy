@@ -257,6 +257,36 @@ pub fn compile_dsl(source: &str) -> Result<CompiledDsl, DslDiagnostic> {
                     transform: Transform::IDENTITY,
                 }));
             }
+            "character" => {
+                let mut spec = crate::character::CharacterSpec::default();
+                let invalid = || DslDiagnostic {
+                    line: line_no,
+                    column: 1,
+                    message: "invalid character recipe".into(),
+                    hint: "character NAME [jacket|hoodie|adventurer|cyber]".into(),
+                };
+                if head_tokens.len() > 3 {
+                    return Err(invalid());
+                }
+                let name = head_tokens.get(1).ok_or_else(invalid)?.clone();
+                match head_tokens.get(2).map(String::as_str).unwrap_or("jacket") {
+                    "jacket" => {}
+                    "hoodie" => {
+                        spec.outfit.hood = true;
+                        spec.outfit.cargo = true;
+                    }
+                    "adventurer" => {
+                        spec.outfit.belt = true;
+                        spec.outfit.hem = 0.21;
+                    }
+                    "cyber" => {
+                        spec.outfit.cyber = true;
+                        spec.outfit.cargo = true;
+                    }
+                    _ => return Err(invalid()),
+                }
+                ops.push(DslOp::Direct(Command::CreateCharacter { name, spec }));
+            }
             "head" => {
                 let alias = head_tokens
                     .get(1)

@@ -63,6 +63,12 @@ impl LinearColor {
     /// Parse `#RRGGBB` or `#RRGGBBAA` sRGB hex string into linear color.
     pub fn from_hex(hex: &str) -> BleshyResult<Self> {
         let s = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
+        if !s.is_ascii() {
+            return Err(BleshyError::invalid_param(
+                "hex",
+                "expected ASCII hexadecimal digits",
+            ));
+        }
         let bytes = match s.len() {
             6 => {
                 let r = u8::from_str_radix(&s[0..2], 16).map_err(|_| {

@@ -20,6 +20,14 @@ pub struct SkillCard {
 pub fn builtin_skill_catalog() -> Vec<SkillCard> {
     vec![
         SkillCard {
+            id:"dressed-character".into(),version:"1.0.0".into(),topic:"character".into(),
+            summary:"Generate a grouped native character with editable garments, hands, face and hair. Choose jacket, hoodie, adventurer or cyber.".into(),
+            recommended_commands:vec!["create_character".into(),"analyze_asset".into(),"frame_camera".into()],
+            dsl_example:"character Scout adventurer\nframe three_quarter".into(),
+            preconditions:vec!["New character name. Outfit build -1..1, stride 0..1 and hem 0..0.48.".into()],
+            failure_recovery:"Check the triangle budget. Inspect front and side for garment overlap and reduce stride or hem.".into(),
+        },
+        SkillCard {
             id: "engine-overview".into(),
             version: "2.0.0".into(),
             topic: "architecture".into(),
