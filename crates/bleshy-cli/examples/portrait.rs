@@ -527,7 +527,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             - 0.21 * (-part * part / 0.04).exp()
             + 0.06 * (a * 9.).sin();
         let cut = if opt.layered {
-            1.095 + 0.31 * a.sin().abs()
+            1.03 + 0.38 * a.sin().powi(2) + 0.053 * (a * 7.).sin()
         } else if opt.straight {
             1.426 + 0.018 * (43. * a).sin() + 0.022 * (13. * a).cos() + 0.043 * a.sin().powi(2)
         } else {
@@ -627,6 +627,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Each lock has a convex cross section and a separate curl at the end.
         // Spread successively longer tiers around the ear toward the nape.
         for side in [-1_f32, 1.] {
+            // Overlapping curtain bangs sweep from the part toward each temple.
+            for j in 0..3 {
+                let rank = j as f32;
+                let bang = bleshy_testkit::stress_assets::build_parametric_surface(
+                    24,
+                    32,
+                    false,
+                    false,
+                    "fringe",
+                    |u, v| {
+                        let t = 1. - v;
+                        let s = side * (2. * u - 1.);
+                        let phi = 0.28 + t * (1.29 + 0.105 * rank + 0.06 * side);
+                        let taper = (1. - 0.96 * t.powi(5)) * (0.7 + 0.3 * (t * 3.).sin());
+                        let angle = side
+                            * (0.11
+                                + rank * 0.141
+                                + 0.76 * t.powi(2)
+                                + 0.083 * side * t
+                                + 0.173 * s * taper);
+                        let lift = (0.107 + 0.041 * (1. - s * s) + 0.008 * (s * 12.).cos()) * taper
+                            - 0.186 * (1. - 4. * t).max(0.);
+                        let r = phi.sin() * (1.053 + lift);
+                        Vec3::new(
+                            r * angle.sin() - 0.062 * phi.cos(),
+                            7.39 + (1.438 + lift) * phi.cos() + 0.025 * s * taper,
+                            0.54 + 1.15 * r * angle.cos(),
+                        )
+                    },
+                    |u, v| {
+                        let f = 0.81 + 0.12 * (u * 27. + v).cos() + 0.13 * rank;
+                        [f, f, f, 1.]
+                    },
+                );
+                insert(&format!("wisp_fringe_{side}_{j}"), bang, hair);
+            }
             for layer in 0..4 {
                 let tier = layer as f32;
                 for section in 0..7 {
