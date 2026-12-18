@@ -263,9 +263,15 @@ pub fn compile_dsl(source: &str) -> Result<CompiledDsl, DslDiagnostic> {
                     line: line_no,
                     column: 1,
                     message: "invalid character recipe".into(),
-                    hint: "character NAME [jacket|hoodie|adventurer|cyber]".into(),
+                    hint: "character NAME [jacket|hoodie|adventurer|cyber] [portrait]".into(),
                 };
-                if head_tokens.len() > 3 {
+                if head_tokens.len() == 4 && head_tokens[3] == "portrait" {
+                    spec.portrait_path =
+                        Some("out/milestone5/artistic_quality/realism/portrait.bscene.json".into());
+                    spec.skin = "#C68D74".into();
+                    spec.hair = "#3C241B".into();
+                    spec.stylization = 0.15;
+                } else if head_tokens.len() > 3 {
                     return Err(invalid());
                 }
                 let name = head_tokens.get(1).ok_or_else(invalid)?.clone();

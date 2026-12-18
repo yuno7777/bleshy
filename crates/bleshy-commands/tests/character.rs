@@ -39,3 +39,12 @@ fn character_budget_and_undo_are_atomic() {
         assert!(engine.scene.objects.is_empty() && engine.scene.meshes.is_empty());
     }
 }
+
+#[test]
+fn missing_portrait_never_falls_back_to_a_native_face() {
+    let mut engine = CommandEngine::new("missing", ResourceBudgets::default());
+    let spec = json!({"op":"create_character","name":"Study","portrait_path":"out/missing-portrait-fixture.bscene.json"});
+    let result = engine.execute(serde_json::from_value(spec).unwrap());
+    assert!(!result.ok);
+    assert!(engine.scene.objects.is_empty());
+}

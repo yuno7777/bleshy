@@ -717,7 +717,7 @@ impl CommandEngine {
                 self.scene = candidate;
                 Ok((
                     format!("Created {name}"),
-                    json!({"root_id":root,"part_count":count,"total_triangles":total,"mode":"native"}),
+                    json!({"root_id":root,"part_count":count,"total_triangles":total,"mode":if spec.portrait_path.is_some(){"base_mesh_derived"}else{"native"}}),
                     vec![],
                     Some(total),
                 ))

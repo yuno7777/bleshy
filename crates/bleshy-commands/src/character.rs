@@ -416,6 +416,7 @@ pub fn dressed_body(
 #[serde(default, deny_unknown_fields)]
 pub struct CharacterSpec {
     pub outfit: Outfit,
+    pub portrait_path: Option<std::path::PathBuf>,
     pub stylization: f32,
     pub hair_length: f32,
     pub hair: String,
@@ -428,6 +429,7 @@ impl Default for CharacterSpec {
     fn default() -> Self {
         Self {
             outfit: Outfit::default(),
+            portrait_path: None,
             stylization: 0.7,
             hair_length: 0.23,
             hair: "#57313D".into(),
@@ -477,68 +479,128 @@ pub(crate) fn build(
     fibers.base_color = LinearColor::from_hex(&spec.hair)?;
     let hair = scene.materials.insert_definition(fibers);
     let mut parts = dressed_body(&spec.outfit, palette, b)?;
-    let h = 0.228 + 0.056 * spec.stylization;
-    let head = bleshy_geometry::AnatomicalHeadParams {
-        head_height: h,
-        stylization: spec.stylization,
-        jaw_taper: 0.79 + 0.13 * spec.outfit.build,
-        iris_color_hex: "#37625D".into(),
-        chin_sharpness: 0.94,
-        nose_prominence: 0.019,
-        lip_fullness: 0.006,
-        eye_scale: 1.09 + 0.12 * spec.stylization,
-        ..Default::default()
-    };
-    let chin = 1.485;
-    for mut p in bleshy_geometry::generate_stylised_head(&head, b)? {
-        let mat = match p.region.as_str() {
-            "eyes" | "iris" => palette.white,
-            "eyelids" | "brows" => palette.frame,
-            _ => palette.skin,
+    if let Some(path) = &spec.portrait_path {
+        bleshy_io::validate_safe_path(path)?;
+        let source = bleshy_io::load_native_scene(path, b)?;
+        let invalid = || {
+            BleshyError::invalid_param(
+                "portrait_path",
+                "expected editable hm08 bust from the portrait example",
+            )
         };
-        for v in &mut p.mesh.vertices {
-            if p.region == "neck" {
-                let scale = (1.0 + v.position.y / h).clamp(0.56, 1.0);
-                v.position.x *= scale;
-                v.position.z *= scale;
-            }
-            // Move the mouth and facial surface together, preserving their contact.
-            let pos = &mut v.position;
-            let q = *pos / h;
-            let lower = ((0.49 - q.y) / 0.5).clamp(0., 1.);
-            let front = (q.z * 4.).clamp(0., 1.);
-            pos.y += chin + h * lower * 0.102;
-            pos.z += h * lower * lower * 0.145 * front;
-            if matches!(p.region.as_str(), "eyes" | "iris" | "eyelids" | "brows") {
-                let dx = q.x.abs() - (0.2675 + spec.stylization * 0.0685) * 0.5;
-                pos.y += h * (0.027 * dx - (q.y - 0.51) * 0.18);
-                if p.region == "brows" {
-                    pos.y += h * (q.x.signum() * 0.008 - 0.011 - 0.083 * dx);
-                    pos.z += h * 0.014;
+        let mut face_count = 0;
+        let mut heads: Vec<_> = source.objects.values().collect();
+        heads.sort_by_key(|obj| obj.name.as_str());
+        for obj in heads {
+            let label = obj.name.as_str();
+            let mat = match label {
+                "hm08_face" => {
+                    face_count += 1;
+                    palette.skin
                 }
-            }
-            if p.region == "face" {
-                let shade =
-                    (-((q.y - 0.38) / 0.025).powi(2) - ((q.x.abs() - 0.029) / 0.031).powi(2)).exp()
-                        * front;
-                for channel in &mut v.color[..3] {
-                    *channel *= 1. - 0.55 * shade;
+                "swept_bob" => hair,
+                s if s.starts_with("wisp") => hair,
+                "sclera" | "iris" | "lashes" | "brow" | "bridge" | "temple" | "eyewire"
+                | "mouth_interior" => {
+                    let id = *obj.material_overrides.get(&0).ok_or_else(invalid)?;
+                    scene
+                        .materials
+                        .insert_definition(source.materials.resolve(id)?)
                 }
-                let blush =
-                    (-((q.x.abs() - 0.23) / 0.109).powi(2) - ((q.y - 0.409) / 0.065).powi(2)).exp()
-                        * front;
-                let shadow =
-                    (-((q.x.abs() - 0.16) / 0.125).powi(2) - ((q.y - 0.57) / 0.065).powi(2)).exp()
-                        * front;
-                v.color[0] *= 1. - 0.28 * shadow;
-                v.color[1] *= 1. - 0.38 * shadow - 0.35 * blush;
-                v.color[2] *= 1. - 0.29 * shadow - 0.24 * blush;
+                _ => continue,
+            };
+            if obj.local_transform != Transform::IDENTITY {
+                return Err(invalid());
             }
+            let mut mesh = source
+                .meshes
+                .get(&obj.mesh.ok_or_else(invalid)?)
+                .and_then(|m| m.editable.as_deref())
+                .ok_or_else(invalid)?
+                .clone();
+            let scale = 0.102 + 0.025 * spec.stylization;
+            for v in &mut mesh.vertices {
+                let p = &mut v.position;
+                if mat == hair && p.y < 7.39 {
+                    p.y = 7.39 + (p.y - 7.39) * spec.hair_length / 0.23;
+                }
+                *p = Vec3::Y * 1.44 + (*p - Vec3::new(0., 5.95, 0.35)) * scale;
+            }
+            if mat == hair {
+                bleshy_geometry::sculpt::recompute_normals(&mut mesh);
+            }
+            parts.push((label.to_string(), mesh, mat));
         }
-        bleshy_geometry::sculpt::recompute_normals(&mut p.mesh);
-        parts.push((p.name, p.mesh, mat));
+        if face_count != 1 {
+            return Err(invalid());
+        }
+    } else {
+        let h = 0.228 + 0.056 * spec.stylization;
+        let head = bleshy_geometry::AnatomicalHeadParams {
+            head_height: h,
+            stylization: spec.stylization,
+            jaw_taper: 0.79 + 0.13 * spec.outfit.build,
+            iris_color_hex: "#37625D".into(),
+            chin_sharpness: 0.94,
+            nose_prominence: 0.019,
+            lip_fullness: 0.006,
+            eye_scale: 1.09 + 0.12 * spec.stylization,
+            ..Default::default()
+        };
+        let chin = 1.485;
+        for mut p in bleshy_geometry::generate_stylised_head(&head, b)? {
+            let mat = match p.region.as_str() {
+                "eyes" | "iris" => palette.white,
+                "eyelids" | "brows" => palette.frame,
+                _ => palette.skin,
+            };
+            for v in &mut p.mesh.vertices {
+                if p.region == "neck" {
+                    let scale = (1.0 + v.position.y / h).clamp(0.56, 1.0);
+                    v.position.x *= scale;
+                    v.position.z *= scale;
+                }
+                // Move the mouth and facial surface together, preserving their contact.
+                let pos = &mut v.position;
+                let q = *pos / h;
+                let lower = ((0.49 - q.y) / 0.5).clamp(0., 1.);
+                let front = (q.z * 4.).clamp(0., 1.);
+                pos.y += chin + h * lower * 0.102;
+                pos.z += h * lower * lower * 0.145 * front;
+                if matches!(p.region.as_str(), "eyes" | "iris" | "eyelids" | "brows") {
+                    let dx = q.x.abs() - (0.2675 + spec.stylization * 0.0685) * 0.5;
+                    pos.y += h * (0.027 * dx - (q.y - 0.51) * 0.18);
+                    if p.region == "brows" {
+                        pos.y += h * (q.x.signum() * 0.008 - 0.011 - 0.083 * dx);
+                        pos.z += h * 0.014;
+                    }
+                }
+                if p.region == "face" {
+                    let shade = (-((q.y - 0.38) / 0.025).powi(2)
+                        - ((q.x.abs() - 0.029) / 0.031).powi(2))
+                    .exp()
+                        * front;
+                    for channel in &mut v.color[..3] {
+                        *channel *= 1. - 0.55 * shade;
+                    }
+                    let blush = (-((q.x.abs() - 0.23) / 0.109).powi(2)
+                        - ((q.y - 0.409) / 0.065).powi(2))
+                    .exp()
+                        * front;
+                    let shadow = (-((q.x.abs() - 0.16) / 0.125).powi(2)
+                        - ((q.y - 0.57) / 0.065).powi(2))
+                    .exp()
+                        * front;
+                    v.color[0] *= 1. - 0.28 * shadow;
+                    v.color[1] *= 1. - 0.38 * shadow - 0.35 * blush;
+                    v.color[2] *= 1. - 0.29 * shadow - 0.24 * blush;
+                }
+            }
+            bleshy_geometry::sculpt::recompute_normals(&mut p.mesh);
+            parts.push((p.name, p.mesh, mat));
+        }
+        parts.push(("swept_hair".into(), swept_hair(chin, h, spec, b)?, hair));
     }
-    parts.push(("swept_hair".into(), swept_hair(chin, h, spec, b)?, hair));
     let root = scene.create_object(name, None, spec.transform, None, b)?;
     let count = parts.len();
     let mut total = 0;
