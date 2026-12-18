@@ -1,0 +1,190 @@
+@20-radio
+case panel wood 0 0 0 3 1.72 .93 0 0 1 0 0 0 0
+grille panel ink -.51 0 .47 1.61 1.42 .075 0 0 1 0 0 0 0
+slat panel brass -1.21 0 .52 .035 1.37 .035 0 0 18 .082 0 0 0
+scale panel light .83 .38 .49 .89 .44 .06 0 0 1 0 0 0 0
+tuning panel ink .45 .44 .53 .014 .13 .02 0 0 19 .042 0 0 0
+pointer panel rust .92 .38 .55 .033 .35 .02 0 0 1 0 0 0 0
+knob drum brass .59 -.31 .56 .191 .19 0 90 0 2 .48 0 0 0
+cap drum ink .59 -.31 .66 .146 .03 0 90 0 2 .48 0 0 0
+foot panel ink -.94 -.92 0 .4 .14 .67 0 0 2 1.88 0 0 0
+bracket panel brass -.79 1.01 0 .11 .37 .16 0 0 2 1.58 0 0 0
+grip panel ink 0 1.19 0 1.68 .16 .21 0 0 1 0 0 0 0
+@09-robot
+chassis panel blue 0 1.55 0 1.2 1.1 .81
+hatch panel ink 0 1.6 .405 .92 .72 .09
+vents panel steel 0 1.41 .46 .69 .045 .04 0 0 5 0 .09 0 0
+neck drum steel 0 2.14 0 .23 .25 0
+head panel brass 0 2.5 0 1.05 .59 .72
+visor panel ink 0 2.52 .36 .84 .35 .08
+optics drum sky -.2 2.54 .41 .096 .06 0 90 0 2 .4 0 0 0
+hip panel ink 0 .97 0 .98 .27 .63
+joint drum steel -.79 1.88 0 .25 .41 0 90 0 2 1.58 0 0 0
+arm panel brass -.83 1.56 0 .27 .61 .32 0 0 2 1.66 0 0 0
+elbow drum ink -.83 1.23 .04 .17 .34 0 0 90 2 1.66 0 0 0
+tool panel steel -.83 1.15 .34 .26 .27 .63 0 0 2 1.66 0 0 0
+fork panel ink -.92 1.15 .75 .06 .16 .23 0 0 2 .18 0 0 0
+drill cone steel .83 1.15 .79 .14 .32 .015 90
+shin panel blue -.32 .57 0 .39 .61 .42 0 0 2 .64 0 0 0
+sole panel ink -.32 .16 .08 .52 .32 .79 0 0 2 .64 0 0 0
+@10-watch
+strap panel wood 0 0 -.18 1.12 4.7 .19
+stitch panel tan -.49 -2.21 -.077 .026 .064 .01 0 0 31 0 .146 0 0
+stitch2 panel tan .49 -2.21 -.077 .026 .064 .01 0 0 31 0 .146 0 0
+case drum steel 0 0 0 1 .32 0 90
+dial drum ink 0 0 .17 .918 .034 0 90
+bezel ring brass 0 0 .175 .945 .052 0 90
+tick panel light 0 .831 .194 .012 .057 .016 0 0 60 0 0 0 6
+index panel brass 0 .755 .21 .053 .18 .02 0 0 12 0 0 0 30
+subdial drum blue 0 -.42 .205 .21 .024 0 90
+trim ring steel 0 -.42 .218 .21 .012 0 90
+hour panel light -.207 .126 .24 .065 .54 .024 0 59
+minute panel brass .26 .223 .259 .039 .74 .02 0 -49
+second panel rust 0 -.31 .276 .018 .91 .01
+pivot drum brass 0 0 .286 .055 .03 0 90
+crown drum brass 1.04 0 0 .13 .15 0 0 90
+@11-motorcycle
+tire ring ink -1.16 .55 0 .428 .12 0 90 0 2 2.32 0 0 0
+wheel drum steel -1.16 .55 0 .32 .155 0 90 0 2 2.32 0 0 0
+rim ring sky -1.16 .55 .09 .29 .022 0 90 0 2 2.32 0 0 0
+hub drum ink -1.16 .55 0 .155 .31 0 90 0 2 2.32 0 0 0
+battery panel ink 0 .7 0 1.06 .63 .58
+fins panel steel -.36 .68 .298 .044 .42 .04 0 -18 8 .10 0 0 0
+tail panel blue -.79 1.19 0 1.21 .25 .43 0 -16
+seat panel ink -.51 1.29 0 .79 .13 .47 0 -10
+tank oval blue .209 1.19 0 1.2 .62 .63 0 12
+cowling panel blue .72 1.33 0 .57 .45 .48 0 -18
+lamp panel sky 1.01 1.3 0 .06 .19 .39 0 -18
+fork panel steel .949 1.07 -.184 .086 1.17 .072 0 22 2 0 0 .368 0
+swingarm panel blue -.78 .58 -.19 .84 .14 .088 0 5 2 0 0 .38 0
+handle drum ink .58 1.61 0 .046 .92 0 90
+@12-camera
+body panel ink 0 0 0 2.47 1.48 .81
+grip panel wood -.989 -.04 .34 .54 1.37 .62
+deck panel steel 0 .69 0 2.47 .18 .86
+prism panel ink .018 .86 -.014 .74 .42 .73
+hotshoe panel steel .018 1.08 -.014 .49 .06 .46
+dial drum ink -.89 .87 0 .21 .17 0 0 0 2 1.79 0 0 0
+mount drum steel .14 0 .48 .64 .18 0 90
+barrel drum ink .14 0 .92 .56 .79 0 90
+focus ring steel .14 0 .82 .561 .012 0 90 0 10 0 0 .027 0
+stripe ring rust .14 0 1.226 .556 .023 0 90
+lens drum blue .14 0 1.319 .455 .05 0 90
+glass oval ink .14 0 1.348 .71 .71 .061
+glint oval sky .03 .13 1.377 .11 .06 .01
+trigger drum brass -.94 .86 .34 .093 .12 0
+screen panel blue -.09 -.04 -.421 1.71 1.13 .061
+@19-chair
+seat panel wood 0 .99 0 1.48 .29 1.32
+back panel wood 0 1.74 -.57 1.42 1.52 .29 -10
+lumbar panel tan 0 1.48 -.37 1.26 .45 .21 -10
+headrest panel wood 0 2.58 -.72 .96 .39 .31 -10
+armrest panel ink -.8 1.38 .03 .18 .13 .92 0 0 2 1.6 0 0 0
+post panel steel -.8 1.12 .04 .12 .48 .14 0 0 2 1.6 0 0 0
+pivot drum steel 0 .54 0 .082 .66 0
+cover drum ink 0 .36 0 .135 .39 0
+axle panel steel 0 .153 0 1.46 .088 .13
+axle2 panel steel 0 .153 0 .13 .088 1.46
+wheel drum ink -.676 .075 0 .08 .09 0 90 0 2 1.352 0 0 0
+wheel2 drum ink 0 .075 -.676 .08 .09 0 0 90 2 0 0 1.352 0
+@13-winged
+body oval violet 0 1.03 0 .84 .87 1.83
+neck oval violet 0 1.47 .76 .57 1.19 .53 24
+head oval violet 0 1.96 1.01 .81 .74 .91
+muzzle oval tan 0 1.79 1.46 .66 .39 .58
+horn cone brass -.25 2.37 .79 .13 .61 .01 -24 0 2 .5 0 0 0
+eye oval ink -.302 2.01 1.275 .163 .186 .122 0 0 2 .604 0 0 0
+iris oval sky -.302 2.02 1.318 .117 .139 .08 0 0 2 .604 0 0 0
+wing oval violet -.84 1.73 -.08 .47 1.72 .53 0 46
+wing2 oval violet .84 1.73 -.08 .47 1.72 .53 0 -46
+feathers oval blue -1.49 1.69 -.1 .32 1.91 .31 0 -39 6 .178 -.071 -.068 0
+feathers2 oval blue 1.49 1.69 -.1 .32 1.91 .31 0 39 6 -.178 -.071 -.068 0
+haunch oval violet -.35 .74 -.47 .49 .78 .56 0 0 2 .7 0 0 0
+leg oval violet -.34 .49 .48 .31 .94 .39 0 0 2 .68 0 0 0
+feet oval tan -.34 .18 .56 .34 .34 .56 0 0 2 .68 0 0 0
+paws oval tan -.34 .23 -.42 .35 .45 .58 0 0 2 .68 0 0 0
+tail cone violet 0 1 -1.16 .31 1.28 .035 -82
+@14-cat
+torso oval tan 0 .86 -.08 .81 1.55 .87 -12
+chest oval light 0 1.089 .161 .65 .92 .602
+haunch oval tan -.305 .43 -.22 .51 .84 .96 0 0 2 .61 0 0 0
+foreleg oval tan -.181 .53 .37 .278 1 .283 0 0 2 .362 0 0 0
+paw oval light -.188 .129 .458 .292 .244 .441 0 0 2 .376 0 0 0
+head oval tan 0 1.734 .202 1.04 .925 .946
+ear cone tan -.33 2.127 .17 .202 .491 .02 0 19
+ear2 cone tan .33 2.127 .17 .202 .491 .02 0 -19
+inner cone rust -.33 2.166 .247 .124 .301 .011 0 19
+inner2 cone rust .33 2.166 .247 .124 .301 .011 0 -19
+eye oval leaf -.194 1.79 .618 .19 .17 .10 0 0 2 .388 0 0 0
+pupil oval ink -.194 1.79 .663 .072 .16 .045 0 0 2 .388 0 0 0
+catchlight oval light -.21 1.834 .686 .033 .033 .023 0 0 2 .388 0 0 0
+muzzle oval light -.09 1.585 .634 .264 .23 .173 0 0 2 .18 0 0 0
+nose oval rust 0 1.662 .712 .128 .074 .059
+tail oval tan .565 .189 -.021 .27 .283 1.11
+tailtip oval light .426 .173 .471 .507 .235 .276
+whisker drum ink .327 1.61 .69 .004 .421 0 0 86 3 0 -.036 0 0
+whisker2 drum ink -.327 1.61 .69 .004 .421 0 0 94 3 0 -.036 0 0
+@15-tree
+trunk cone wood 0 1.32 0 .26 2.64 .095
+bough cone wood -.58 2.04 0 .122 1.68 .054 0 48
+bough2 cone wood .54 2.31 0 .132 1.57 .054 0 -49
+bough3 cone wood 0 2.39 -.58 .11 1.84 .04 -46
+bough4 cone wood 0 2.25 .53 .13 1.73 .04 45
+crown oval moss 0 3.23 0 2.13 1.79 1.86
+tuft oval leaf -.71 3.52 -.47 1.03 1.03 1.14 0 0 3 .56 .14 .39 0
+cluster oval moss -1.19 2.71 0 1.5 1.22 1.57 0 0 2 2.38 .21 0 0
+leaves oval leaf -1.56 2.747 .32 .85 .86 .94 0 0 4 .23 .153 -.22 0
+leaves2 oval leaf 1.52 2.977 .21 .94 .811 .974 0 0 4 -.18 .149 -.25 0
+leaves3 oval moss 0 2.85 -.991 1.56 1.17 1.41 0 0 2 0 -.12 2.065 0
+fruit oval brass -.923 2.567 .722 .136 .15 .14 0 0 4 -.169 .127 .017 0
+roots oval wood -.201 .11 -.12 .76 .213 .42 0 0 2 .395 0 .164 0
+@16-reptile
+body oval moss 0 .43 0 .83 .679 2.31
+belly oval leaf 0 .314 0 .811 .442 2.18
+tail cone moss 0 .31 -1.86 .281 2.12 .022 -88
+head oval moss 0 .55 1.149 .921 .676 1.014
+jaw oval leaf 0 .422 1.494 .81 .31 .896
+snout oval moss 0 .55 1.544 .843 .32 .871
+eye oval brass -.32 .714 1.298 .23 .252 .24 0 0 2 .64 0 0 0
+pupil oval ink -.361 .744 1.39 .063 .18 .088 0 0 2 .722 0 0 0
+spine cone leaf 0 .786 -.66 .091 .243 .01 0 0 11 0 0 .143 0
+scales oval leaf -.241 .68 -.646 .158 .077 .164 0 0 9 0 0 .171 0
+scales2 oval leaf .241 .68 -.646 .158 .077 .164 0 0 9 0 0 .171 0
+thigh oval moss -.448 .316 -.629 .338 .73 .308 0 -56 2 0 0 1.28 0
+thigh2 oval moss .448 .316 -.629 .338 .73 .308 0 56 2 0 0 1.28 0
+foot oval leaf -.655 .106 -.568 .34 .213 .441 0 0 2 0 0 1.28 0
+foot2 oval leaf .655 .106 -.568 .34 .213 .441 0 0 2 0 0 1.28 0
+@17-shop
+store panel light 0 1.18 0 4 2.34 2.56
+bottom panel wood 0 .12 0 4.43 .24 2.98
+pillars panel wood -1.92 1.231 1.33 .161 2.33 .16 0 0 4 1.28 0 0 0
+lintel panel wood 0 2.26 1.375 4.15 .233 .18
+screen panel ink 0 1.113 1.301 3.82 1.84 .046
+lattice panel wood -1.83 1.119 1.345 .036 1.85 .041 0 0 32 .118 0 0 0
+rail panel wood 0 .451 1.38 3.84 .063 .055 0 0 4 0 .416 0 0
+roof panel ink 0 2.731 .84 4.68 .17 2.031 24
+roof2 panel ink 0 2.731 -.84 4.68 .17 2.031 -24
+tile drum blue -2.25 2.822 .857 .052 2.055 0 114 0 31 .15 0 0 0
+beam drum wood 0 3.173 0 .137 4.711 0 0 90
+cloth panel rust -.48 1.86 1.528 .301 .621 .045 0 0 4 .319 0 0 0
+lantern oval brass -1.489 1.757 1.633 .43 .72 .43 0 0 2 2.978 0 0 0
+hanger drum ink -1.489 2.245 1.633 .061 .522 0 0 0 2 2.978 0 0 0
+@18-apartment
+floor panel wood 0 0 0 5 .18 4
+rear panel light 0 1.545 -1.91 5 3 .158
+wall panel light -2.41 1.545 0 .158 3 4
+window panel sky -.685 1.752 -1.808 2.592 1.759 .079
+pane panel ink -1.97 1.752 -1.75 .037 1.8 .046 0 0 4 .855 0 0 0
+rug panel tan .245 .108 .596 2.815 .039 1.927
+sofa panel blue -.688 .383 -1.056 2.56 .53 1.015
+back panel blue -.688 .809 -1.477 2.56 .891 .27
+cushion panel light -1.361 .823 -1.21 .558 .539 .201 -15
+desk panel wood 1.59 .933 -1.271 1.36 .093 .689
+leg panel ink 1.031 .511 -1.271 .069 .851 .611 0 0 2 1.121 0 0 0
+table drum light .26 .542 .552 .62 .09 0
+base drum ink .26 .334 .552 .198 .431 0
+lamp drum ink -1.879 .965 .18 .021 1.795 0
+foot drum brass -1.879 .141 .18 .304 .074 0
+shade cone brass -1.879 1.873 .18 .389 .46 .207
+shelf panel wood -2.11 1.49 .795 .547 .067 1.571 0 0 3 0 .422 0 0
+books panel rust -2.09 1.7 .287 .331 .341 .116 0 0 4 0 0 .137 0

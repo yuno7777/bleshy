@@ -1,0 +1,428 @@
+{
+  "MakeHuman": [
+    {
+      "blockout": {
+        "name": "measured_blockout",
+        "op": "create_primitive",
+        "parent_id": null,
+        "region": "blockout",
+        "smooth": false,
+        "spec": {
+          "depth": 4.359800338745117,
+          "height": 16.945499420166016,
+          "kind": "box",
+          "width": 9.946399688720703
+        },
+        "transform": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.02395009994506836,
+            1.0765000581741333
+          ]
+        }
+      },
+      "boundary_edges": 784,
+      "components": 154,
+      "dimensions": [
+        9.946399688720703,
+        16.945499420166016,
+        4.359800338745117
+      ],
+      "landmarks": [],
+      "material_slots": 1,
+      "max_valence": 9,
+      "mean_dihedral_radians": 0.2480379879206919,
+      "nonmanifold_edges": 0,
+      "skin_influence_histogram": null,
+      "surface_area": 456.3172123623994,
+      "triangles": 36972,
+      "uv_components": 389,
+      "uv_density": 0.03739032109220777,
+      "x_mirror_match": 1.0
+    }
+  ],
+  "RiggedFigure": [
+    {
+      "blockout": {
+        "name": "measured_blockout",
+        "op": "create_primitive",
+        "parent_id": null,
+        "region": "blockout",
+        "smooth": false,
+        "spec": {
+          "depth": 1.4499199390411377,
+          "height": 0.32589489221572876,
+          "kind": "box",
+          "width": 1.1789219379425049
+        },
+        "transform": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            -0.0320296511054039,
+            0.7249599695205688
+          ]
+        }
+      },
+      "boundary_edges": 0,
+      "components": 1,
+      "dimensions": [
+        1.1789219379425049,
+        0.32589489221572876,
+        1.4499199390411377
+      ],
+      "landmarks": [],
+      "material_slots": 1,
+      "max_valence": 10,
+      "mean_dihedral_radians": 0.669002847899416,
+      "nonmanifold_edges": 0,
+      "skin_influence_histogram": [
+        0,
+        36,
+        127,
+        117,
+        90
+      ],
+      "surface_area": 1.8322283148980172,
+      "triangles": 256,
+      "uv_components": null,
+      "uv_density": null,
+      "x_mirror_match": 1.0
+    }
+  ],
+  "ScatteringSkull": [
+    {
+      "blockout": {
+        "name": "measured_blockout",
+        "op": "create_primitive",
+        "parent_id": null,
+        "region": "blockout",
+        "smooth": false,
+        "spec": {
+          "depth": 0.3393765091896057,
+          "height": 0.25277984142303467,
+          "kind": "box",
+          "width": 0.2041601687669754
+        },
+        "transform": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "translation": [
+            0.21944674849510193,
+            0.023080796003341675,
+            0.0048906803131103516
+          ]
+        }
+      },
+      "boundary_edges": 3,
+      "components": 1,
+      "dimensions": [
+        0.2041601687669754,
+        0.25277984142303467,
+        0.3393765091896057
+      ],
+      "landmarks": [],
+      "material_slots": 1,
+      "max_valence": 17,
+      "mean_dihedral_radians": 0.07778609918753235,
+      "nonmanifold_edges": 3,
+      "skin_influence_histogram": null,
+      "surface_area": 0.2830873803137822,
+      "triangles": 188871,
+      "uv_components": 15,
+      "uv_density": 1.2412029545850745,
+      "x_mirror_match": 0.00024371377367060632
+    }
+  ],
+  "Avocado": [
+    {
+      "blockout": {
+        "name": "measured_blockout",
+        "op": "create_primitive",
+        "parent_id": null,
+        "region": "blockout",
+        "smooth": false,
+        "spec": {
+          "depth": 0.027618002146482468,
+          "height": 0.06289579719305038,
+          "kind": "box",
+          "width": 0.04256182163953781
+        },
+        "transform": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.0314001627266407,
+            4.656612873077393e-10
+          ]
+        }
+      },
+      "boundary_edges": 38,
+      "components": 2,
+      "dimensions": [
+        0.04256182163953781,
+        0.06289579719305038,
+        0.027618002146482468
+      ],
+      "landmarks": [],
+      "material_slots": 1,
+      "max_valence": 10,
+      "mean_dihedral_radians": 0.21796586690053152,
+      "nonmanifold_edges": 0,
+      "skin_influence_histogram": null,
+      "surface_area": 0.0058546437444275115,
+      "triangles": 682,
+      "uv_components": 3,
+      "uv_density": 10.510817120231506,
+      "x_mirror_match": 0.0
+    }
+  ],
+  "Lantern": [
+    {
+      "blockout": {
+        "name": "measured_blockout",
+        "op": "create_primitive",
+        "parent_id": null,
+        "region": "blockout",
+        "smooth": false,
+        "spec": {
+          "depth": 4.631419658660889,
+          "height": 25.66421890258789,
+          "kind": "box",
+          "width": 15.491198539733887
+        },
+        "transform": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "boundary_edges": 16,
+      "components": 7,
+      "dimensions": [
+        15.491198539733887,
+        25.66421890258789,
+        4.631419658660889
+      ],
+      "landmarks": [],
+      "material_slots": 1,
+      "max_valence": 7,
+      "mean_dihedral_radians": 0.4121031019961363,
+      "nonmanifold_edges": 0,
+      "skin_influence_histogram": null,
+      "surface_area": 401.94276725985975,
+      "triangles": 872,
+      "uv_components": 99,
+      "uv_density": 0.0342677543992504,
+      "x_mirror_match": 0.12280701845884323
+    },
+    {
+      "blockout": {
+        "name": "measured_blockout",
+        "op": "create_primitive",
+        "parent_id": null,
+        "region": "blockout",
+        "smooth": false,
+        "spec": {
+          "depth": 2.068169355392456,
+          "height": 5.0585618019104,
+          "kind": "box",
+          "width": 2.068164587020874
+        },
+        "transform": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "boundary_edges": 16,
+      "components": 4,
+      "dimensions": [
+        2.068164587020874,
+        5.0585618019104,
+        2.068169355392456
+      ],
+      "landmarks": [],
+      "material_slots": 1,
+      "max_valence": 20,
+      "mean_dihedral_radians": 0.2857847646960946,
+      "nonmanifold_edges": 0,
+      "skin_influence_histogram": null,
+      "surface_area": 32.127904647093686,
+      "triangles": 3274,
+      "uv_components": 42,
+      "uv_density": 0.05657377328707451,
+      "x_mirror_match": 0.969623327255249
+    },
+    {
+      "blockout": {
+        "name": "measured_blockout",
+        "op": "create_primitive",
+        "parent_id": null,
+        "region": "blockout",
+        "smooth": false,
+        "spec": {
+          "depth": 0.25841614603996277,
+          "height": 1.3047008514404297,
+          "kind": "box",
+          "width": 0.25841614603996277
+        },
+        "transform": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "boundary_edges": 16,
+      "components": 6,
+      "dimensions": [
+        0.25841614603996277,
+        1.3047008514404297,
+        0.25841614603996277
+      ],
+      "landmarks": [],
+      "material_slots": 1,
+      "max_valence": 6,
+      "mean_dihedral_radians": 0.3607811989494906,
+      "nonmanifold_edges": 0,
+      "skin_influence_histogram": null,
+      "surface_area": 0.8535375003564822,
+      "triangles": 1248,
+      "uv_components": 6,
+      "uv_density": 0.15379937453440118,
+      "x_mirror_match": 0.9841772317886353
+    }
+  ],
+  "WaterBottle": [
+    {
+      "blockout": {
+        "name": "measured_blockout",
+        "op": "create_primitive",
+        "parent_id": null,
+        "region": "blockout",
+        "smooth": false,
+        "spec": {
+          "depth": 0.1089000478386879,
+          "height": 0.2604406774044037,
+          "kind": "box",
+          "width": 0.10890001803636551
+        },
+        "transform": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "boundary_edges": 264,
+      "components": 3,
+      "dimensions": [
+        0.10890001803636551,
+        0.2604406774044037,
+        0.1089000478386879
+      ],
+      "landmarks": [],
+      "material_slots": 1,
+      "max_valence": 40,
+      "mean_dihedral_radians": 0.14118164893548002,
+      "nonmanifold_edges": 0,
+      "skin_influence_histogram": null,
+      "surface_area": 0.11768066144640275,
+      "triangles": 4510,
+      "uv_components": 5,
+      "uv_density": 2.26548697668511,
+      "x_mirror_match": 0.9404612183570862
+    }
+  ]
+}

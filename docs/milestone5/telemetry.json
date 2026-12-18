@@ -1,0 +1,1170 @@
+{
+  "baseline": [
+    {
+      "id": "01_anime_bust",
+      "valid": false,
+      "degenerate": 96,
+      "nonmanifold": 88,
+      "triangles": 36054,
+      "generation_ms": 40.253,
+      "render_ms": 34.5581,
+      "working_mib": 222.32,
+      "export_ms": 100.315
+    },
+    {
+      "id": "02_full_body_character",
+      "valid": false,
+      "degenerate": 164,
+      "nonmanifold": 146,
+      "triangles": 43476,
+      "generation_ms": 68.135,
+      "render_ms": 32.2285,
+      "working_mib": 225.133,
+      "export_ms": 164.811
+    },
+    {
+      "id": "03_advanced_helmet",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 14980,
+      "generation_ms": 138.886,
+      "render_ms": 89.574,
+      "working_mib": 223.641,
+      "export_ms": 229.926
+    },
+    {
+      "id": "04_mechanical_robot",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 15312,
+      "generation_ms": 74.031,
+      "render_ms": 67.792,
+      "working_mib": 222.418,
+      "export_ms": 137.134
+    },
+    {
+      "id": "05_sports_car",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 35408,
+      "generation_ms": 130.751,
+      "render_ms": 115.4371,
+      "working_mib": 222.77,
+      "export_ms": 165.947
+    },
+    {
+      "id": "06_architecture",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 32292,
+      "generation_ms": 558.028,
+      "render_ms": 236.30290000000002,
+      "working_mib": 228.367,
+      "export_ms": 629.161
+    },
+    {
+      "id": "07_organic_creature",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 26706,
+      "generation_ms": 492.422,
+      "render_ms": 149.5354,
+      "working_mib": 227.543,
+      "export_ms": 302.743
+    },
+    {
+      "id": "08_wristwatch",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 13480,
+      "generation_ms": 235.776,
+      "render_ms": 169.01360000000003,
+      "working_mib": 229.32,
+      "export_ms": 354.07
+    },
+    {
+      "id": "09_natural_environment",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 205172,
+      "generation_ms": 366.342,
+      "render_ms": 222.0077,
+      "working_mib": 234.148,
+      "export_ms": 465.413
+    },
+    {
+      "id": "10_cinematic_environment",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 5880,
+      "generation_ms": 150.98,
+      "render_ms": 157.4286,
+      "working_mib": 228.898,
+      "export_ms": 218.822
+    },
+    {
+      "id": "11_heldout_stylised_knight_bust",
+      "valid": false,
+      "degenerate": 164,
+      "nonmanifold": 146,
+      "triangles": 19404,
+      "generation_ms": 25.874,
+      "render_ms": 33.253699999999995,
+      "working_mib": 226.777,
+      "export_ms": 51.808
+    },
+    {
+      "id": "12_heldout_cyberpunk_courier",
+      "valid": false,
+      "degenerate": 276,
+      "nonmanifold": 242,
+      "triangles": 16072,
+      "generation_ms": 8.65,
+      "render_ms": 33.4163,
+      "working_mib": 225.332,
+      "export_ms": 46.465
+    },
+    {
+      "id": "13_heldout_ceramic_tea_set",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 3012,
+      "generation_ms": 116.82,
+      "render_ms": 103.7253,
+      "working_mib": 227.129,
+      "export_ms": 99.728
+    },
+    {
+      "id": "14_heldout_retro_camera",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 2224,
+      "generation_ms": 19.814,
+      "render_ms": 78.2385,
+      "working_mib": 225.277,
+      "export_ms": 27.731
+    },
+    {
+      "id": "15_heldout_pagoda_shrine",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 3160,
+      "generation_ms": 87.586,
+      "render_ms": 67.1861,
+      "working_mib": 226.766,
+      "export_ms": 128.91
+    },
+    {
+      "id": "16_heldout_bonsai_pine",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 9020,
+      "generation_ms": 29.39,
+      "render_ms": 40.490199999999994,
+      "working_mib": 226.957,
+      "export_ms": 30.015
+    },
+    {
+      "id": "17_heldout_armored_beetle",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 13680,
+      "generation_ms": 110.309,
+      "render_ms": 67.9288,
+      "working_mib": 226.668,
+      "export_ms": 30.918
+    },
+    {
+      "id": "18_heldout_mecha_drone",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 5852,
+      "generation_ms": 1.44,
+      "render_ms": 77.4475,
+      "working_mib": 226.059,
+      "export_ms": 13.667
+    },
+    {
+      "id": "19_heldout_alpine_cottage_rock",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 16416,
+      "generation_ms": 3.376,
+      "render_ms": 36.4032,
+      "working_mib": 225.082,
+      "export_ms": 18.331
+    },
+    {
+      "id": "20_heldout_art_deco_lobby",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 5648,
+      "generation_ms": 220.754,
+      "render_ms": 108.56580000000001,
+      "working_mib": 229.332,
+      "export_ms": 237.277
+    }
+  ],
+  "suite": [
+    {
+      "id": "01_anime_bust",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 35958,
+      "generation_ms": 33.91,
+      "render_ms": 27.676099999999998,
+      "working_mib": 223.578,
+      "export_ms": 92.955
+    },
+    {
+      "id": "02_full_body_character",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 43152,
+      "generation_ms": 91.779,
+      "render_ms": 37.3329,
+      "working_mib": 226.25,
+      "export_ms": 167.306
+    },
+    {
+      "id": "03_advanced_helmet",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 14980,
+      "generation_ms": 160.543,
+      "render_ms": 93.7769,
+      "working_mib": 223.625,
+      "export_ms": 220.797
+    },
+    {
+      "id": "04_mechanical_robot",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 15312,
+      "generation_ms": 95.719,
+      "render_ms": 58.1757,
+      "working_mib": 223.43,
+      "export_ms": 123.832
+    },
+    {
+      "id": "05_sports_car",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 35408,
+      "generation_ms": 62.845,
+      "render_ms": 43.4331,
+      "working_mib": 221.863,
+      "export_ms": 70.319
+    },
+    {
+      "id": "06_architecture",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 32292,
+      "generation_ms": 354.983,
+      "render_ms": 200.24880000000002,
+      "working_mib": 226.996,
+      "export_ms": 482.821
+    },
+    {
+      "id": "07_organic_creature",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 26706,
+      "generation_ms": 461.655,
+      "render_ms": 105.876,
+      "working_mib": 229.055,
+      "export_ms": 343.083
+    },
+    {
+      "id": "08_wristwatch",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 13480,
+      "generation_ms": 792.824,
+      "render_ms": 130.9747,
+      "working_mib": 228.332,
+      "export_ms": 370.699
+    },
+    {
+      "id": "09_natural_environment",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 205172,
+      "generation_ms": 1207.232,
+      "render_ms": 154.1777,
+      "working_mib": 232.496,
+      "export_ms": 468.863
+    },
+    {
+      "id": "10_cinematic_environment",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 5880,
+      "generation_ms": 476.341,
+      "render_ms": 85.1899,
+      "working_mib": 226.902,
+      "export_ms": 252.514
+    },
+    {
+      "id": "11_heldout_stylised_knight_bust",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 20384,
+      "generation_ms": 13.645,
+      "render_ms": 18.572499999999998,
+      "working_mib": 225.004,
+      "export_ms": 45.965
+    },
+    {
+      "id": "12_heldout_cyberpunk_courier",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 18692,
+      "generation_ms": 25.482,
+      "render_ms": 18.7433,
+      "working_mib": 224.117,
+      "export_ms": 61.15
+    },
+    {
+      "id": "13_heldout_ceramic_tea_set",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 3012,
+      "generation_ms": 383.651,
+      "render_ms": 60.5247,
+      "working_mib": 225.699,
+      "export_ms": 117.992
+    },
+    {
+      "id": "14_heldout_retro_camera",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 2224,
+      "generation_ms": 56.993,
+      "render_ms": 43.3063,
+      "working_mib": 225.418,
+      "export_ms": 42.876
+    },
+    {
+      "id": "15_heldout_pagoda_shrine",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 3160,
+      "generation_ms": 463.703,
+      "render_ms": 74.95259999999999,
+      "working_mib": 224.551,
+      "export_ms": 161.126
+    },
+    {
+      "id": "16_heldout_bonsai_pine",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 9020,
+      "generation_ms": 130.104,
+      "render_ms": 51.6729,
+      "working_mib": 223.367,
+      "export_ms": 52.001
+    },
+    {
+      "id": "17_heldout_armored_beetle",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 13680,
+      "generation_ms": 125.031,
+      "render_ms": 16.2954,
+      "working_mib": 224.664,
+      "export_ms": 35.063
+    },
+    {
+      "id": "18_heldout_mecha_drone",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 5852,
+      "generation_ms": 1.271,
+      "render_ms": 16.16,
+      "working_mib": 224.543,
+      "export_ms": 9.928
+    },
+    {
+      "id": "19_heldout_alpine_cottage_rock",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 16416,
+      "generation_ms": 2.912,
+      "render_ms": 14.638,
+      "working_mib": 223.293,
+      "export_ms": 15.053
+    },
+    {
+      "id": "20_heldout_art_deco_lobby",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 5648,
+      "generation_ms": 787.99,
+      "render_ms": 83.5843,
+      "working_mib": 228.977,
+      "export_ms": 198.438
+    },
+    {
+      "id": "21_portrait",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 41714,
+      "generation_ms": 84.513,
+      "render_ms": 28.1414,
+      "working_mib": 228.934,
+      "export_ms": 110.528
+    },
+    {
+      "id": "22_character",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 46216,
+      "generation_ms": 513.416,
+      "render_ms": 77.9117,
+      "working_mib": 232.918,
+      "export_ms": 349.84
+    },
+    {
+      "id": "23_portrait",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 33968,
+      "generation_ms": 110.853,
+      "render_ms": 21.0873,
+      "working_mib": 229.012,
+      "export_ms": 81.369
+    },
+    {
+      "id": "24_character",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 27616,
+      "generation_ms": 45.798,
+      "render_ms": 49.1029,
+      "working_mib": 228.574,
+      "export_ms": 98.103
+    },
+    {
+      "id": "25_character",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 58368,
+      "generation_ms": 138.881,
+      "render_ms": 76.8948,
+      "working_mib": 235.883,
+      "export_ms": 334.774
+    },
+    {
+      "id": "26_character",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 54004,
+      "generation_ms": 46.703,
+      "render_ms": 44.286,
+      "working_mib": 231.75,
+      "export_ms": 143.931
+    },
+    {
+      "id": "27_vehicle",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 50624,
+      "generation_ms": 178.828,
+      "render_ms": 59.0618,
+      "working_mib": 232.07,
+      "export_ms": 242.44
+    },
+    {
+      "id": "28_vehicle",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 41164,
+      "generation_ms": 55.384,
+      "render_ms": 47.054199999999994,
+      "working_mib": 229.43,
+      "export_ms": 74.087
+    },
+    {
+      "id": "29_electronics",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 15608,
+      "generation_ms": 232.763,
+      "render_ms": 124.6696,
+      "working_mib": 236.469,
+      "export_ms": 347.85
+    },
+    {
+      "id": "30_electronics",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 15808,
+      "generation_ms": 130.979,
+      "render_ms": 36.7331,
+      "working_mib": 228.621,
+      "export_ms": 67.734
+    },
+    {
+      "id": "31_architecture",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 19528,
+      "generation_ms": 113.696,
+      "render_ms": 146.55489999999998,
+      "working_mib": 230.535,
+      "export_ms": 126.142
+    },
+    {
+      "id": "32_architecture",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 12084,
+      "generation_ms": 123.299,
+      "render_ms": 50.489399999999996,
+      "working_mib": 232.066,
+      "export_ms": 151.303
+    },
+    {
+      "id": "33_vegetation",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 11936,
+      "generation_ms": 162.805,
+      "render_ms": 50.4468,
+      "working_mib": 231.234,
+      "export_ms": 139.324
+    },
+    {
+      "id": "34_vegetation",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 35630,
+      "generation_ms": 1049.712,
+      "render_ms": 130.7152,
+      "working_mib": 236.711,
+      "export_ms": 387.155
+    },
+    {
+      "id": "35_creature",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 32462,
+      "generation_ms": 1298.201,
+      "render_ms": 104.8236,
+      "working_mib": 237.867,
+      "export_ms": 332.188
+    },
+    {
+      "id": "36_creature",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 28896,
+      "generation_ms": 364.462,
+      "render_ms": 76.579,
+      "working_mib": 234.41,
+      "export_ms": 183.874
+    },
+    {
+      "id": "37_furniture",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 8256,
+      "generation_ms": 297.063,
+      "render_ms": 75.7577,
+      "working_mib": 230.762,
+      "export_ms": 119.371
+    },
+    {
+      "id": "38_furniture",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 7468,
+      "generation_ms": 67.293,
+      "render_ms": 53.8561,
+      "working_mib": 228.781,
+      "export_ms": 60.25
+    },
+    {
+      "id": "39_furniture",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 14264,
+      "generation_ms": 105.975,
+      "render_ms": 49.2288,
+      "working_mib": 228.586,
+      "export_ms": 60.441
+    },
+    {
+      "id": "40_furniture",
+      "valid": true,
+      "degenerate": 0,
+      "nonmanifold": 0,
+      "triangles": 20224,
+      "generation_ms": 515.186,
+      "render_ms": 112.59280000000001,
+      "working_mib": 234.246,
+      "export_ms": 308.681
+    }
+  ],
+  "characters": [
+    {
+      "study": "01-jacket",
+      "elapsed_ms": 1966,
+      "sampled_peak_bytes": 174710784,
+      "triangles": 34202
+    },
+    {
+      "study": "02-hood",
+      "elapsed_ms": 881,
+      "sampled_peak_bytes": 175546368,
+      "triangles": 35106
+    },
+    {
+      "study": "03-scholar",
+      "elapsed_ms": 927,
+      "sampled_peak_bytes": 174399488,
+      "triangles": 35774
+    },
+    {
+      "study": "04-coat",
+      "elapsed_ms": 903,
+      "sampled_peak_bytes": 174641152,
+      "triangles": 34910
+    },
+    {
+      "study": "05-athlete",
+      "elapsed_ms": 893,
+      "sampled_peak_bytes": 175120384,
+      "triangles": 34250
+    },
+    {
+      "study": "06-adventurer",
+      "elapsed_ms": 866,
+      "sampled_peak_bytes": 175591424,
+      "triangles": 34838
+    },
+    {
+      "study": "07-cyber",
+      "elapsed_ms": 874,
+      "sampled_peak_bytes": 175648768,
+      "triangles": 37610
+    },
+    {
+      "study": "08-casual",
+      "elapsed_ms": 899,
+      "sampled_peak_bytes": 175050752,
+      "triangles": 34202
+    },
+    {
+      "study": "09-bust",
+      "elapsed_ms": 939,
+      "sampled_peak_bytes": 173416448,
+      "triangles": 29042
+    },
+    {
+      "study": "10-eyewear",
+      "elapsed_ms": 960,
+      "sampled_peak_bytes": 173309952,
+      "triangles": 30686
+    }
+  ],
+  "native": [
+    {
+      "spec": {
+        "name": "01-jacket",
+        "stylization": 0.56,
+        "hair_length": 0.176,
+        "hair": "#211822",
+        "coat": "#56342B",
+        "outfit": {
+          "belt": false,
+          "hood": false,
+          "cargo": false,
+          "cyber": false,
+          "build": 0.6499999761581421,
+          "stride": 0.0,
+          "hem": 0.0
+        }
+      },
+      "triangles": 23924,
+      "stdio_ms": 36.58,
+      "mode": "native"
+    },
+    {
+      "spec": {
+        "name": "02-hood",
+        "stylization": 0.65,
+        "hair_length": 0.21920000457763672,
+        "hair": "#231D36",
+        "coat": "#CB582E",
+        "outfit": {
+          "belt": false,
+          "hood": true,
+          "cargo": true,
+          "cyber": false,
+          "build": -0.75,
+          "stride": 0.0,
+          "hem": 0.0
+        }
+      },
+      "triangles": 24828,
+      "stdio_ms": 28.4,
+      "mode": "native"
+    },
+    {
+      "spec": {
+        "name": "03-scholar",
+        "stylization": 0.42,
+        "hair_length": 0.10880000007152557,
+        "hair": "#ADA49B",
+        "coat": "#26364A",
+        "outfit": {
+          "belt": false,
+          "hood": false,
+          "cargo": false,
+          "cyber": false,
+          "build": 0.800000011920929,
+          "stride": 0.0,
+          "hem": 0.11
+        }
+      },
+      "triangles": 23852,
+      "stdio_ms": 43.49,
+      "mode": "native"
+    },
+    {
+      "spec": {
+        "name": "04-coat",
+        "stylization": 1.0,
+        "hair_length": 0.23839999771118164,
+        "hair": "#E6B885",
+        "coat": "#802339",
+        "outfit": {
+          "belt": true,
+          "hood": false,
+          "cargo": false,
+          "cyber": false,
+          "build": -0.9399999976158142,
+          "stride": 0.0,
+          "hem": 0.32
+        }
+      },
+      "triangles": 24632,
+      "stdio_ms": 29.77,
+      "mode": "native"
+    },
+    {
+      "spec": {
+        "name": "05-athlete",
+        "stylization": 0.42,
+        "hair_length": 0.104,
+        "hair": "#282237",
+        "coat": "#C2432C",
+        "outfit": {
+          "belt": false,
+          "hood": false,
+          "cargo": false,
+          "cyber": false,
+          "build": 1.0,
+          "stride": 0.85,
+          "hem": 0.0
+        }
+      },
+      "triangles": 23972,
+      "stdio_ms": 28.05,
+      "mode": "native"
+    },
+    {
+      "spec": {
+        "name": "06-adventurer",
+        "stylization": 0.42,
+        "hair_length": 0.16160000228881835,
+        "hair": "#8D432E",
+        "coat": "#31674E",
+        "outfit": {
+          "belt": true,
+          "hood": false,
+          "cargo": true,
+          "cyber": false,
+          "build": 0.18000000715255737,
+          "stride": 0.22,
+          "hem": 0.14
+        }
+      },
+      "triangles": 24536,
+      "stdio_ms": 40.01,
+      "mode": "native"
+    },
+    {
+      "spec": {
+        "name": "07-cyber",
+        "stylization": 0.42,
+        "hair_length": 0.16160000228881835,
+        "hair": "#7E39BA",
+        "coat": "#145C7B",
+        "outfit": {
+          "belt": true,
+          "hood": false,
+          "cargo": true,
+          "cyber": true,
+          "build": -0.1599999964237213,
+          "stride": 0.38,
+          "hem": 0.0
+        }
+      },
+      "triangles": 25688,
+      "stdio_ms": 28.47,
+      "mode": "native"
+    },
+    {
+      "spec": {
+        "name": "08-casual",
+        "stylization": 0.42,
+        "hair_length": 0.18560000228881834,
+        "hair": "#442528",
+        "coat": "#C9A479",
+        "outfit": {
+          "belt": false,
+          "hood": false,
+          "cargo": false,
+          "cyber": false,
+          "build": -0.3499999940395355,
+          "stride": 0.32,
+          "hem": 0.0
+        }
+      },
+      "triangles": 23924,
+      "stdio_ms": 41.72,
+      "mode": "native"
+    }
+  ],
+  "objects": [
+    {
+      "name": "09-robot",
+      "mode": "native",
+      "triangles": 10096,
+      "valid": true,
+      "build_validate_stdio_ms": 54.61
+    },
+    {
+      "name": "10-watch",
+      "mode": "native",
+      "triangles": 4792,
+      "valid": true,
+      "build_validate_stdio_ms": 98.12
+    },
+    {
+      "name": "11-motorcycle",
+      "mode": "native",
+      "triangles": 10332,
+      "valid": true,
+      "build_validate_stdio_ms": 32.07
+    },
+    {
+      "name": "12-camera",
+      "mode": "native",
+      "triangles": 15416,
+      "valid": true,
+      "build_validate_stdio_ms": 73.91
+    },
+    {
+      "name": "13-winged",
+      "mode": "native",
+      "triangles": 19008,
+      "valid": true,
+      "build_validate_stdio_ms": 50.16
+    },
+    {
+      "name": "14-cat",
+      "mode": "native",
+      "triangles": 13824,
+      "valid": true,
+      "build_validate_stdio_ms": 47.86
+    },
+    {
+      "name": "15-tree",
+      "mode": "native",
+      "triangles": 14208,
+      "valid": true,
+      "build_validate_stdio_ms": 38.43
+    },
+    {
+      "name": "16-reptile",
+      "mode": "native",
+      "triangles": 22992,
+      "valid": true,
+      "build_validate_stdio_ms": 71.9
+    },
+    {
+      "name": "17-shop",
+      "mode": "native",
+      "triangles": 14776,
+      "valid": true,
+      "build_validate_stdio_ms": 116.39
+    },
+    {
+      "name": "18-apartment",
+      "mode": "native",
+      "triangles": 10792,
+      "valid": true,
+      "build_validate_stdio_ms": 61.04
+    },
+    {
+      "name": "19-chair",
+      "mode": "native",
+      "triangles": 6840,
+      "valid": true,
+      "build_validate_stdio_ms": 26.96
+    },
+    {
+      "name": "20-radio",
+      "mode": "native",
+      "triangles": 5800,
+      "valid": true,
+      "build_validate_stdio_ms": 49.85
+    }
+  ],
+  "cpu": {
+    "studies/04-coat/portrait.glb-256": [
+      {
+        "render_ms": 24.810100000000002,
+        "wall_ms": 118.574
+      },
+      {
+        "render_ms": 29.6036,
+        "wall_ms": 105.553
+      },
+      {
+        "render_ms": 29.9778,
+        "wall_ms": 111.516
+      },
+      {
+        "render_ms": 41.5063,
+        "wall_ms": 127.635
+      },
+      {
+        "render_ms": 21.0353,
+        "wall_ms": 97.552
+      },
+      {
+        "render_ms": 23.235,
+        "wall_ms": 102.99
+      },
+      {
+        "render_ms": 29.669,
+        "wall_ms": 105.5
+      },
+      {
+        "render_ms": 20.9547,
+        "wall_ms": 95.765
+      },
+      {
+        "render_ms": 27.9967,
+        "wall_ms": 110.7
+      },
+      {
+        "render_ms": 19.6498,
+        "wall_ms": 100.463
+      },
+      {
+        "render_ms": 23.9999,
+        "wall_ms": 112.095
+      }
+    ],
+    "studies/04-coat/portrait.glb-512": [
+      {
+        "render_ms": 49.4238,
+        "wall_ms": 147.551
+      },
+      {
+        "render_ms": 26.521900000000002,
+        "wall_ms": 117.751
+      },
+      {
+        "render_ms": 46.8745,
+        "wall_ms": 125.101
+      },
+      {
+        "render_ms": 39.464600000000004,
+        "wall_ms": 131.006
+      },
+      {
+        "render_ms": 36.6668,
+        "wall_ms": 132.06
+      },
+      {
+        "render_ms": 40.391000000000005,
+        "wall_ms": 124.715
+      },
+      {
+        "render_ms": 26.0758,
+        "wall_ms": 117.571
+      },
+      {
+        "render_ms": 23.222099999999998,
+        "wall_ms": 112.304
+      },
+      {
+        "render_ms": 49.303399999999996,
+        "wall_ms": 137.681
+      },
+      {
+        "render_ms": 28.2494,
+        "wall_ms": 124.39
+      },
+      {
+        "render_ms": 39.418,
+        "wall_ms": 130.238
+      }
+    ],
+    "objects/10-watch/asset.glb-256": [
+      {
+        "render_ms": 4.7725,
+        "wall_ms": 102.717
+      },
+      {
+        "render_ms": 6.7922,
+        "wall_ms": 104.035
+      },
+      {
+        "render_ms": 11.6647,
+        "wall_ms": 101.347
+      },
+      {
+        "render_ms": 5.8138,
+        "wall_ms": 84.502
+      },
+      {
+        "render_ms": 16.6781,
+        "wall_ms": 117.499
+      },
+      {
+        "render_ms": 7.9407000000000005,
+        "wall_ms": 80.171
+      },
+      {
+        "render_ms": 10.2027,
+        "wall_ms": 110.137
+      },
+      {
+        "render_ms": 13.5526,
+        "wall_ms": 100.653
+      },
+      {
+        "render_ms": 10.355,
+        "wall_ms": 81.502
+      },
+      {
+        "render_ms": 16.9,
+        "wall_ms": 95.438
+      },
+      {
+        "render_ms": 7.5887,
+        "wall_ms": 101.594
+      }
+    ],
+    "objects/10-watch/asset.glb-512": [
+      {
+        "render_ms": 10.941899999999999,
+        "wall_ms": 90.583
+      },
+      {
+        "render_ms": 8.3412,
+        "wall_ms": 82.607
+      },
+      {
+        "render_ms": 12.2578,
+        "wall_ms": 94.066
+      },
+      {
+        "render_ms": 8.6287,
+        "wall_ms": 84.211
+      },
+      {
+        "render_ms": 23.4948,
+        "wall_ms": 119.736
+      },
+      {
+        "render_ms": 9.407300000000001,
+        "wall_ms": 82.861
+      },
+      {
+        "render_ms": 8.290000000000001,
+        "wall_ms": 79.086
+      },
+      {
+        "render_ms": 8.8606,
+        "wall_ms": 91.609
+      },
+      {
+        "render_ms": 8.6149,
+        "wall_ms": 81.179
+      },
+      {
+        "render_ms": 17.346500000000002,
+        "wall_ms": 102.233
+      },
+      {
+        "render_ms": 22.220899999999997,
+        "wall_ms": 107.088
+      }
+    ]
+  }
+}

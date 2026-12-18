@@ -5,6 +5,12 @@
   No Blender, no Python, no C/C++ build dependencies, no cloud lock-in.
 </p>
 
+## Milestone V preview
+
+The Windows release run passed mesh checks on 20 of 20 original scenes, up from 16 of 20 at 7f540e8. Reported degenerate triangles dropped from 700 to zero. Twenty additional assembly studies also passed. These checks exclude collisions and artistic quality.
+
+Try `character Guide hoodie` through the DSL. For a locally generated MakeHuman-derived head, follow the [portrait instructions](docs/milestone5/CHARACTER_GENERATION.md) and use `character Guide jacket portrait`. [Command options](docs/milestone5/HUMAN_GENERATION.md) · [Release checks](docs/milestone5/RELEASE_READINESS.md) · [Limitations](docs/milestone5/KNOWN_LIMITATIONS.md)
+
 <table align="center">
   <tr>
     <td align="center" width="25%"><h3>3.4 ms</h3>GPU 1080p PBR (100k tris)<br><sub>7.45 ms pure-Rust CPU @ 512Â² (no GPU)</sub></td>

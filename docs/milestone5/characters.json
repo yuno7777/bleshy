@@ -1,0 +1,12 @@
+[
+["01-jacket","--full --build 0.65 --stylize 0.56 --length 0.75 --coat #56342B --hair #211822 --trousers #35455A"],
+["02-hood","--full --build=-0.75 --stylize 0.65 --hood --cargo --length 1.2 --coat #CB582E --hair #231D36 --trousers #2F4145"],
+["03-scholar","--full --build 0.8 --length 0.05 --coat #26364A --hair #ADA49B --glasses --hem 0.11"],
+["04-coat","--full --stylize 1 --length 1.4 --build=-0.94 --coat #802339 --hair #E6B885 --belt --hem 0.32"],
+["05-athlete","--full --build 1 --length 0 --stride 0.85 --coat #C2432C --hair #282237 --trousers #243559"],
+["06-adventurer","--full --stride 0.22 --build 0.18 --belt --cargo --hem 0.14 --coat #31674E --hair #8D432E --trousers #4E352E"],
+["07-cyber","--full --build=-0.16 --cyber --cargo --belt --coat #145C7B --hair #7E39BA --glasses --stride 0.38"],
+["08-casual","--full --build=-0.35 --coat #C9A479 --hair #442528 --trousers #314567 --length 0.85 --stride 0.32"],
+["09-bust","--length 0.4 --build=-0.65"],
+["10-eyewear","--build 0.8 --glasses --length 0.1 --hair #ADA49B --coat #39223B"]
+]
