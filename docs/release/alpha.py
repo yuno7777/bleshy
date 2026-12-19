@@ -1,8 +1,7 @@
 """Build the Alpha ZIP from the remapped Windows binaries, then test extraction."""
 
+import argparse
 import hashlib
-import json
-import os
 import struct
 import subprocess
 import sys
@@ -10,12 +9,14 @@ import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from first_run import verify
 from portable import check_paths, portable_copy
 
-sys.path.insert(0, "docs/milestone6")
-from reference_trial import session
-
-out = Path("out/release")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--desktop", action="store_true")
+parser.add_argument("--out-dir", type=Path, default=Path("out/release"))
+args = parser.parse_args()
+out = args.out_dir
 out.mkdir(parents=True, exist_ok=True)
 dist = Path("out/distribution/release")
 zip_path = out / "Bleshy-v0.1.0-alpha-windows-x64.zip"
@@ -48,42 +49,7 @@ with tempfile.TemporaryDirectory(prefix="Bleshy Alpha ") as tmp:
     with ZipFile(zip_path) as archive:
         assert set(archive.namelist()) == set(files) and archive.testzip() is None
         archive.extractall(folder)
-    subprocess.run(
-        [folder / "bleshy-cli.exe", "batch", "example.json"],
-        cwd=folder,
-        check=True,
-        stdout=subprocess.DEVNULL,
-        timeout=30,
-    )
-    assert (folder / "radio.glb").is_file() and (folder / "radio.bscene.json").is_file()
-    with session(str(folder / "bleshy-cli.exe")) as call:
-        obj = call("generate", intent="radio", quality="draft")
-        call("set_generation_profile", object_id=obj["root_id"], quality="high")
-        call("export_asset", path=str(out / "smoke.glb"))
-    studio = folder / "Bleshy.exe"
-    req = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
-    reply = subprocess.check_output(
-        [studio, "--mcp"], input=json.dumps(req) + "\n", text=True, timeout=30
-    )
-    assert any(t["name"] == "bleshy_exec" for t in json.loads(reply)["result"]["tools"])
-    if "--desktop" in sys.argv:
-        env = dict(
-            os.environ,
-            LOCALAPPDATA=str(root / "Profile"),
-            BLESHY_BRIEF="electronics workshop",
-            BLESHY_STUDIO_SCREENSHOT=str((out / "launch.png").resolve()),
-        )
-        subprocess.run(
-            [studio],
-            env=env,
-            cwd=folder,
-            timeout=60,
-            check=True,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        assert (out / "launch.png").is_file() and list(
-            (root / "Profile").rglob("ready")
-        )
+    verify(folder, out / "launch.png" if args.desktop else None)
 digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
 (out / "SHA256SUMS.txt").write_bytes(f"{digest}  {zip_path.name}\n".encode())
 print(digest, zip_path.stat().st_size)

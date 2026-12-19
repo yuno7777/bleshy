@@ -39,6 +39,20 @@ jobs:
           python3 docs/release/links.py
       - run: cargo test --workspace --locked --exclude bleshy-render
       - run: cargo test --locked -p bleshy-render --lib
+      - if: runner.os == 'Windows'
+        run: python docs/release/test_first_run.py
+      - name: Verify Windows first run outside the checkout
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: |
+          cargo build --locked -p bleshy-cli -p bleshy-desktop
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $install = Join-Path $env:RUNNER_TEMP 'Bleshy portable'
+          New-Item -ItemType Directory -Path $install
+          Copy-Item target/debug/bleshy.exe "$install/bleshy-cli.exe"
+          Copy-Item target/debug/bleshy-desktop.exe "$install/Bleshy.exe"
+          Copy-Item examples/alpha.json "$install/example.json"
+          python docs/release/first_run.py "$install"
       - if: runner.os == 'Linux'
         run: cargo build --workspace --release --locked
 
