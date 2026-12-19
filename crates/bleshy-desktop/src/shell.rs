@@ -369,8 +369,24 @@ impl Studio {
                 .default_size(283.)
                 .size_range(230.0..=390.)
                 .resizable(true)
-                .frame(Frame::NONE.fill(sheet).inner_margin(13))
+                .frame(
+                    Frame::NONE
+                        .fill(if self.page == 4 {
+                            if self.light {
+                                C::from_rgb(228, 232, 239)
+                            } else {
+                                RAIL
+                            }
+                        } else {
+                            sheet
+                        })
+                        .inner_margin(13),
+                )
                 .show(ui, |ui| {
+                    if self.page == 4 {
+                        self.chat_pane(ui);
+                        return;
+                    }
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.set_min_width((ui.available_width() - 5.).max(180.));
                         if !self.status.is_empty() {

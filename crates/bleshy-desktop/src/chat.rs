@@ -1,5 +1,6 @@
 //! Local conversation history and strictly scoped, review-only scene suggestions.
-use crate::{Action, Result, Studio, Ui, egui, fs, json, primary};
+use crate::{Action, Result, Studio, Ui, egui, fs, json};
+use egui::{Align, Color32, Frame, Layout, RichText, vec2};
 use serde::{Deserialize, Serialize};
 use std::{
     io::Write,
@@ -335,48 +336,167 @@ impl Studio {
     }
 
     pub fn chat_pane(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(self.chat.prefs.provider.label());
-            if ui.small_button("Settings").clicked() {
-                self.page = 10;
-            }
-        });
-        ui.separator();
-        let selected = self.rev.as_ref().and_then(|r| r.parts.get(self.selected));
-        if let Some(p) = selected {
-            ui.small(format!("Selected  /  {}", p.name));
-        }
-        if self.chat.messages.is_empty() {
-            ui.add_space(10.);
-            ui.heading("What should change?");
-            ui.label("Ask for a design idea or try a new finish on the selected part.");
-            if ui.button("Suggest a brushed brass finish").clicked() {
-                self.chat.question = "Give the selected part a brushed brass finish.".into();
-            }
+        let surface = if self.light {
+            Color32::WHITE
         } else {
-            egui::ScrollArea::vertical()
-                .id_salt("chat_log")
-                .max_height(320.)
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    for [role, msg] in &self.chat.messages {
-                        let user = role == "user";
-                        let fill = if user {
-                            ui.visuals().faint_bg_color
-                        } else {
-                            ui.visuals().panel_fill
-                        };
-                        egui::Frame::NONE
-                            .fill(fill)
-                            .corner_radius(8)
-                            .inner_margin(9)
-                            .show(ui, |ui| {
-                                ui.strong(if user { "You" } else { "Assistant" });
-                                ui.label(msg);
-                            });
-                    }
-                });
+            Color32::from_rgb(33, 33, 39)
+        };
+        let accent = if self.light {
+            Color32::from_rgb(38, 49, 64)
+        } else {
+            Color32::from_rgb(60, 70, 86)
+        };
+        ui.spacing_mut().item_spacing = vec2(6., 10.);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Chat").size(18.).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        self.task.is_none(),
+                        egui::Button::new(self.chat.prefs.provider.label()).frame(false),
+                    )
+                    .on_hover_text("Provider settings")
+                    .clicked()
+                {
+                    self.page = 10;
+                }
+            });
+        });
+        let custom = self.chat.prefs.provider == Provider::Custom;
+        if !custom && let Some(part) = self.rev.as_ref().and_then(|r| r.parts.get(self.selected)) {
+            ui.add(egui::Label::new(RichText::new(format!("Selected  /  {}",part.name)).weak()).truncate()).on_hover_text("Sends recent chat, scene title, selected name and part count. Saves history locally.");
         }
+        ui.separator();
+        let ready = self.task.is_none() && self.proposal.is_none();
+        let sending = self.chat.sending;
+        let mut submit = false;
+        let mut cancel = false;
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            let width = ui.available_width();
+            ui.allocate_ui_with_layout(
+                vec2(width, 44.),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    Frame::NONE
+                        .fill(surface)
+                        .corner_radius(22)
+                        .inner_margin(6)
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.;
+                            ui.add_space(6.);
+                            let input_width = (ui.available_width() - 36.).max(50.);
+                            let field = ui.add_enabled(
+                                ready,
+                                egui::TextEdit::singleline(&mut self.chat.question)
+                                    .frame(Frame::NONE)
+                                    .desired_width(input_width)
+                                    .hint_text("Message")
+                                    .char_limit(2000),
+                            );
+                            submit =
+                                field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            let enabled = sending || ready && !self.chat.question.trim().is_empty();
+                            let (rect, button) =
+                                ui.allocate_exact_size(vec2(32., 32.), egui::Sense::click());
+                            let center = rect.center();
+                            let fill = if enabled {
+                                accent
+                            } else {
+                                accent.gamma_multiply(0.55)
+                            };
+                            let paint = ui.painter();
+                            paint.circle_filled(
+                                center,
+                                if enabled && button.hovered() {
+                                    16.
+                                } else {
+                                    15.
+                                },
+                                fill,
+                            );
+                            if sending {
+                                paint.rect_filled(
+                                    egui::Rect::from_center_size(center, vec2(10., 10.)),
+                                    2,
+                                    Color32::WHITE,
+                                );
+                                cancel = button.clicked();
+                                button.on_hover_text("Stop response");
+                            } else {
+                                let stroke = egui::Stroke::new(1.7, Color32::WHITE);
+                                for (x, y) in [(0., 6.), (-5., -1.), (5., -1.)] {
+                                    paint.line_segment(
+                                        [center - vec2(0., 6.), center + vec2(x, y)],
+                                        stroke,
+                                    );
+                                }
+                                submit |= enabled && button.clicked();
+                                button.on_hover_text("Send message (Enter)");
+                            }
+                        });
+                },
+            );
+            ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Min), |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("chat_log")
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        ui.add_space(4.);
+                        if self.chat.messages.is_empty() && !sending {
+                            ui.add_space(ui.available_height().min(420.) * 0.2);
+                            ui.vertical_centered(|ui| {
+                                ui.image((self.brand.id(), vec2(42., 42.)));
+                                ui.heading("What should change?");
+                                if !custom
+                                    && self.rev.is_some()
+                                    && ui
+                                        .add_enabled(
+                                            ready,
+                                            egui::Button::new("Try a brushed brass finish")
+                                                .corner_radius(12),
+                                        )
+                                        .clicked()
+                                {
+                                    self.chat.question =
+                                        "Give the selected part a brushed brass finish.".into();
+                                }
+                                ui.small(if custom {
+                                    "Sends recent chat to your endpoint."
+                                } else {
+                                    "Shares recent chat and scene details."
+                                });
+                            });
+                        }
+                        for [role, text] in &self.chat.messages {
+                            bubble(ui, role == "user", text, surface, accent);
+                        }
+                        if sending {
+                            bubble(ui, true, &self.chat.question, surface, accent);
+                            ui.vertical_centered(|ui| {
+                                ui.spinner();
+                                ui.small("Thinking...");
+                            });
+                        } else {
+                            if !self.status.is_empty() {
+                                ui.label(&self.status);
+                            }
+                            ui.add_enabled_ui(ready, |ui| self.chat_actions(ui));
+                        }
+                    });
+            });
+        });
+        if cancel {
+            self.task = None;
+            self.chat.sending = false;
+            self.status = "Cancelled".into();
+        } else if submit && ready && !self.chat.question.trim().is_empty() {
+            self.send_chat();
+        }
+    }
+
+    fn chat_actions(&mut self, ui: &mut Ui) {
+        let selected = self.rev.as_ref().and_then(|r| r.parts.get(self.selected));
         if let Some((id, f)) = &self.chat.suggestion {
             ui.small("Replaces textures with an opaque, non-emissive finish.");
             if selected.is_some_and(|p| p.id == *id) {
@@ -394,25 +514,43 @@ impl Studio {
             self.prompt = msg.clone();
             self.page = 0;
         }
-        ui.add_space(6.);
-        ui.add(
-            egui::TextEdit::multiline(&mut self.chat.question)
-                .desired_rows(3)
-                .hint_text("Ask about this scene…")
-                .char_limit(2000),
-        );
-        if self.chat.prefs.provider == Provider::Custom {
-            ui.small("Sends recent chat to the configured endpoint.");
-        } else {
-            ui.small("Sends recent chat, scene title, selected name and part count. History is saved locally.");
-        }
-        if self.chat.sending {
-            ui.label("Waiting for a reply...");
-        } else if primary(ui, "Send message") && !self.chat.question.trim().is_empty() {
-            self.send_chat();
-        }
     }
 }
+
+fn bubble(ui: &mut Ui, user: bool, text: &str, surface: Color32, accent: Color32) {
+    let width = ui.available_width() * 0.88;
+    let layout = if user {
+        Layout::right_to_left(Align::Min)
+    } else {
+        Layout::left_to_right(Align::Min)
+    };
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 0.), layout, |ui| {
+        let mut radius = egui::CornerRadius::same(12);
+        if user {
+            radius.se = 3;
+        } else {
+            radius.nw = 3;
+        }
+        Frame::NONE
+            .fill(if user { accent } else { surface })
+            .corner_radius(radius)
+            .inner_margin(egui::Margin::symmetric(11, 9))
+            .show(ui, |ui| {
+                ui.set_max_width(width - 22.);
+                let color = if user {
+                    Color32::WHITE
+                } else {
+                    ui.visuals().text_color()
+                };
+                ui.add(
+                    egui::Label::new(RichText::new(text).color(color))
+                        .wrap()
+                        .halign(Align::Min),
+                );
+            });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

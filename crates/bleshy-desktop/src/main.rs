@@ -721,7 +721,6 @@ impl Studio {
                         .map_or_else(String::new, |p| p.display().to_string());
                 }
             }
-            4 => self.chat_pane(ui),
             5 => {
                 ui.label("Local model files");
                 if ui.button("Choose model directory?").clicked()

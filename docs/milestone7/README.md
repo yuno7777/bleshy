@@ -14,7 +14,7 @@ Open **bleshy-desktop.exe**. The graphical application owns its hidden workers. 
 
 ## Scene chat (experimental)
 
-Choose **Settings > AI provider**. Native generation remains offline. See the [provider settings](ai-provider.png) and [chat panel](scene-chat.png).
+Choose **Settings > AI provider**. Native generation remains offline. See the [provider settings](ai-provider.png) and [chat panel with sample messages](scene-chat.png). Press Enter or use the arrow to send. The stop button cancels a pending response.
 
 - **Codex** uses the installed Codex CLI and its ChatGPT sign-in. Run `codex login` separately, then choose **Check sign-in**. Leave Model blank for the CLI default. Tested with CLI 0.179.0 on Windows x64. Studio checks the login and runs a temporary read-only turn with user configuration, shell tools, hooks and subagents disabled. Usage counts against your account.
 - **OpenAI API** uses a separately billed API key and a Chat Completions model ID. The masked key is session-only. Forget it in Settings or switch providers. Studio saves the provider choice and model ID. There is no automatic billing fallback.
