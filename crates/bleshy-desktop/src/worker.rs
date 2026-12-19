@@ -174,6 +174,8 @@ fn run(dir: &Path, job: Request) -> Result<Reply> {
                                 | "generate_asset"
                                 | "set_generation_profile"
                                 | "generation_profiles"
+                                | "generate_variants"
+                                | "inspect_regions"
                                 | "refine_scene"
                         )
                     ) {

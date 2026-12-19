@@ -681,7 +681,7 @@ impl Builder<'_> {
         }
         if back {
             self.panel("crest", [0., 1.015, -0.34], [w, 0.078, 0.068], frame)?;
-            let count = seats * 5;
+            let count = seats * (3 + self.seed as usize % 5);
             for i in 0..count {
                 let x = (i as f32 + 0.5) / count as f32 - 0.5;
                 self.span(
@@ -697,6 +697,13 @@ impl Builder<'_> {
     }
     fn audio(&mut self, radio: bool, c: &str) -> BleshyResult<()> {
         let w = if radio { 1.6 } else { 1.08 };
+        if radio && !self.seed.is_multiple_of(3) {
+            let h = 1.22 + 0.06 * (self.seed % 3) as f32;
+            for x in [-0.49, 0.49] {
+                self.span("bracket", [x, 1.04, 0.], [x, h, 0.], 0.034, STEEL)?;
+            }
+            self.span("grip", [-0.52, h, 0.], [0.52, h, 0.], 0.048, INK)?;
+        }
         self.panel("shell", [0., 0.57, 0.], [w, 1., 0.55], c)?;
         if self.plan.current >= Quality::High {
             for sign in [-1., 1.] {
@@ -1312,4 +1319,92 @@ impl Builder<'_> {
         )?;
         self.oval("tip", [0.44, 0.64, -0.33], [0.11, 0.15, 0.12], PALE)
     }
+}
+
+pub(crate) fn variants(
+    scene: &Scene,
+    b: &ResourceBudgets,
+    version: u8,
+    source: &str,
+    count: u8,
+    mut req: Request,
+) -> BleshyResult<(Scene, serde_json::Value, usize)> {
+    if version != 1
+        || !(1..=8).contains(&count)
+        || source.trim().is_empty()
+        || source.len() > 180
+        || req.portrait_path.is_some()
+        || req.head_fit.is_some()
+        || req.route == Some(Route::Parametric)
+    {
+        return Err(invalid(
+            "Expected v1, provenance, 1 to 8 variants and native inputs",
+        ));
+    }
+    let q = req
+        .quality
+        .or(scene.scene_quality)
+        .or(scene.project_quality)
+        .unwrap_or_default();
+    let cap = q.limits();
+    let start = std::time::Instant::now();
+    let bytes = crate::scene_approx_memory_bytes(scene);
+    let mut next = scene.clone();
+    let seed = req.seed.unwrap_or(42);
+    let name = req.name.take().unwrap_or_else(|| "Variant".into());
+    let mut total = 0;
+    let mut parts = 0;
+    let mut rows = Vec::new();
+    let mut left = 0.;
+    for i in 0..count {
+        req.seed = Some(seed.wrapping_add(u32::from(i)));
+        req.name = Some(format!("{name}-{}", i + 1));
+        let (id, n, t, family, route) = build(&mut next, &req, b)?;
+        parts += n;
+        total += t;
+        if route != "native"
+            || total
+                > req
+                    .max_triangles
+                    .unwrap_or(cap.triangles)
+                    .min(cap.triangles)
+                    .min(b.max_triangles)
+            || parts > req.max_parts.unwrap_or(cap.parts).min(cap.parts)
+            || crate::scene_approx_memory_bytes(&next).saturating_sub(bytes)
+                > req
+                    .max_memory_bytes
+                    .unwrap_or(cap.memory_bytes)
+                    .min(cap.memory_bytes)
+            || start.elapsed().as_millis()
+                > u128::from(req.max_time_ms.unwrap_or(cap.time_ms).min(cap.time_ms))
+        {
+            return Err(invalid("Collection exceeds native profile budget"));
+        }
+        next.update_world_transforms();
+        let mut bounds = bleshy_math::Aabb::EMPTY;
+        let mut pending = vec![id];
+        while let Some(k) = pending.pop() {
+            let o = &next.objects[&k];
+            pending.extend(o.children.iter().copied());
+            if let Some(m) = o.mesh {
+                bounds = bounds.union(&next.meshes[&m].render.aabb().transformed(o.world_matrix));
+            }
+        }
+        let mut tf = next.objects[&id].local_transform;
+        if i > 0 {
+            tf.translation.x = left - bounds.min.x;
+        }
+        left = bounds.max.x + tf.translation.x + 0.32;
+        next.set_transform(id, tf)?;
+        let meta = &mut next.objects.get_mut(&id).unwrap().metadata;
+        meta.insert("recipe_source".into(), source.into());
+        meta.insert("quality".into(), format!("{q:?}").to_lowercase());
+        meta.insert("route".into(), route.into());
+        rows.push(serde_json::json!({"root_id":id,"family":family,"seed":req.seed,"parts":n,"triangles":t}));
+    }
+    Ok((
+        next,
+        serde_json::json!({"variants":rows,"quality":q,"total_triangles":total}),
+        total,
+    ))
 }

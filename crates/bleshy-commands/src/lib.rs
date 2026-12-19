@@ -115,6 +115,17 @@ pub enum Command {
         object_id: Option<ObjectId>,
         quality: bleshy_core::GenerationProfile,
     },
+    GenerateVariants {
+        version: u8,
+        source: String,
+        count: u8,
+        request: Box<generation::Request>,
+        #[serde(default)]
+        validate_only: bool,
+    },
+    ExportRecipe {
+        object_id: ObjectId,
+    },
     #[serde(alias = "generate")]
     GenerateAsset {
         #[serde(flatten)]
@@ -937,6 +948,59 @@ impl CommandEngine {
                     .record_snapshot("set_generation_profile".to_string(), &self.scene);
                 self.scene = next;
                 Ok(("Quality updated".into(), data, vec![], None))
+            }
+            Command::ExportRecipe { object_id } => {
+                let obj = self
+                    .scene
+                    .objects
+                    .get(&object_id)
+                    .ok_or_else(|| BleshyError::not_found("object", object_id))?;
+                let raw = obj.metadata.get("native_recipe").ok_or_else(|| {
+                    BleshyError::invalid_param("object_id", "Select a generated native asset")
+                })?;
+                let mut request: generation::Request = serde_json::from_str(raw)
+                    .map_err(|_| BleshyError::invalid_param("object_id", "Invalid recipe"))?;
+                request.name = None;
+                request.portrait_path = None;
+                request.head_fit = None;
+                Ok((
+                    "Native construction parameters".into(),
+                    json!({"op":"generate_variants","version":1,"count":1,"source":obj.metadata.get("recipe_source").map_or("local",String::as_str),"request":request}),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::GenerateVariants {
+                version,
+                source,
+                count,
+                request,
+                validate_only,
+            } => {
+                let (next, data, total) = generation::variants(
+                    &self.scene,
+                    &self.budgets,
+                    version,
+                    &source,
+                    count,
+                    *request,
+                )?;
+                if !validate_only {
+                    self.history
+                        .record_snapshot("generate_variants", &self.scene);
+                    self.scene = next;
+                }
+                Ok((
+                    if validate_only {
+                        "Recipe valid"
+                    } else {
+                        "Generated collection"
+                    }
+                    .into(),
+                    data,
+                    vec![],
+                    Some(total),
+                ))
             }
             Command::GenerateAsset { request } => {
                 let started = Instant::now();

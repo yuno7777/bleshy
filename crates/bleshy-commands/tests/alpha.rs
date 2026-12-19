@@ -106,3 +106,26 @@ fn upgrade_adds_detail_without_moving_existing_components() {
         .ok
     );
 }
+
+#[test]
+fn collection_is_atomic_and_replayable() {
+    let mut e = CommandEngine::new("set", Default::default());
+    let mut recipe = json!({"op":"generate_variants","version":1,"source":"local test","count":3,"request":{"intent":"radio","seed":42},"validate_only":true});
+    call(&mut e, recipe.clone());
+    assert!(e.scene.objects.is_empty());
+    recipe["validate_only"] = json!(false);
+    let rows = call(&mut e, recipe.clone())["variants"].clone();
+    assert_ne!(rows[0]["parts"], rows[1]["parts"]);
+    let exported = call(
+        &mut e,
+        json!({"op":"export_recipe","object_id":rows[0]["root_id"]}),
+    );
+    assert_eq!(exported["source"], "local test");
+    call(&mut e, json!({"op":"undo"}));
+    assert!(e.scene.objects.is_empty());
+    recipe["request"]["max_parts"] = rows[0]["parts"].clone();
+    assert!(!e.execute(serde_json::from_value(recipe).unwrap()).ok);
+    assert!(e.scene.objects.is_empty());
+    let replay = call(&mut e, exported);
+    assert_eq!(replay["variants"][0]["triangles"], rows[0]["triangles"]);
+}
