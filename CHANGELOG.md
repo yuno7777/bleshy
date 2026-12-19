@@ -1,6 +1,10 @@
 # Changelog
 
-All notable changes to Bleshy are documented in this file.
+## 0.1.0-alpha
+
+First public preview of Studio, procedural objects and environments, five generation profiles, editable scene groups, MCP, recipe replay and GLB export. The mesh optimizer now rejects candidate orders that increase cache misses. See [release notes](docs/RELEASE.md).
+
+## Development history
 
 ## [0.1.0] - 2026-12-15 (Milestone I: Engine Foundation)
 ### Added

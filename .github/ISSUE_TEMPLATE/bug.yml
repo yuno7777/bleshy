@@ -1,0 +1,18 @@
+name: Bug report
+description: Describe a reproducible failure
+body:
+  - type: markdown
+    attributes:
+      value: Do not submit secrets, private references or vulnerabilities here. See SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Bleshy version and operating system
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Steps, expected behavior, actual result and sanitized logs
+    validations:
+      required: true
