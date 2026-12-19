@@ -1,0 +1,6 @@
+[
+  {"op":"generate","intent":"Walnut tabletop radio","quality":"high"},
+  {"op":"frame_camera","view":"three_quarter","margin":1.08},
+  {"op":"save_scene","path":"radio.bscene.json"},
+  {"op":"export_asset","path":"radio.glb"}
+]

@@ -23,6 +23,6 @@ Worker measurements include child startup, one 384-pixel CPU render, scene save 
 | model | 10,112 | 7.23 ms |
 | character | 28,084 | 10.88 ms |
 
-Each sample set rotates the loaded model through twelve angles at 800 × 600. The timer covers CPU projection, rasterization, picking-buffer updates and texture staging. It excludes GPU presentation, so these are not frame rates. A stress run near the 300k triangle limit and process-specific GPU attribution remain outstanding.
+Each sample set rotates the loaded model through twelve angles at 800 Ã— 600. The timer covers CPU projection, rasterization, picking-buffer updates and texture staging. It excludes GPU presentation, so these are not frame rates. A stress run near the 300k triangle limit and process-specific GPU attribution remain outstanding.
 
-[Raw timings](measurements.json) · [Idle samples](idle.json) · [Launch harness](windows_qa.py) · [Worker harness](profile.py)
+[Raw timings](measurements.json) Â· [Idle samples](idle.json) Â· [Launch harness](windows_qa.py) Â· [Worker harness](profile.py)

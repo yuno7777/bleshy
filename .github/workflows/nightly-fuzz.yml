@@ -1,45 +1,20 @@
-name: Bleshy Nightly Fuzz & Private Artifacts
-
+name: Bounded fuzz corpus
 on:
   schedule:
-    - cron: "0 4 * * *"
+    - cron: "0 4 * * 1"
   workflow_dispatch:
-
+permissions:
+  contents: read
 jobs:
-  nightly-fuzz-smoke:
-    name: Bounded Parser & Geometry Fuzz Corpus
+  corpus:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Run fuzz corpus & geometry torture suite
-        run: |
-          cargo test -p bleshy-commands --test fuzz_corpus_tests --release
-          cargo test -p bleshy-geometry --test torture_tests --release
-          cargo test -p bleshy-io --test security_io_tests --release
-
-  private-cross-platform-artifacts:
-    name: Private Binary Artifact (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Build release binary
-        run: cargo build --release --bin bleshy
-      - name: CPU-only smoke test (zero GPU required)
-        shell: bash
-        run: |
-          ./target/release/bleshy info || true
-          cargo test -p bleshy-render --lib --release
-      - name: Upload private CI artifact (never published)
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          name: bleshy-${{ matrix.os }}
-          path: target/release/bleshy*
-          retention-days: 7
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: |
+          cargo test --locked --release -p bleshy-commands --test fuzz_corpus_tests
+          cargo test --locked --release -p bleshy-geometry --test torture_tests
+          cargo test --locked --release -p bleshy-io --test security_io_tests

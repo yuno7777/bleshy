@@ -44,4 +44,4 @@ All 20 assets (10 upgraded original Milestone I.5 stress assets + 10 locked unfa
 
 ## 4. Visual QA Gallery
 
-Open [out/milestone4/gallery/index.html](../../out/milestone4/gallery/index.html) locally (zero web server required) to inspect full-resolution `1920×1080` hero renders, close-ups, wireframes, world normals, and depth passes for all 20 assets.
+Open the generated `out/milestone4/gallery/index.html` file locally (zero web server required) to inspect full-resolution `1920×1080` hero renders, close-ups, wireframes, world normals, and depth passes for all 20 assets.

@@ -49,7 +49,23 @@ for line in sorted(
         )
     )
     if name == "epaint_default_fonts":
-        files.extend(sorted((roots[0] / "fonts").glob("*.txt")))
+        fonts = sorted((roots[0] / "fonts").glob("*.txt"))
+        required = {
+            "OFL.txt",
+            "UFL.txt",
+            "Hack-Regular.txt",
+            "egui-icons.txt",
+            "emoji-icon-font-mit-license.txt",
+        }
+        if version != "v0.38.1" or not required.issubset({f.name for f in fonts}):
+            raise ValueError("Review the new embedded font version and notices")
+        notices.extend(
+            [
+                "NotoEmoji-Regular.ttf - Copyright 2013 Google Inc. All Rights Reserved. SIL OFL 1.1.",
+                "Ubuntu-Light.ttf - Copyright 2011 Canonical Ltd. Licensed under the Ubuntu Font Licence 1.0.",
+            ]
+        )
+        files.extend(fonts)
     if not files and "Apache-2.0" in license:
         notices.append("Apache-2.0 terms are included in LICENSE.")
         continue

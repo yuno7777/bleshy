@@ -1,0 +1,27 @@
+name: Windows Alpha distribution
+on:
+  push:
+    tags: [v0.1.0-alpha]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: ". -> out/distribution"
+      - run: ./docs/release/windows.ps1
+      - run: python docs/release/alpha.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: windows-x64-candidate
+          if-no-files-found: error
+          path: |
+            out/release/Bleshy-v0.1.0-alpha-windows-x64.zip
+            out/release/SHA256SUMS.txt
