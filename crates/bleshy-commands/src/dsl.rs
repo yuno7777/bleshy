@@ -257,6 +257,15 @@ pub fn compile_dsl(source: &str) -> Result<CompiledDsl, DslDiagnostic> {
                     transform: Transform::IDENTITY,
                 }));
             }
+            "generate" if head_tokens.len() >= 3 => {
+                ops.push(DslOp::Direct(Command::GenerateAsset {
+                    request: crate::generation::Request {
+                        name: Some(head_tokens[1].clone()),
+                        intent: head_tokens[2..].join(" "),
+                        ..Default::default()
+                    },
+                }));
+            }
             "character" => {
                 let mut spec = crate::character::CharacterSpec::default();
                 let invalid = || DslDiagnostic {

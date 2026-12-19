@@ -20,6 +20,14 @@ pub struct SkillCard {
 pub fn builtin_skill_catalog() -> Vec<SkillCard> {
     vec![
         SkillCard {
+            id:"generate-asset".into(),version:"1.0.0".into(),topic:"generation".into(),
+            summary:"Build editable people, birds, vehicles, timber structures, trees, seating, linkages or audio devices from short descriptions. JSON accepts color, scale, shoulder_ratio, portrait_path with head_fit, and max_triangles.".into(),
+            recommended_commands:vec!["generate_asset".into(),"frame_camera".into(),"save_scene".into()],
+            dsl_example:"generate Studio teal radio\nframe three_quarter".into(),
+            preconditions:vec!["Use a new name and one supported subject.".into()],
+            failure_recovery:"Check subject, triangle budget and reference roles.".into(),
+        },
+        SkillCard {
             id:"dressed-character".into(),version:"1.0.0".into(),topic:"character".into(),
             summary:"Generate a grouped native character with editable garments, hands, face and hair. Choose jacket, hoodie, adventurer or cyber. Append portrait for a locally generated CC0-derived bust, or supply portrait_path in JSON.".into(),
             recommended_commands:vec!["create_character".into(),"analyze_asset".into(),"frame_camera".into()],

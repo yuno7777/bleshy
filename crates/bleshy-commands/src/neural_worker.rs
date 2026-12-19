@@ -33,36 +33,42 @@ pub struct NeuralModelCandidate {
     pub notes: String,
 }
 
-/// Verified catalog of open-weight 3D generation candidates (no weights bundled or downloaded).
+/// Screening data, not device qualification. commercial_ok requires permissive default dependencies.
 #[must_use]
 pub fn audited_neural_candidates() -> Vec<NeuralModelCandidate> {
     vec![
         NeuralModelCandidate {
+            id:"stabilityai/TripoSR".into(),
+            code_license:"MIT".into(),weights_license:"MIT".into(),commercial_ok:true,
+            min_vram_gb:6,output_format:"Mesh with vertex colors".into(),
+            notes:"Approximate default VRAM per upstream. Use pre-masked inputs and audit optional components separately.".into(),
+        },
+        NeuralModelCandidate {
             id: "microsoft/TRELLIS-image-large".into(),
             code_license: "MIT".into(),
             weights_license: "MIT".into(),
-            commercial_ok: true,
-            min_vram_gb: 12,
+            commercial_ok: false,
+            min_vram_gb: 16,
             output_format: "GLB (dense triangles + baked textures)".into(),
-            notes: "Permissive MIT code+weights; exceeds 8 GB laptop VRAM without quantization/offload.".into(),
+            notes: "Upstream requires at least 16 GB. Submodules have separate terms.".into(),
         },
         NeuralModelCandidate {
             id: "VAST-AI/TripoSG".into(),
             code_license: "MIT".into(),
             weights_license: "MIT".into(),
-            commercial_ok: true,
-            min_vram_gb: 8,
+            commercial_ok: false,
+            min_vram_gb: 9,
             output_format: "GLB (high-res geometry, requires UV/retopo)".into(),
-            notes: "Permissive MIT; feasible on 8 GB VRAM with fp16, geometry-only unless paired with texture pass.".into(),
+            notes: "Model card requires more than 8 GB (rounded up, unmeasured). Default RMBG-1.4 dependency has noncommercial terms.".into(),
         },
         NeuralModelCandidate {
             id: "tencent/Hunyuan3D-2".into(),
             code_license: "Tencent Hunyuan 3D Community License".into(),
             weights_license: "Tencent Hunyuan 3D Community License".into(),
             commercial_ok: false,
-            min_vram_gb: 12,
+            min_vram_gb: 6,
             output_format: "GLB".into(),
-            notes: "Custom community license with geographic/MAU commercial restrictions — flagged non-permissive for default commercial use.".into(),
+            notes: "2.0 shape only 6 GB, shape plus texture 16 GB per project. Custom license with geographic and commercial conditions.".into(),
         },
     ]
 }
@@ -213,6 +219,7 @@ pub fn ingest_and_refine_neural_glb(
 
         refined_tris += rm.triangle_count();
         if let Some(asset) = scene.meshes.get_mut(&mid) {
+            asset.editable = Some(Arc::new(bleshy_mesh::EditableMesh::from_render_mesh(&rm)));
             asset.render = Arc::new(rm);
             asset.revision = asset.revision.next();
         }

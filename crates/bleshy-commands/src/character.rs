@@ -412,11 +412,54 @@ pub fn dressed_body(
     Ok(parts)
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeadRole {
+    Skin,
+    Hair,
+    Preserve,
+}
+
+/// Landmarks in source scene world coordinates. Forward is a direction.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeadFit {
+    pub neck: Vec3,
+    pub crown: Vec3,
+    pub forward: Vec3,
+    pub roles: std::collections::BTreeMap<String, HeadRole>,
+}
+
+impl HeadFit {
+    fn basis(&self) -> BleshyResult<(bleshy_math::Mat3, f32)> {
+        let up = self.crown - self.neck;
+        let right = up.cross(self.forward);
+        if !up.is_finite()
+            || !right.is_finite()
+            || up.length() < 1e-6
+            || right.length() < 1e-6
+            || self.roles.is_empty()
+        {
+            return Err(BleshyError::invalid_param(
+                "head_fit",
+                "provide separate neck and crown, nonparallel forward and selected parts",
+            ));
+        }
+        let y = up.normalize();
+        let x = right.normalize();
+        Ok((
+            bleshy_math::Mat3::from_cols(x, y, x.cross(y)).transpose(),
+            up.length(),
+        ))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CharacterSpec {
     pub outfit: Outfit,
     pub portrait_path: Option<std::path::PathBuf>,
+    pub head_fit: Option<Box<HeadFit>>,
     pub stylization: f32,
     pub hair_length: f32,
     pub hair: String,
@@ -430,6 +473,7 @@ impl Default for CharacterSpec {
         Self {
             outfit: Outfit::default(),
             portrait_path: None,
+            head_fit: None,
             stylization: 0.7,
             hair_length: 0.23,
             hair: "#57313D".into(),
@@ -479,13 +523,28 @@ pub(crate) fn build(
     fibers.base_color = LinearColor::from_hex(&spec.hair)?;
     let hair = scene.materials.insert_definition(fibers);
     let mut parts = dressed_body(&spec.outfit, palette, b)?;
+    if spec.head_fit.is_some() && spec.portrait_path.is_none() {
+        return Err(BleshyError::invalid_param(
+            "portrait_path",
+            "missing source for head_fit",
+        ));
+    }
     if let Some(path) = &spec.portrait_path {
         bleshy_io::validate_safe_path(path)?;
-        let source = bleshy_io::load_native_scene(path, b)?;
+        let mut source = bleshy_io::load_native_scene(path, b)?;
+        source.update_world_transforms();
+        let basis = spec.head_fit.as_deref().map(HeadFit::basis).transpose()?;
+        if let Some(fit) = &spec.head_fit {
+            for key in fit.roles.keys() {
+                if source.find_object_by_name(key).is_none() {
+                    return Err(BleshyError::invalid_param("head_fit", "unknown part name"));
+                }
+            }
+        }
         let invalid = || {
             BleshyError::invalid_param(
                 "portrait_path",
-                "expected editable hm08 bust from the portrait example",
+                "expected a compatible editable bust or explicit head_fit roles and landmarks",
             )
         };
         let mut face_count = 0;
@@ -493,25 +552,38 @@ pub(crate) fn build(
         heads.sort_by_key(|obj| obj.name.as_str());
         for obj in heads {
             let label = obj.name.as_str();
-            let mat = match label {
-                "hm08_face" => {
+            let role = if let Some(fit) = &spec.head_fit {
+                let Some(role) = fit.roles.get(label) else {
+                    continue;
+                };
+                *role
+            } else {
+                match label {
+                    "hm08_face" => HeadRole::Skin,
+                    "swept_bob" => HeadRole::Hair,
+                    s if s.starts_with("wisp") => HeadRole::Hair,
+                    "sclera" | "iris" | "lashes" | "brow" | "bridge" | "temple" | "eyewire"
+                    | "mouth_interior" => HeadRole::Preserve,
+                    _ => continue,
+                }
+            };
+            let det = obj.world_matrix.determinant();
+            if !det.is_finite() || det <= 0. {
+                return Err(invalid());
+            }
+            let mat = match role {
+                HeadRole::Skin => {
                     face_count += 1;
                     palette.skin
                 }
-                "swept_bob" => hair,
-                s if s.starts_with("wisp") => hair,
-                "sclera" | "iris" | "lashes" | "brow" | "bridge" | "temple" | "eyewire"
-                | "mouth_interior" => {
+                HeadRole::Hair => hair,
+                HeadRole::Preserve => {
                     let id = *obj.material_overrides.get(&0).ok_or_else(invalid)?;
                     scene
                         .materials
                         .insert_definition(source.materials.resolve(id)?)
                 }
-                _ => continue,
             };
-            if obj.local_transform != Transform::IDENTITY {
-                return Err(invalid());
-            }
             let mut mesh = source
                 .meshes
                 .get(&obj.mesh.ok_or_else(invalid)?)
@@ -521,17 +593,23 @@ pub(crate) fn build(
             let scale = 0.102 + 0.025 * spec.stylization;
             for v in &mut mesh.vertices {
                 let p = &mut v.position;
+                *p = obj.world_matrix.transform_point3(*p);
+                if let (Some(fit), Some((basis, height))) = (&spec.head_fit, basis) {
+                    *p = Vec3::Y * 1.44
+                        + basis * (*p - fit.neck) * ((0.27 + 0.06 * spec.stylization) / height);
+                    continue;
+                }
                 if mat == hair && p.y < 7.39 {
                     p.y = 7.39 + (p.y - 7.39) * spec.hair_length / 0.23;
                 }
                 *p = Vec3::Y * 1.44 + (*p - Vec3::new(0., 5.95, 0.35)) * scale;
             }
-            if mat == hair {
+            if mat == hair || basis.is_some() || obj.local_transform != Transform::IDENTITY {
                 bleshy_geometry::sculpt::recompute_normals(&mut mesh);
             }
             parts.push((label.to_string(), mesh, mat));
         }
-        if face_count != 1 {
+        if face_count == 0 || (basis.is_none() && face_count != 1) {
             return Err(invalid());
         }
     } else {

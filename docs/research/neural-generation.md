@@ -1,6 +1,6 @@
 # Future Neural 3D Generation Research & Worker Integration Specification
 
-> **Status:** Completed — Phase 1 Research  
+> Historical survey with Milestone VI corrections. [Measured CPU probes](../milestone6/README.md) cover three models. Treat other figures as planning estimates until verified on the intended hardware.
 > **Milestone I Constraint (Section 3.5 & 4.4):** No neural foundation model training, fine-tuning, or mandatory neural inference dependencies are included in Milestone I. This document evaluates candidate pretrained models (as of 2026) and specifies Bleshy's isolated external-worker contract for Milestone II+.
 
 ---
@@ -9,11 +9,11 @@
 
 | Model | Maintainer | Architecture & Modality | Output Format | VRAM Requirement (Inference) | License & Commercial Terms | Component Separation | Local Feasibility on Reference GPU (RTX 4060 8 GB) |
 |---|---|---|---|---|---|---|---|
-| **TRELLIS (v1)** | Microsoft Research | Structured 3D Latents (SLAT), Image/Text-to-3D | GLB / Mesh + PBR + 3DGS | ~16 GB VRAM (offload possible ~12 GB) | **MIT** (permissive commercial) | Monolithic mesh | Tight / requires heavy CPU offload |
+| [TRELLIS v1](https://github.com/microsoft/TRELLIS) | Microsoft | Structured latents | Mesh, splats | At least 16 GB | MIT, separate submodule terms | Monolithic | Exceeds 8 GB |
 | **TRELLIS.2 (4B)** | Microsoft Research | 4B Flow-Matching Transformer + sparse O-Voxel field-free representation | High-res Mesh + full PBR (albedo, metallic, roughness, opacity) up to 1536³ | **24 GB+ VRAM** (A100/H100 class) | **MIT** (permissive commercial) | Monolithic mesh | Not locally feasible on 8 GB; cloud/workstation worker only |
-| **TripoSG (1.5B)** | VAST AI Research | Rectified Flow Transformer + hybrid SDF/VAE supervision (Image-to-3D) | Clean sharp geometry mesh (OBJ/GLB) | **8 GB+ VRAM** (FP16 / consumer GPU & MPS) | **MIT** (permissive commercial) | Monolithic geometry (untextured) | **Feasible locally on RTX 4060 8 GB** |
-| **TripoSR** | VAST AI / Stability AI | Feed-forward LRM transformer (single Image-to-3D) | Fast draft triangle mesh | **~6 GB VRAM** | **MIT** (permissive commercial) | Monolithic low-detail mesh | **Feasible locally on RTX 4060 8 GB** (<2 s) |
-| **Hunyuan3D 2.0 / 2.1** | Tencent | Decoupled DiT Shape + Paint multi-view PBR pipeline | Watertight mesh + PBR maps | 6–10 GB (shape), 21–29 GB (full paint) | **Tencent Hunyuan Community License** — **geographic restrictions (excludes EU/UK/South Korea)** and redistribution clauses | Monolithic mesh (shape + texture decoupled) | Shape-only feasible; **license incompatible with unrestricted global default bundling** |
+| [TripoSG](https://huggingface.co/VAST-AI/TripoSG) | VAST | Image to shape | Geometry | More than 8 GB | MIT model. Default RMBG-1.4 has separate noncommercial terms | Monolithic | Exceeds 8 GB |
+| [TripoSR](https://github.com/VAST-AI-Research/TripoSR) | VAST and Stability AI | Image to shape | Vertex colors | About 6 GB at default settings | MIT code and weights, check optional masking dependencies | Monolithic | GPU untested here |
+| [Hunyuan3D 2.0](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) | Tencent | Shape and paint | Mesh and textures | 6 GB shape, 16 GB combined | Custom Tencent community license with geographic and commercial conditions | Monolithic | Shape only within nominal budget, untested |
 | **PartCrafter** | PKU / CMU / ByteDance (NeurIPS 2025) | Compositional structured part-level 3D diffusion from single RGB image | Multi-part segmented meshes | ~12–16 GB VRAM | **MIT** (verify third-party weight notices) | **Native multi-part separation** | Requires quantization/offload on 8 GB |
 | **PartPacker** | NVIDIA Research (2025) | Dual Volume Packing end-to-end part-level 3D generation | Multi-part editable volumes/meshes | ~16–24 GB VRAM | Check NVIDIA research weight license before commercial use | **Native multi-part separation** | Workstation / cloud worker |
 | **HoloPart** | Open research | 3D part completion & amodal part generation | Completed sub-part meshes | ~8–16 GB VRAM | Research/MIT (verify per release) | **Part-level completion** | Borderline local / cloud |
@@ -23,9 +23,9 @@
 
 ## 2. Key Architectural Findings
 
-1. **License Hygiene Is Critical:** Only MIT / Apache-2.0 open-weight models (`TripoSG`, `TripoSR`, `TRELLIS`, `PartCrafter`, `MV-Adapter`) can be recommended for unrestricted global commercial workflows. Models with territorial restrictions (`Hunyuan3D` Community License) must never be bundled or required by Bleshy core; users may opt in via external worker plugins at their own compliance discretion.
-2. **8 GB Consumer Hardware Reality:** On Bleshy's reference RTX 4060 Laptop (8 GB VRAM), `TripoSR` and `TripoSG` (shape-only) can run locally, while 4B PBR generators (`TRELLIS.2`) require 24 GB+ VRAM. Therefore, Bleshy's architecture must support **both local and remote isolated workers** through a single transport-agnostic protocol.
-3. **Why Bleshy's Rust Core Remains Essential Even With Neural Models:** Raw neural 3D outputs suffer from dense triangle soup, messy UVs, baked-in lighting, fused parts, and non-manifold artifacts. Bleshy's Milestone I geometry repair, QEM decimation, UV unwrapping/packing, high-to-low normal baking, layered procedural materials, and deterministic multi-angle evaluation directly solve those gaps—turning raw neural meshes into editable, game/cinematic-ready assets.
+1. Check the exact release, base weights, dependencies and optional segmentation tools before redistribution. No model weights ship with the Apache-2.0 engine.
+2. The 8 GB reference GPU has no measured qualification in this pilot. Keep workers isolated and opt-in.
+3. Mesh repair and UV unwrapping cannot recover missing structures or guarantee editable semantic parts. Inspect each output.
 
 ---
 

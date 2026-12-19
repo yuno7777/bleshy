@@ -6,6 +6,7 @@
 pub mod asset_analysis;
 pub mod character;
 pub mod dsl;
+pub mod generation;
 pub mod mcp;
 pub mod neural_worker;
 pub mod quality_engine;
@@ -68,6 +69,15 @@ pub enum Command {
         name: String,
     },
     InspectScene,
+    ImportNeuralDraft {
+        path: PathBuf,
+        source_model: String,
+        target_triangles_per_mesh: usize,
+    },
+    GenerateAsset {
+        #[serde(flatten)]
+        request: generation::Request,
+    },
     CreateCharacter {
         name: String,
         #[serde(flatten)]
@@ -706,6 +716,55 @@ impl CommandEngine {
                     json!({ "scene_id": self.scene.id, "name": name }),
                     vec![],
                     None,
+                ))
+            }
+            Command::ImportNeuralDraft {
+                path,
+                source_model,
+                target_triangles_per_mesh,
+            } => {
+                bleshy_io::validate_safe_path(&path)?;
+                if !self.scene.objects.is_empty()
+                    || source_model.trim().is_empty()
+                    || source_model.len() > 128
+                    || target_triangles_per_mesh < 16
+                {
+                    return Err(BleshyError::invalid_param(
+                        "import_neural_draft",
+                        "use an empty scene, source model and at least 16 triangles per mesh",
+                    ));
+                }
+                self.budgets.check_triangles(target_triangles_per_mesh)?;
+                let (next, report) = neural_worker::ingest_and_refine_neural_glb(
+                    &path,
+                    &source_model,
+                    target_triangles_per_mesh,
+                    &self.budgets,
+                    &CancellationToken::new(),
+                )?;
+                self.budgets.check_triangles(report.refined_triangles)?;
+                self.history
+                    .record_snapshot("import_neural_draft".to_string(), &self.scene);
+                self.scene = next;
+                Ok((
+                    "Imported neural draft".into(),
+                    json!(report),
+                    vec![],
+                    Some(report.refined_triangles),
+                ))
+            }
+            Command::GenerateAsset { request } => {
+                let mut next = self.scene.clone();
+                let (root, count, total, family, mode) =
+                    generation::build(&mut next, &request, &self.budgets)?;
+                self.history
+                    .record_snapshot("generate_asset".to_string(), &self.scene);
+                self.scene = next;
+                Ok((
+                    format!("Generated {family}"),
+                    json!({"root_id":root,"family":family,"part_count":count,"total_triangles":total,"mode":mode}),
+                    vec![],
+                    Some(total),
                 ))
             }
             Command::CreateCharacter { name, spec } => {
