@@ -1,6 +1,7 @@
 //! Deterministic, whole-word intent resolution and constrained modular construction.
 mod adaptive;
 mod composition;
+mod functional;
 pub use adaptive::*;
 pub use bleshy_core::GenerationProfile as Quality;
 use bleshy_core::{BleshyError, BleshyResult, ObjectId, ResourceBudgets};
@@ -39,6 +40,9 @@ pub struct Request {
     pub color: Option<String>,
     pub scale: Option<f32>,
 }
+const STEEL: &str = "#798B98";
+const WHITE: &str = "#ECE6D9";
+const CYAN: &str = "#38DBEA";
 const INK: &str = "#172637";
 const GOLD: &str = "#EAB453";
 const PALE: &str = "#FFE7BF";
@@ -381,9 +385,8 @@ pub(crate) fn build(
     if let Some(c) = color {
         LinearColor::from_hex(c)?;
     }
-    let environment = has(
-        "bedroom workshop street alley station marketplace market office warehouse campsite camp apartment room cockpit studio village plaza laboratory cabin showroom garage dormitory classroom loft",
-    ) && (!has("compressor generator lamp") || has("with containing and"));
+    let head = functional::subject(&words);
+    let environment = functional::space(head);
     if !environment
         && has(
             "person human botanist courier explorer character woman man adventurer girl boy ranger",
@@ -477,10 +480,15 @@ pub(crate) fn build(
     let family = if environment {
         g.compose(&has)?;
         "environment"
-    } else if has(
-        "monitor screen television tv terminal console computer oscilloscope radar arcade display laptop tablet",
-    ) {
-        g.instrument(
+    } else if functional::audio(head) {
+        g.audio(
+            matches!(head, "radio" | "boombox"),
+            color.unwrap_or("#873F35"),
+        )?;
+        "audio"
+    } else if functional::device(head) {
+        g.equipment(
+            head,
             &has,
             color.unwrap_or(if has("retro wooden") { WOOD } else { INK }),
         )?;
@@ -571,9 +579,6 @@ pub(crate) fn build(
     } else if has("arm crane excavator manipulator") {
         g.linkage(has("crane excavator"), color.unwrap_or("#D87F36"))?;
         "articulated_linkage"
-    } else if has("radio speaker stereo boombox loudspeaker") {
-        g.audio(has("radio boombox"), color.unwrap_or("#873F35"))?;
-        "audio"
     } else {
         return Err(invalid(
             "unknown subject. Try a person, bird, vehicle, gate, tree, chair, arm or speaker",
@@ -585,6 +590,12 @@ pub(crate) fn build(
         .unwrap()
         .metadata
         .insert("family".into(), family.into());
+    g.scene
+        .objects
+        .get_mut(&root)
+        .unwrap()
+        .metadata
+        .insert("subject".into(), head.into());
     Ok((root, g.count, g.total, family, "native"))
 }
 impl Builder<'_> {

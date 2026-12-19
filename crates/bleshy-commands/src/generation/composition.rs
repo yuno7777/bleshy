@@ -3,9 +3,6 @@ use bleshy_scene::LightingPreset as Light;
 use bleshy_texture::{
     ProceduralTextureKind as Pattern, ProceduralTextureSpec, generate_procedural_texture,
 };
-const STEEL: &str = "#798B98";
-const CYAN: &str = "#38DBEA";
-const WHITE: &str = "#ECE6D9";
 const PINK: &str = "#FB437D";
 impl Builder<'_> {
     pub(super) fn block(
@@ -103,7 +100,7 @@ impl Builder<'_> {
         self.mats.insert(key, id);
         Ok(id)
     }
-    fn group(
+    pub(super) fn group(
         &mut self,
         name: &str,
         p: V,
@@ -145,7 +142,7 @@ impl Builder<'_> {
         self.path = old;
         result
     }
-    fn vent(&mut self, [x, y, z]: V, w: f32, n: usize) -> BleshyResult<()> {
+    pub(super) fn vent(&mut self, [x, y, z]: V, w: f32, n: usize) -> BleshyResult<()> {
         let n = if self.plan.current == Quality::Studio {
             n + 1
         } else {
@@ -162,7 +159,7 @@ impl Builder<'_> {
         }
         Ok(())
     }
-    fn dial(&mut self, [x, y, z]: V, r: f32) -> BleshyResult<()> {
+    pub(super) fn dial(&mut self, [x, y, z]: V, r: f32) -> BleshyResult<()> {
         if self.plan.current >= Quality::High {
             for j in -4..=4 {
                 let a = j as f32 * 0.53;
@@ -185,7 +182,7 @@ impl Builder<'_> {
             PALE,
         )
     }
-    fn screen(&mut self, [x, y, z]: V, w: f32, h: f32) -> BleshyResult<()> {
+    pub(super) fn screen(&mut self, [x, y, z]: V, w: f32, h: f32) -> BleshyResult<()> {
         if self.plan.current >= Quality::High {
             for dx in [-0.466, 0.466] {
                 for dy in [-0.442, 0.442] {
