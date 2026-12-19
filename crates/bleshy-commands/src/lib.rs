@@ -70,6 +70,12 @@ pub enum Command {
         name: String,
     },
     InspectScene,
+    InspectRegions {
+        parent: Option<ObjectId>,
+        query: Option<String>,
+        offset: Option<usize>,
+        limit: Option<usize>,
+    },
     ImportNeuralDraft {
         path: PathBuf,
         source_model: String,
@@ -1017,6 +1023,23 @@ impl CommandEngine {
                 )?;
                 Ok(("Local mesh analysis".into(), json!(analysis), vec![], None))
             }
+            Command::InspectRegions {
+                parent,
+                query,
+                offset,
+                limit,
+            } => Ok((
+                "Scene regions".into(),
+                generation::regions::summary(
+                    &self.scene,
+                    parent,
+                    query,
+                    offset.unwrap_or(0),
+                    limit.unwrap_or(12),
+                )?,
+                vec![],
+                None,
+            )),
             Command::InspectScene => {
                 let bounds = self.scene.world_bounds();
                 let objs: Vec<Value> = self

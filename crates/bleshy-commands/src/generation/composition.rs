@@ -453,7 +453,7 @@ impl Builder<'_> {
     }
     pub(super) fn compose(&mut self, has: &impl Fn(&str) -> bool) -> BleshyResult<()> {
         let night = has("night rainy evening cyberpunk midnight");
-        let wild = has("forest campsite river camp");
+        let wild = has("forest campsite river camp landscape");
         let urban = has("street alley plaza marketplace market village");
         self.scene.apply_lighting_preset(if night {
             Light::DramaticCinematic
@@ -468,7 +468,7 @@ impl Builder<'_> {
         if urban {
             return self.street(has("market marketplace village medieval"));
         }
-        let lab = has("research station laboratory space cockpit europa");
+        let lab = has("research station laboratory space cockpit europa spaceship arctic");
         let shop = has("industrial garage warehouse workshop repair");
         let sleep = has("bedroom apartment dormitory cabin bed");
         let wall = if lab {
@@ -526,12 +526,17 @@ impl Builder<'_> {
                 g.opening(true, false, frame)
             })
         })?;
+        self.shell_extensions(has, frame, wall)?;
         self.group("study", [1.36, 0., -1.8], 0., 1., |g| {
             g.group("desk", [0.; 3], 0., 1., |g| {
                 g.casework(false, false, frame)?;
                 g.group("equipment", [0., 0.89, -0.13], 0., 0.66, |g| {
                     if shop {
-                        g.machine(&|_| false, accent)
+                        g.equipment(
+                            "oscilloscope",
+                            &|s| s.split_whitespace().any(|v| v == "oscilloscope"),
+                            accent,
+                        )
                     } else {
                         g.instrument(&|_| false, INK)
                     }
@@ -565,11 +570,27 @@ impl Builder<'_> {
                         g.luminaire(false, PALE)
                     })
                 })?;
+            } else if has("warehouse hangar") {
+                for i in 0..2 {
+                    for j in 0..(2 - i) {
+                        g.group(
+                            &format!("load-{i}-{j}"),
+                            [0.11 + i as f32 * 1.01, j as f32 * 0.75, -0.5],
+                            0.,
+                            0.92,
+                            |g| g.machine(&|s| s.contains("crate"), accent),
+                        )?;
+                    }
+                }
             } else if lab || shop {
                 g.casework(false, false, STEEL)?;
                 g.group("module", [0., 0.89, 0.], 0., 0.86, |g| {
                     if lab {
-                        g.instrument(&|s| s.contains("terminal"), WHITE)
+                        g.equipment(
+                            "terminal",
+                            &|s| s.split_whitespace().any(|v| v == "terminal"),
+                            WHITE,
+                        )
                     } else {
                         g.machine(&|_| false, accent)
                     }
@@ -621,6 +642,22 @@ impl Builder<'_> {
                     g.casework(false, true, frame)
                 })?;
             }
+        }
+        if lab || shop {
+            return self.group("service cart", [2.67, 0., 1.74], -0.34, 0.75, |g| {
+                for x in [-0.48, 0.48] {
+                    for z in [-0.29, 0.29] {
+                        g.disc("tire", [x, 0.106, z], 0.106, 0.087, INK)?;
+                        g.span("rail", [x, 0.11, z], [x, 1.04, z], 0.028, STEEL)?;
+                    }
+                }
+                for y in [0.25, 0.92] {
+                    g.block("tray", [0., y, 0.], [1.07, 0.087, 0.705], accent)?;
+                }
+                g.group("toolbox", [0., 0.965, 0.], 0., 0.54, |g| {
+                    g.machine(&|s| s.contains("crate"), WHITE)
+                })
+            });
         }
         self.group("planter", [2.82, 0., 1.77], 0., 1., |g| {
             g.taper("vase", [0., 0.26, 0.], 0.212, 0.321, 0.52, WHITE)?;
@@ -941,12 +978,13 @@ pub(crate) fn refine(
             return Err(invalid("cyclic scene"));
         }
     }
-    if ids
-        .iter()
-        .chain([&root])
-        .any(|id| scene.objects[id].metadata.contains_key("locked"))
+    if regions::protected(scene, root) {
+        return Err(invalid("environment is locked"));
+    }
+    if let Some(item) = q.strip_prefix("add ")
+        && !q.contains("clutter")
     {
-        return Err(invalid("unlock the environment before refining it"));
+        return regions::add(scene, root, &ids, item, b);
     }
     let mut changed = 0;
     if q.contains("night") || q.contains("day") {
@@ -967,6 +1005,9 @@ pub(crate) fn refine(
                     .is_some_and(|v| v == "desk")
             })
             .ok_or_else(|| invalid("no work surface"))?;
+        if regions::protected(scene, desk) {
+            return Err(invalid("desk is locked"));
+        }
         let path = scene.objects[&desk].name.clone();
         if scene.objects[&desk].children.iter().any(|id| {
             scene.objects[id]
@@ -1022,12 +1063,22 @@ pub(crate) fn refine(
             .materials
             .insert_definition(build_preset_material(Kind::BrushedSteel));
         for id in ids {
-            if scene.objects[&id]
-                .material_overrides
-                .get(&0)
-                .is_some_and(|mid| {
-                    scene.materials.definitions[mid].preset_source.as_deref() == Some("Wood")
-                })
+            if !regions::protected(scene, id)
+                && scene.objects[&id]
+                    .material_overrides
+                    .get(&0)
+                    .is_some_and(|mid| {
+                        scene
+                            .materials
+                            .definitions
+                            .get(mid)
+                            .and_then(|m| m.preset_source.as_deref())
+                            == Some(if q.contains("plastic") {
+                                "Plastic"
+                            } else {
+                                "Wood"
+                            })
+                    })
             {
                 scene.assign_material(id, 0, mat)?;
                 changed += 1;
@@ -1036,10 +1087,17 @@ pub(crate) fn refine(
     } else {
         let spacious = q.contains("spacious");
         let desk = q.contains("desk") && q.contains("window");
-        for id in ids {
+        for &id in &ids {
             let o = &scene.objects[&id];
             let mut t = o.local_transform;
             match o.metadata.get("region").map(String::as_str) {
+                Some("chair") if q.contains("chair") && q.contains("window") => {
+                    t.translation.z = 0.89;
+                    t.translation.x = 0.;
+                }
+                Some("desk") if q.contains("larger") && q.contains("desk") => {
+                    t.scale = Vec3::new(1.19, 1., 1.09)
+                }
                 Some("desk") if desk => {
                     t.translation.z = -0.36;
                     t.translation.x = -0.26;
@@ -1048,6 +1106,14 @@ pub(crate) fn refine(
                 _ => continue,
             }
             if t != o.local_transform {
+                if regions::protected(scene, id)
+                    || ids.iter().any(|k| {
+                        scene.objects[k].metadata.contains_key("locked")
+                            && scene.objects[k].name.starts_with(&format!("{}/", o.name))
+                    })
+                {
+                    return Err(invalid("target contains locked parts"));
+                }
                 scene.set_transform(id, t)?;
                 changed += 1;
             }

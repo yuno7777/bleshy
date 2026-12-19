@@ -244,10 +244,17 @@ fn run(dir: &Path, job: Request) -> Result<Reply> {
             json!({"op":"set_lighting_preset","preset":"studio_product"}),
         )?;
     }
-    exec(
-        &mut e,
-        json!({"op":"frame_camera","view":job.view,"margin":1.13}),
-    )?;
+    if !e
+        .scene
+        .objects
+        .values()
+        .any(|o| o.metadata.get("view").is_some_and(|v| v == "interior"))
+    {
+        exec(
+            &mut e,
+            json!({"op":"frame_camera","view":job.view,"margin":1.13}),
+        )?;
+    }
     let size = job.size.clamp(256, 1536);
     exec(
         &mut e,

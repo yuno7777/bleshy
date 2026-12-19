@@ -2,6 +2,8 @@
 mod adaptive;
 mod composition;
 mod functional;
+mod layout;
+pub(crate) mod regions;
 pub use adaptive::*;
 pub use bleshy_core::GenerationProfile as Quality;
 use bleshy_core::{BleshyError, BleshyResult, ObjectId, ResourceBudgets};

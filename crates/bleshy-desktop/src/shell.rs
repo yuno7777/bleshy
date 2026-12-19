@@ -648,9 +648,18 @@ for (i,o) in items{
             let s = self.edit.to_lowercase();
             let id = self.part_id();
             self.pending = if rev.environment.is_some()
-                && ["spacious", "window", "metal", "night", "day", "clutter"]
-                    .iter()
-                    .any(|k| s.contains(k))
+                && [
+                    "spacious",
+                    "window",
+                    "metal",
+                    "night",
+                    "day",
+                    "clutter",
+                    "add ",
+                    "larger desk",
+                ]
+                .iter()
+                .any(|k| s.contains(k))
             {
                 Some(json!({"op":"refine_scene","root_id":rev.environment,"intent":s}))
             } else if s.contains("brass") {
