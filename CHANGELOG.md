@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Windows CI and packaging now check the example and MCP entry points with temporary profiles and a system-only PATH. Maintainers can also verify Studio's default first launch.
+
 - MCP now flags failed engine operations with `isError`. Failed command batches report the failing index and skipped count, and malformed batches identify the invalid item before execution.
 
 - Fixed checkpoint and candidate restores leaking undo steps or losing redo history during transactions. Finish the active transaction before undoing, redoing or switching branches.

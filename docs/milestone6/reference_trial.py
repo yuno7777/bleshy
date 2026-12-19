@@ -5,8 +5,8 @@ from contextlib import contextmanager
 
 root=Path('out/m6')
 @contextmanager
-def session(exe):
-    with subprocess.Popen([exe,'mcp'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as p:
+def session(exe, **process_options):
+    with subprocess.Popen([exe,'mcp'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,**process_options) as p:
         def call(op,**kwargs):
             msg=dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name='bleshy_exec',arguments=dict(command=dict(op=op,**kwargs))))
             p.stdin.write(json.dumps(msg)+'\n')

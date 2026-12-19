@@ -1,3 +1,25 @@
+# Windows first-run checks
+
+From a Windows checkout with Python 3, point the verifier at a **trusted**, extracted
+package. It executes both binaries. Omit `--screenshot launch.png` on headless hosts.
+
+```powershell
+python docs/release/first_run.py "C:\Bleshy portable" --screenshot launch.png
+```
+
+The check copies the example into temporary storage, validates the saved JSON and
+GLB header, upgrades a draft radio over CLI MCP and checks Studio MCP discovery.
+The optional desktop check launches the default scene with a separate empty profile,
+requires a completed GLB and saves a fresh screenshot. Review the PNG manually.
+Child processes get only Windows system paths and temporary profile variables.
+This catches dependencies on shell settings and working directories. It does
+not isolate system DLLs, registry settings or hardware like a fresh Windows VM.
+
+Windows PR checks stage debug binaries for the headless test. The distribution
+workflow runs it on the extracted release ZIP. To test a new candidate locally
+without replacing earlier packages, run `./docs/release/windows.ps1` followed by
+`python docs/release/alpha.py --desktop --out-dir out/first-run-candidate`.
+
 # Frozen Windows pilot
 
 The baseline is the previous local Studio CLI from d875a02. Both binaries were copied to read-only files before testing. [Results](results.json) records their SHA-256 hashes, each prompt, technical outcomes and visual review. The same 100,000-triangle ceiling applied to every request. Actual triangle counts differ.
