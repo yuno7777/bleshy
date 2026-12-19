@@ -120,12 +120,9 @@ impl Builder<'_> {
             Some(self.root),
             self.b,
         )?;
-        self.scene
-            .objects
-            .get_mut(&id)
-            .unwrap()
-            .metadata
-            .insert("region".into(), name.into());
+        let meta = &mut self.scene.objects.get_mut(&id).unwrap().metadata;
+        meta.insert("region".into(), name.into());
+        meta.insert("semantic_id".into(), format!("{}/region:{name}", self.root));
         let quality = self.plan.allocate(self.scene, id, name, &path);
         self.scene
             .objects

@@ -20,6 +20,14 @@ Initialize the client, list tools and call `bleshy_discover` with `{"query":"gen
 
 Inspect by query or page through a parent's children using next as offset. If placement fails, inspect nearby objects. A failed change leaves the prior revision intact. Use native saves for editable projects. GLB exports can lose application-specific metadata.
 
+### Keeping a reference to a part
+
+`inspect_regions` returns an editable `id` and a `semantic_id`. Keep the latter as an opaque lookup key. Call `{"op":"inspect_regions","query":"SEMANTIC_ID"}` and pass the returned `id` as `object_id` when editing. Require exactly one match. Full IDs use exact lookup even if another object's name contains the ID.
+
+Generated regions and parts use their original parent UUID and construction role (including the occurrence number for repeated parts). Renaming or moving a part within its parent preserves the key. Native quality upgrades reuse matching parts. New asset instances have separate IDs. These keys do not identify geometry across independent generations, hierarchy changes or GLB round trips.
+
+Roots, independent copies and older objects without a key return their existing object UUID. Older generated assets gain keys on a matching detail upgrade. Their original UUIDs still work. A legacy part renamed before it had a key may no longer match its recipe.
+
 ## Quality and editing
 
 | Profile | Triangle ceiling | Parts | Texture side cap | Generation time budget |

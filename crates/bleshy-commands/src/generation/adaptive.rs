@@ -366,6 +366,38 @@ pub(crate) fn set_quality(
     Ok(json!({"added":added,"changed":changed,"quality":q,"triangles":total,"object_id":root}))
 }
 
+// Pre-ID projects have generated region tags and original part names. Never
+// match an arbitrary user-created sibling just because its display name fits.
+fn replay_slot(node: &bleshy_scene::SceneObject) -> BleshyResult<Option<String>> {
+    if let Some(key) = node.metadata.get("semantic_id") {
+        let (parent, slot) = key
+            .split_once('/')
+            .ok_or_else(|| invalid("invalid semantic ID"))?;
+        let prefix = if node.mesh.is_some() {
+            "part:"
+        } else {
+            "region:"
+        };
+        if parent.parse::<ObjectId>().ok() != node.parent
+            || !slot
+                .strip_prefix(prefix)
+                .is_some_and(|s| !s.is_empty() && !s.contains('/'))
+        {
+            return Err(invalid("invalid semantic ID for generated child"));
+        }
+        return Ok(Some(slot.to_owned()));
+    }
+    if let Some(region) = node.metadata.get("region") {
+        return Ok(Some(format!("region:{region}")));
+    }
+    if node.metadata.contains_key("generated_pose")
+        && let Some((_, part)) = node.name.rsplit_once('/')
+    {
+        return Ok(Some(format!("part:{part}")));
+    }
+    Ok(None)
+}
+
 // Replay only a native asset in isolation. Keep user transforms, IDs and assigned finishes.
 fn restore_detail(
     s: &mut Scene,
@@ -405,14 +437,19 @@ fn restore_detail(
     let mut pairs = vec![(source, root)];
     let mut added = 0;
     while let Some((from, to)) = pairs.pop() {
-        let mut existing: BTreeMap<_, _> = s.objects[&to]
-            .children
-            .iter()
-            .map(|id| (s.objects[id].name.clone(), *id))
-            .collect();
+        let mut existing = BTreeMap::new();
+        for &id in &s.objects[&to].children {
+            if let Some(slot) = replay_slot(&s.objects[&id])?
+                && existing.insert(slot, id).is_some()
+            {
+                return Err(invalid("duplicate semantic ID in generated region"));
+            }
+        }
         for child in &preview.objects[&from].children {
             let node = &preview.objects[child];
-            let dest = if let Some(id) = existing.remove(&node.name) {
+            let slot =
+                replay_slot(node)?.ok_or_else(|| invalid("missing generated semantic ID"))?;
+            let dest = if let Some(id) = existing.remove(&slot) {
                 let prior = &s.objects[&id];
                 let untouched = prior
                     .metadata
@@ -454,6 +491,12 @@ fn restore_detail(
                 added += 1;
                 id
             };
+            // Preview UUIDs are temporary. Bind new and legacy slots to the live parent.
+            s.objects
+                .get_mut(&dest)
+                .unwrap()
+                .metadata
+                .insert("semantic_id".into(), format!("{to}/{slot}"));
             pairs.push((*child, dest));
         }
     }
