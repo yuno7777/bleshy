@@ -1,0 +1,18 @@
+[
+ ["character","field botanist in a green jacket","character"],
+ ["character","blue winter courier with a hood and pockets","character"],
+ ["creature","songbird",null],
+ ["creature","long-legged coral marsh bird",null],
+ ["vehicle","delivery truck",null],
+ ["vehicle","yellow compact city bus with dark windows",null],
+ ["architecture","garden pavilion","architectural_bay"],
+ ["architecture","red timber gateway with a tiled roof","architectural_bay"],
+ ["environment","pine grove","organic_tree"],
+ ["environment","autumn orchard on an island","organic_tree"],
+ ["furniture","reading chair","chair_furniture"],
+ ["furniture","wide walnut bench with a slatted back","chair_furniture"],
+ ["mechanical","robot arm","robot_limb"],
+ ["mechanical","orange hydraulic crane on a rotating base","robot_limb"],
+ ["product","radio","mechanical_enclosure"],
+ ["product","teal tabletop speaker with brass trim","mechanical_enclosure"]
+]
