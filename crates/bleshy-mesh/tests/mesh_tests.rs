@@ -95,7 +95,7 @@ fn qem_decimation_reduces_grid_and_preserves_bounds() {
     assert!(dec.triangle_count() <= 64);
     assert!(report.collapses_applied > 50);
     let (before, after) = dec.clone().optimize_vertex_cache(16);
-    assert!(after <= before + 0.05);
+    assert!(after <= before);
 }
 
 #[test]

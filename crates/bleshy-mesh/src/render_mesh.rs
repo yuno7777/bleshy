@@ -362,17 +362,23 @@ impl RenderMesh {
             self.ensure_consistent_attributes();
         }
         let vcount = self.positions.len();
+        let mut candidate = self.indices.clone();
         for sub in &self.submeshes {
             let start = sub.index_offset as usize;
             let end = (start + sub.index_count as usize).min(self.indices.len());
-            if end - start < 9 {
+            if end.saturating_sub(start) < 9 {
                 continue;
             }
-            let slice = &mut self.indices[start..end];
+            let slice = &mut candidate[start..end];
             let reordered = tipsify_reorder(slice, vcount, cache_size.max(8));
             slice.copy_from_slice(&reordered);
         }
-        let after = compute_acmr(&self.indices, cache_size);
+        // Tipsify is heuristic. Preserve the original order when it fits this cache better.
+        let after = compute_acmr(&candidate, cache_size);
+        if after >= before {
+            return (before, before);
+        }
+        self.indices = candidate;
         self.revision = self.revision.next();
         (before, after)
     }
