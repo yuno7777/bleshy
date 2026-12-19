@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added `bleshy_inspect` mode `changes` for bounded object ID and field summaries. The existing `delta` mode now also recognizes edits to names, locks, metadata, instances and modifiers.
+
 - Fixed direct edits bypassing a parent region's lock. Region inspection now includes inherited locks, and rejected edits leave pending transaction changes intact.
 
 - Added semantic IDs to `inspect_regions`. Native detail upgrades now recognize renamed groups and parts by construction role, preserving existing object IDs and edits.

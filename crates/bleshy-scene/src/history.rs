@@ -1,7 +1,7 @@
 //! Copy-on-write transactional scene history supporting atomic transactions, undo, redo,
 //! named checkpoints, revision diffs, and best-candidate retention without cloning raw mesh/texture buffers.
 
-use crate::scene::Scene;
+use crate::scene::{Scene, SceneObject};
 use bleshy_core::{BleshyError, BleshyResult, CheckpointId, ErrorCode, RevisionId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -38,6 +38,41 @@ pub struct SceneDelta {
 }
 
 impl SceneDelta {
+    /// Direct edits only. Ignore derived world transforms and evaluation caches.
+    pub fn modified_fields(
+        prev: &SceneObject,
+        obj: &SceneObject,
+    ) -> impl Iterator<Item = &'static str> {
+        let locked = prev.metadata.contains_key("locked") != obj.metadata.contains_key("locked");
+        let other_metadata = prev.metadata != obj.metadata
+            && (!locked
+                || prev
+                    .metadata
+                    .iter()
+                    .filter(|(k, _)| k.as_str() != "locked")
+                    .ne(obj.metadata.iter().filter(|(k, _)| k.as_str() != "locked")));
+        [
+            ("name", prev.name != obj.name),
+            ("transform", prev.local_transform != obj.local_transform),
+            ("mesh", prev.mesh != obj.mesh),
+            (
+                "materials",
+                prev.material_overrides != obj.material_overrides,
+            ),
+            ("visible", prev.visible != obj.visible),
+            ("parent", prev.parent != obj.parent),
+            ("instances", prev.instances != obj.instances),
+            (
+                "modifiers",
+                prev.modifiers.entries() != obj.modifiers.entries(),
+            ),
+            ("locked", locked),
+            ("metadata", other_metadata),
+        ]
+        .into_iter()
+        .filter_map(|(field, changed)| changed.then_some(field))
+    }
+
     /// Compute an incremental structural delta between `before` and `after`.
     #[must_use]
     pub fn compute(before: &Scene, after: &Scene) -> Self {
@@ -49,12 +84,7 @@ impl SceneDelta {
             match before.objects.get(id) {
                 None => added_objects.push(obj.name.clone()),
                 Some(prev) => {
-                    if prev.local_transform != obj.local_transform
-                        || prev.mesh != obj.mesh
-                        || prev.material_overrides != obj.material_overrides
-                        || prev.visible != obj.visible
-                        || prev.parent != obj.parent
-                    {
+                    if Self::modified_fields(prev, obj).next().is_some() {
                         modified_objects.push(obj.name.clone());
                     }
                 }

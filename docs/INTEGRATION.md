@@ -20,6 +20,18 @@ Initialize the client, list tools and call `bleshy_discover` with `{"query":"gen
 
 Inspect by query or page through a parent's children using next as offset. If placement fails, inspect nearby objects. A failed change leaves the prior revision intact. Use native saves for editable projects. GLB exports can lose application-specific metadata.
 
+### Checking what changed
+
+Call `bleshy_inspect` with `{"mode":"scene"}` before an edit, then with `{"mode":"changes"}` after it. For example, moving one object returns a summary like this (ID abbreviated).
+
+```json
+{"ok":true,"mode":"changes","from_revision":4,"to_revision":5,"total":1,"counts":{"added":0,"removed":0,"modified":1},"added":[],"removed":[],"modified":[{"id":"obj_…","fields":["transform"]}],"truncated":false}
+```
+
+The baseline is the last successful `scene`, `delta` or `changes` inspection in this MCP session. The first comparison starts from an empty scene. Each comparison advances the baseline, even when truncated. Counts cover all directly changed objects. Each list includes at most 16 entries in object ID order. Use `inspect_regions` to look up a current ID or browse a larger result. The existing `delta` mode returns names and resource counts instead.
+
+This compares current object state, including pending edits. Inspect after commit or rollback to see the net result. A lock can change without advancing the revision number. The comparison covers names, local transforms, mesh references, material assignments, visibility, parenting, instances, modifiers, local locks and metadata. It excludes inherited effects, changes inside resources with unchanged IDs, and scene-wide settings such as lighting.
+
 ### Keeping a reference to a part
 
 `inspect_regions` returns an editable `id` and a `semantic_id`. Keep the latter as an opaque lookup key. Call `{"op":"inspect_regions","query":"SEMANTIC_ID"}` and pass the returned `id` as `object_id` when editing. Require exactly one match. Full IDs use exact lookup even if another object's name contains the ID.
