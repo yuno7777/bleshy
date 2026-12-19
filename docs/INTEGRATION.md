@@ -20,6 +20,12 @@ Initialize the client, list tools and call `bleshy_discover` with `{"query":"gen
 
 Inspect by query or page through a parent's children using next as offset. If placement fails, inspect nearby objects. A failed change leaves the prior revision intact. Use native saves for editable projects. GLB exports can lose application-specific metadata.
 
+### Restoring a checkpoint inside a transaction
+
+Call `bleshy_transaction` with `{"action":"begin","label":"try recovery"}`, then `{"action":"restore","checkpoint_id":"CHECKPOINT_ID"}`. Inspect the scene and make any follow-up edits. Choose `commit` to keep the entire recovery as one undo step or `rollback` to recover the starting scene and preserve the prior undo and redo stacks.
+
+During a transaction, `undo`, `redo` and `switch` return `TRANSACTION_ERROR` without changing the scene or ending the transaction. Commit or roll back before retrying. Outside a transaction, a successful restore is an undoable edit and clears stale redo entries. Transactions cover scene edits only. Creating or deleting a named checkpoint is independent of scene rollback.
+
 ### GLB export and checkpoint ordering
 
 The stdio MCP server processes one request at a time per session. If you send `export_asset` and then `restore_checkpoint` before reading either reply, the export finishes first. A later restore cannot change that GLB. Separate processes have independent scenes. Studio workers write into separate revision directories.

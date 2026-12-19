@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed checkpoint and candidate restores leaking undo steps or losing redo history during transactions. Finish the active transaction before undoing, redoing or switching branches.
+
 - GLB exports and Studio GLB copies now replace the destination only after writing a complete file. Rust callers can move a frozen `GlbSnapshot` to a writer thread while editing or restoring the scene.
 
 - Added `bleshy_inspect` mode `changes` for bounded object ID and field summaries. The existing `delta` mode now also recognizes edits to names, locks, metadata, instances and modifiers.
