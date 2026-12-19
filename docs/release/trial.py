@@ -67,7 +67,7 @@ def gpu_sample(pid, stop, row):
         pdh.PdhCloseQuery(q)
 
 
-def trial(exe, folder, prompt, gpu):
+def trial(exe, folder, prompt, gpu, *, extended=False):
     folder.mkdir(parents=True, exist_ok=False)
     row = {
         "intent": prompt,
@@ -131,7 +131,16 @@ def trial(exe, folder, prompt, gpu):
                     t["width"] * t["height"] * 4 for t in d["textures"].values()
                 ),
             )
+            t = time.perf_counter()
             render("beauty")
+            if extended:
+                row["cpu_render_ms"] = round(1000 * (time.perf_counter() - t), 2)
+                row["editable"] = sum(m.get("editable") is not None for m in d["meshes"].values())
+                row["mesh_nodes"] = sum(bool(v.get("mesh")) for v in d["objects"].values())
+                for view in ("right", "back"):
+                    call("frame_camera", view=view, margin=1.08)
+                    render(view)
+                call("frame_camera", view="three_quarter", margin=1.08)
             try:
                 glb = folder / "model.glb"
                 call("export_asset", path=str(glb))

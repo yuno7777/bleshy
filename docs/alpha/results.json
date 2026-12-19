@@ -1,0 +1,852 @@
+{
+  "hashes": {
+    "bleshy.exe": "5e54fdd53f0f69676b0cbcdfbbeab7d708f9f761bbba63165876c04d0a44b4b5",
+    "bleshy-desktop.exe": "5cb32b854c85cdfb0c8ac7a437536f17b1d4c90619656bf5cc9bedd307e72a27"
+  },
+  "rows": [
+    {
+      "intent": "Walnut tabletop radio",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": null,
+      "valid": true,
+      "export": true,
+      "ms": 36.13,
+      "family": "audio",
+      "parts": 51,
+      "triangles": 6128,
+      "unique_meshes": 18,
+      "instance_transforms": 0,
+      "texture_bytes": 16384,
+      "cpu_render_ms": 37.22,
+      "editable": 18,
+      "mesh_nodes": 51,
+      "glb_mesh_triangles": 6128,
+      "embedded_images": 1,
+      "cpu_peak_bytes": 19628032,
+      "gpu_ms": 677.57,
+      "peak_bytes": 173400064
+    },
+    {
+      "intent": "Padded reading chair",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 161665024,
+      "valid": true,
+      "export": true,
+      "ms": 20.08,
+      "family": "seating",
+      "parts": 25,
+      "triangles": 4408,
+      "unique_meshes": 11,
+      "instance_transforms": 0,
+      "texture_bytes": 32768,
+      "cpu_render_ms": 29.13,
+      "editable": 11,
+      "mesh_nodes": 25,
+      "glb_mesh_triangles": 4408,
+      "embedded_images": 2,
+      "cpu_peak_bytes": 18632704,
+      "gpu_ms": 615.19,
+      "peak_bytes": 171319296
+    },
+    {
+      "intent": "Industrial compressor",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 161665024,
+      "valid": true,
+      "export": true,
+      "ms": 11.22,
+      "family": "assembly",
+      "parts": 61,
+      "triangles": 4008,
+      "unique_meshes": 30,
+      "instance_transforms": 0,
+      "texture_bytes": 0,
+      "cpu_render_ms": 32.83,
+      "editable": 30,
+      "mesh_nodes": 61,
+      "glb_mesh_triangles": 4008,
+      "embedded_images": 0,
+      "cpu_peak_bytes": 18362368,
+      "gpu_ms": 615.05,
+      "peak_bytes": 171458560
+    },
+    {
+      "intent": "Medical monitor",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 141541376,
+      "valid": true,
+      "export": true,
+      "ms": 15.45,
+      "family": "instrument",
+      "parts": 45,
+      "triangles": 1604,
+      "unique_meshes": 33,
+      "instance_transforms": 0,
+      "texture_bytes": 0,
+      "cpu_render_ms": 28.51,
+      "editable": 33,
+      "mesh_nodes": 45,
+      "glb_mesh_triangles": 1604,
+      "embedded_images": 0,
+      "cpu_peak_bytes": 17154048,
+      "gpu_ms": 520.99,
+      "peak_bytes": 170307584
+    },
+    {
+      "intent": "Timber gate",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 163942400,
+      "valid": true,
+      "export": true,
+      "ms": 21.91,
+      "family": "post_and_beam",
+      "parts": 52,
+      "triangles": 14268,
+      "unique_meshes": 19,
+      "instance_transforms": 0,
+      "texture_bytes": 16384,
+      "cpu_render_ms": 70.22,
+      "editable": 19,
+      "mesh_nodes": 52,
+      "glb_mesh_triangles": 14268,
+      "embedded_images": 1,
+      "cpu_peak_bytes": 20017152,
+      "gpu_ms": 509.36,
+      "peak_bytes": 172978176
+    },
+    {
+      "intent": "Utility truck",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 2437120,
+      "valid": true,
+      "export": true,
+      "ms": 25.47,
+      "family": "road_vehicle",
+      "parts": 65,
+      "triangles": 10732,
+      "unique_meshes": 15,
+      "instance_transforms": 0,
+      "texture_bytes": 32768,
+      "cpu_render_ms": 24.56,
+      "editable": 15,
+      "mesh_nodes": 65,
+      "glb_mesh_triangles": 10732,
+      "embedded_images": 2,
+      "cpu_peak_bytes": 19333120,
+      "gpu_ms": 518.54,
+      "peak_bytes": 172167168
+    },
+    {
+      "intent": "Orbital reactor",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 143638528,
+      "valid": true,
+      "export": true,
+      "ms": 13.42,
+      "family": "assembly",
+      "parts": 16,
+      "triangles": 1280,
+      "unique_meshes": 5,
+      "instance_transforms": 0,
+      "texture_bytes": 0,
+      "cpu_render_ms": 34.34,
+      "editable": 5,
+      "mesh_nodes": 16,
+      "glb_mesh_triangles": 1280,
+      "embedded_images": 0,
+      "cpu_peak_bytes": 16904192,
+      "gpu_ms": 472.36,
+      "peak_bytes": 169254912
+    },
+    {
+      "intent": "Portable oscilloscope",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 3678208,
+      "valid": true,
+      "export": true,
+      "ms": 14.49,
+      "family": "instrument",
+      "parts": 54,
+      "triangles": 1964,
+      "unique_meshes": 31,
+      "instance_transforms": 0,
+      "texture_bytes": 0,
+      "cpu_render_ms": 17.22,
+      "editable": 31,
+      "mesh_nodes": 54,
+      "glb_mesh_triangles": 1964,
+      "embedded_images": 0,
+      "cpu_peak_bytes": 17207296,
+      "gpu_ms": 579.12,
+      "peak_bytes": 170545152
+    },
+    {
+      "intent": "Studio bookshelf speaker with a wood cabinet",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 141541376,
+      "valid": true,
+      "export": true,
+      "ms": 20.25,
+      "family": "audio",
+      "parts": 21,
+      "triangles": 4784,
+      "unique_meshes": 9,
+      "instance_transforms": 0,
+      "texture_bytes": 16384,
+      "cpu_render_ms": 26.86,
+      "editable": 9,
+      "mesh_nodes": 21,
+      "glb_mesh_triangles": 4784,
+      "embedded_images": 1,
+      "cpu_peak_bytes": 18173952,
+      "gpu_ms": 564.48,
+      "peak_bytes": 171438080
+    },
+    {
+      "intent": "Portable cardiac analyzer with travel grip",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 3579904,
+      "valid": true,
+      "export": true,
+      "ms": 15.25,
+      "family": "instrument",
+      "parts": 45,
+      "triangles": 1604,
+      "unique_meshes": 33,
+      "instance_transforms": 0,
+      "texture_bytes": 0,
+      "cpu_render_ms": 19.97,
+      "editable": 33,
+      "mesh_nodes": 45,
+      "glb_mesh_triangles": 1604,
+      "embedded_images": 0,
+      "cpu_peak_bytes": 17403904,
+      "gpu_ms": 522.25,
+      "peak_bytes": 170946560
+    },
+    {
+      "intent": "Garden irrigation controller",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": null,
+      "valid": false,
+      "export": false,
+      "failure": "{'code': 'INVALID_PARAMETER', 'field': 'intent', 'message': 'unknown subject. Try a person, bird, vehicle, gate, tree, chair, arm or speaker'}",
+      "ms": 11.87,
+      "peak_bytes": 8806400
+    },
+    {
+      "intent": "Modern bedroom",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 163942400,
+      "valid": true,
+      "export": true,
+      "ms": 23.84,
+      "family": "environment",
+      "parts": 189,
+      "triangles": 4992,
+      "unique_meshes": 90,
+      "instance_transforms": 0,
+      "texture_bytes": 40960,
+      "cpu_render_ms": 33.31,
+      "editable": 90,
+      "mesh_nodes": 189,
+      "glb_mesh_triangles": 4992,
+      "embedded_images": 4,
+      "cpu_peak_bytes": 20791296,
+      "gpu_ms": 512.28,
+      "peak_bytes": 174387200
+    },
+    {
+      "intent": "Electronics workshop",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 3903488,
+      "valid": true,
+      "export": true,
+      "ms": 23.09,
+      "family": "environment",
+      "parts": 323,
+      "triangles": 7880,
+      "unique_meshes": 129,
+      "instance_transforms": 0,
+      "texture_bytes": 8192,
+      "cpu_render_ms": 50.5,
+      "editable": 129,
+      "mesh_nodes": 323,
+      "glb_mesh_triangles": 7880,
+      "embedded_images": 2,
+      "cpu_peak_bytes": 25403392,
+      "gpu_ms": 506.14,
+      "peak_bytes": 178085888
+    },
+    {
+      "intent": "Industrial warehouse",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 161665024,
+      "valid": true,
+      "export": true,
+      "ms": 18.77,
+      "family": "environment",
+      "parts": 278,
+      "triangles": 5900,
+      "unique_meshes": 100,
+      "instance_transforms": 0,
+      "texture_bytes": 8192,
+      "cpu_render_ms": 35.73,
+      "editable": 100,
+      "mesh_nodes": 278,
+      "glb_mesh_triangles": 5900,
+      "embedded_images": 2,
+      "cpu_peak_bytes": 23728128,
+      "gpu_ms": 538.05,
+      "peak_bytes": 175845376
+    },
+    {
+      "intent": "Cyberpunk street",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 163942400,
+      "valid": true,
+      "export": true,
+      "ms": 19.71,
+      "family": "environment",
+      "parts": 138,
+      "triangles": 2800,
+      "unique_meshes": 26,
+      "instance_transforms": 0,
+      "texture_bytes": 4096,
+      "cpu_render_ms": 31.35,
+      "editable": 26,
+      "mesh_nodes": 138,
+      "glb_mesh_triangles": 2800,
+      "embedded_images": 1,
+      "cpu_peak_bytes": 18587648,
+      "gpu_ms": 529.61,
+      "peak_bytes": 171491328
+    },
+    {
+      "intent": "Forest campsite",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 163807232,
+      "valid": true,
+      "export": true,
+      "ms": 22.86,
+      "family": "environment",
+      "parts": 161,
+      "triangles": 7228,
+      "unique_meshes": 72,
+      "instance_transforms": 0,
+      "texture_bytes": 32768,
+      "cpu_render_ms": 15.16,
+      "editable": 72,
+      "mesh_nodes": 161,
+      "glb_mesh_triangles": 7228,
+      "embedded_images": 2,
+      "cpu_peak_bytes": 20582400,
+      "gpu_ms": 513.45,
+      "peak_bytes": 175001600
+    },
+    {
+      "intent": "Science fiction research station",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 8749056,
+      "valid": true,
+      "export": true,
+      "ms": 18.59,
+      "family": "environment",
+      "parts": 282,
+      "triangles": 5780,
+      "unique_meshes": 89,
+      "instance_transforms": 0,
+      "texture_bytes": 8192,
+      "cpu_render_ms": 42.6,
+      "editable": 89,
+      "mesh_nodes": 282,
+      "glb_mesh_triangles": 5780,
+      "embedded_images": 2,
+      "cpu_peak_bytes": 23748608,
+      "gpu_ms": 562.06,
+      "peak_bytes": 175652864
+    },
+    {
+      "intent": "Medieval marketplace",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 2437120,
+      "valid": true,
+      "export": true,
+      "ms": 20.15,
+      "family": "environment",
+      "parts": 154,
+      "triangles": 5384,
+      "unique_meshes": 19,
+      "instance_transforms": 0,
+      "texture_bytes": 8192,
+      "cpu_render_ms": 26.38,
+      "editable": 19,
+      "mesh_nodes": 154,
+      "glb_mesh_triangles": 5384,
+      "embedded_images": 2,
+      "cpu_peak_bytes": 19681280,
+      "gpu_ms": 512.25,
+      "peak_bytes": 172818432
+    },
+    {
+      "intent": "Modern office",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 2437120,
+      "valid": true,
+      "export": true,
+      "ms": 14.15,
+      "family": "environment",
+      "parts": 229,
+      "triangles": 6120,
+      "unique_meshes": 87,
+      "instance_transforms": 0,
+      "texture_bytes": 40960,
+      "cpu_render_ms": 42.78,
+      "editable": 87,
+      "mesh_nodes": 229,
+      "glb_mesh_triangles": 6120,
+      "embedded_images": 4,
+      "cpu_peak_bytes": 22233088,
+      "gpu_ms": 481.35,
+      "peak_bytes": 175157248
+    },
+    {
+      "intent": "Connected multi-room apartment",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 11001856,
+      "valid": true,
+      "export": true,
+      "ms": 20.93,
+      "family": "environment",
+      "parts": 289,
+      "triangles": 7604,
+      "unique_meshes": 119,
+      "instance_transforms": 0,
+      "texture_bytes": 40960,
+      "cpu_render_ms": 25.54,
+      "editable": 119,
+      "mesh_nodes": 289,
+      "glb_mesh_triangles": 7604,
+      "embedded_images": 4,
+      "cpu_peak_bytes": 24530944,
+      "gpu_ms": 518.54,
+      "peak_bytes": 176685056
+    },
+    {
+      "intent": "Arctic weather observation laboratory",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 10006528,
+      "valid": true,
+      "export": true,
+      "ms": 13.77,
+      "family": "environment",
+      "parts": 309,
+      "triangles": 6384,
+      "unique_meshes": 101,
+      "instance_transforms": 0,
+      "texture_bytes": 8192,
+      "cpu_render_ms": 36.02,
+      "editable": 101,
+      "mesh_nodes": 309,
+      "glb_mesh_triangles": 6384,
+      "embedded_images": 2,
+      "cpu_peak_bytes": 25047040,
+      "gpu_ms": 515.02,
+      "peak_bytes": 176226304
+    },
+    {
+      "intent": "midnight blue hiking backpack",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": null,
+      "valid": false,
+      "export": false,
+      "failure": "{'code': 'INVALID_PARAMETER', 'field': 'intent', 'message': 'unknown subject. Try a person, bird, vehicle, gate, tree, chair, arm or speaker'}",
+      "ms": 8.02,
+      "peak_bytes": 8843264
+    },
+    {
+      "intent": "sage bedside cabinet",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 11005952,
+      "valid": true,
+      "export": true,
+      "ms": 17.39,
+      "family": "cabinet",
+      "parts": 19,
+      "triangles": 3060,
+      "unique_meshes": 6,
+      "instance_transforms": 0,
+      "texture_bytes": 0,
+      "cpu_render_ms": 17.12,
+      "editable": 6,
+      "mesh_nodes": 19,
+      "glb_mesh_triangles": 3060,
+      "embedded_images": 0,
+      "cpu_peak_bytes": 16498688,
+      "gpu_ms": 518.58,
+      "peak_bytes": 169385984
+    },
+    {
+      "intent": "sage typewriter",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": null,
+      "valid": false,
+      "export": false,
+      "failure": "{'code': 'INVALID_PARAMETER', 'field': 'intent', 'message': 'unknown subject. Try a person, bird, vehicle, gate, tree, chair, arm or speaker'}",
+      "ms": 12.53,
+      "peak_bytes": 8826880
+    },
+    {
+      "intent": "ivory bookshelf speaker",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 10006528,
+      "valid": true,
+      "export": true,
+      "ms": 12.98,
+      "family": "audio",
+      "parts": 21,
+      "triangles": 4784,
+      "unique_meshes": 9,
+      "instance_transforms": 0,
+      "texture_bytes": 0,
+      "cpu_render_ms": 19.75,
+      "editable": 9,
+      "mesh_nodes": 21,
+      "glb_mesh_triangles": 4784,
+      "embedded_images": 0,
+      "cpu_peak_bytes": 18124800,
+      "gpu_ms": 579.21,
+      "peak_bytes": 170958848
+    },
+    {
+      "intent": "ivory field amplifier",
+      "agent_tokens": 0,
+      "gpu_sample_peak_bytes": 10006528,
+      "valid": true,
+      "export": true,
+      "ms": 16.92,
+      "family": "instrument",
+      "parts": 28,
+      "triangles": 868,
+      "unique_meshes": 13,
+      "instance_transforms": 0,
+      "texture_bytes": 0,
+      "cpu_render_ms": 26.08,
+      "editable": 13,
+      "mesh_nodes": 28,
+      "glb_mesh_triangles": 868,
+      "embedded_images": 0,
+      "cpu_peak_bytes": 16556032,
+      "gpu_ms": 533.26,
+      "peak_bytes": 169267200
+    }
+  ],
+  "glb_validation": {
+    "version": "2.0.0-dev.3.10",
+    "original": {
+      "0": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "1": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "2": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "3": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "4": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "5": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "6": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "7": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "8": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "9": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "11": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "12": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "13": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "14": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "15": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "16": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "17": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "18": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "19": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "20": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "22": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "24": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "25": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      }
+    },
+    "workflows": {
+      "A.glb": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "B.glb": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "C.glb": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "E.glb": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "F.glb": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "G.glb": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      },
+      "I.glb": {
+        "errors": 0,
+        "warnings": 0,
+        "codes": []
+      }
+    }
+  },
+  "workflows": {
+    "A": true,
+    "B": 241,
+    "C": "#594c45",
+    "D": [
+      54,
+      84
+    ],
+    "E": true,
+    "F": 203,
+    "G": true,
+    "I": 298
+  },
+  "source": "1d08846",
+  "windows_qa": {
+    "columns": [
+      "case",
+      "elapsed_seconds",
+      "peak_working_set_mib",
+      "cpu_seconds",
+      "exit_code"
+    ],
+    "rows": [
+      [
+        "create",
+        3.37,
+        239.02,
+        1.156,
+        0
+      ],
+      [
+        "model",
+        1.88,
+        241.36,
+        1.172,
+        0
+      ],
+      [
+        "bedroom",
+        1.71,
+        240.05,
+        0.797,
+        0
+      ],
+      [
+        "library",
+        1.6,
+        237.45,
+        0.797,
+        0
+      ],
+      [
+        "mcp",
+        1.68,
+        239.16,
+        0.953,
+        0
+      ],
+      [
+        "recovery",
+        0.86,
+        237.75,
+        0.656,
+        0
+      ],
+      [
+        "compact",
+        1.47,
+        226.18,
+        0.766,
+        0
+      ],
+      [
+        "chat",
+        1.46,
+        237.46,
+        0.812,
+        0
+      ],
+      [
+        "material",
+        1.54,
+        242.8,
+        0.891,
+        0
+      ],
+      [
+        "empty",
+        0.78,
+        227.9,
+        0.594,
+        0
+      ],
+      [
+        "failure",
+        0.86,
+        221.04,
+        0.578,
+        0
+      ],
+      [
+        "settings",
+        1.5,
+        226.0,
+        0.781,
+        0
+      ],
+      [
+        "render",
+        1.51,
+        231.75,
+        0.859,
+        0
+      ],
+      [
+        "reference",
+        1.69,
+        237.97,
+        1.016,
+        0
+      ],
+      [
+        "import",
+        1.72,
+        240.11,
+        0.953,
+        0
+      ],
+      [
+        "active",
+        1.23,
+        227.1,
+        0.75,
+        0
+      ],
+      [
+        "preview",
+        2.36,
+        239.42,
+        1.219,
+        0
+      ],
+      [
+        "packs",
+        1.73,
+        239.42,
+        0.906,
+        0
+      ]
+    ]
+  }
+}

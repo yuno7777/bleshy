@@ -1,0 +1,328 @@
+{
+  "sha256": "5e54fdd53f0f69676b0cbcdfbbeab7d708f9f761bbba63165876c04d0a44b4b5",
+  "rows": [
+    {
+      "intent": "Walnut tabletop radio",
+      "quality": "draft",
+      "parts": 36,
+      "triangles": 540,
+      "unique_meshes": 14,
+      "texture_bytes": 0,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft"
+      ],
+      "median_ms": 14.23,
+      "peak_bytes": 9625600
+    },
+    {
+      "intent": "Walnut tabletop radio",
+      "quality": "lightweight",
+      "parts": 39,
+      "triangles": 1316,
+      "unique_meshes": 17,
+      "texture_bytes": 4096,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "lightweight"
+      ],
+      "median_ms": 11.42,
+      "peak_bytes": 10838016
+    },
+    {
+      "intent": "Walnut tabletop radio",
+      "quality": "standard",
+      "parts": 51,
+      "triangles": 6128,
+      "unique_meshes": 18,
+      "texture_bytes": 16384,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "standard"
+      ],
+      "median_ms": 18.98,
+      "peak_bytes": 11755520
+    },
+    {
+      "intent": "Walnut tabletop radio",
+      "quality": "high",
+      "parts": 67,
+      "triangles": 12200,
+      "unique_meshes": 21,
+      "texture_bytes": 65536,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "high"
+      ],
+      "median_ms": 29.93,
+      "peak_bytes": 12701696
+    },
+    {
+      "intent": "Walnut tabletop radio",
+      "quality": "studio",
+      "parts": 77,
+      "triangles": 18520,
+      "unique_meshes": 22,
+      "texture_bytes": 262144,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "studio"
+      ],
+      "median_ms": 41.28,
+      "peak_bytes": 13651968
+    },
+    {
+      "intent": "Research console",
+      "quality": "draft",
+      "parts": 45,
+      "triangles": 552,
+      "unique_meshes": 10,
+      "texture_bytes": 0,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft"
+      ],
+      "median_ms": 15.3,
+      "peak_bytes": 9605120
+    },
+    {
+      "intent": "Research console",
+      "quality": "lightweight",
+      "parts": 45,
+      "triangles": 568,
+      "unique_meshes": 10,
+      "texture_bytes": 0,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft",
+        "lightweight"
+      ],
+      "median_ms": 15.75,
+      "peak_bytes": 9609216
+    },
+    {
+      "intent": "Research console",
+      "quality": "standard",
+      "parts": 65,
+      "triangles": 1424,
+      "unique_meshes": 10,
+      "texture_bytes": 0,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "lightweight",
+        "standard"
+      ],
+      "median_ms": 13.68,
+      "peak_bytes": 9801728
+    },
+    {
+      "intent": "Research console",
+      "quality": "high",
+      "parts": 79,
+      "triangles": 3064,
+      "unique_meshes": 24,
+      "texture_bytes": 0,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "high",
+        "standard"
+      ],
+      "median_ms": 17.82,
+      "peak_bytes": 10481664
+    },
+    {
+      "intent": "Research console",
+      "quality": "studio",
+      "parts": 114,
+      "triangles": 8876,
+      "unique_meshes": 43,
+      "texture_bytes": 0,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "high",
+        "studio"
+      ],
+      "median_ms": 18.34,
+      "peak_bytes": 11980800
+    },
+    {
+      "intent": "Industrial workshop",
+      "quality": "draft",
+      "parts": 294,
+      "triangles": 5832,
+      "unique_meshes": 105,
+      "texture_bytes": 0,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft"
+      ],
+      "median_ms": 16.36,
+      "peak_bytes": 11362304
+    },
+    {
+      "intent": "Industrial workshop",
+      "quality": "lightweight",
+      "parts": 312,
+      "triangles": 6480,
+      "unique_meshes": 109,
+      "texture_bytes": 0,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft",
+        "lightweight"
+      ],
+      "median_ms": 16.01,
+      "peak_bytes": 11481088
+    },
+    {
+      "intent": "Industrial workshop",
+      "quality": "standard",
+      "parts": 354,
+      "triangles": 8232,
+      "unique_meshes": 133,
+      "texture_bytes": 8192,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft",
+        "lightweight",
+        "standard"
+      ],
+      "median_ms": 20.16,
+      "peak_bytes": 12800000
+    },
+    {
+      "intent": "Industrial workshop",
+      "quality": "high",
+      "parts": 429,
+      "triangles": 31224,
+      "unique_meshes": 172,
+      "texture_bytes": 32768,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft",
+        "high",
+        "lightweight",
+        "standard"
+      ],
+      "median_ms": 42.26,
+      "peak_bytes": 16265216
+    },
+    {
+      "intent": "Industrial workshop",
+      "quality": "studio",
+      "parts": 534,
+      "triangles": 57052,
+      "unique_meshes": 194,
+      "texture_bytes": 131072,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft",
+        "high",
+        "lightweight",
+        "standard",
+        "studio"
+      ],
+      "median_ms": 60.48,
+      "peak_bytes": 19218432
+    },
+    {
+      "intent": "Modern bedroom",
+      "quality": "draft",
+      "parts": 167,
+      "triangles": 3892,
+      "unique_meshes": 69,
+      "texture_bytes": 0,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft"
+      ],
+      "median_ms": 14.15,
+      "peak_bytes": 10674176
+    },
+    {
+      "intent": "Modern bedroom",
+      "quality": "lightweight",
+      "parts": 167,
+      "triangles": 3956,
+      "unique_meshes": 69,
+      "texture_bytes": 8192,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft",
+        "lightweight"
+      ],
+      "median_ms": 17.18,
+      "peak_bytes": 11509760
+    },
+    {
+      "intent": "Modern bedroom",
+      "quality": "standard",
+      "parts": 188,
+      "triangles": 4960,
+      "unique_meshes": 90,
+      "texture_bytes": 40960,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft",
+        "lightweight",
+        "standard"
+      ],
+      "median_ms": 19.36,
+      "peak_bytes": 11612160
+    },
+    {
+      "intent": "Modern bedroom",
+      "quality": "high",
+      "parts": 196,
+      "triangles": 17004,
+      "unique_meshes": 97,
+      "texture_bytes": 163840,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft",
+        "high",
+        "lightweight",
+        "standard"
+      ],
+      "median_ms": 37.09,
+      "peak_bytes": 14102528
+    },
+    {
+      "intent": "Modern bedroom",
+      "quality": "studio",
+      "parts": 228,
+      "triangles": 35964,
+      "unique_meshes": 116,
+      "texture_bytes": 655360,
+      "agent_tokens": 0,
+      "reopened": true,
+      "profiles": [
+        "draft",
+        "high",
+        "standard",
+        "studio"
+      ],
+      "median_ms": 54.1,
+      "peak_bytes": 16539648
+    }
+  ]
+}
