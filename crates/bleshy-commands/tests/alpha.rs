@@ -63,3 +63,46 @@ fn room_addition_and_navigation() {
     call(&mut e, json!({"op":"undo"}));
     assert_eq!(e.scene.objects.len(), before);
 }
+
+#[test]
+fn upgrade_adds_detail_without_moving_existing_components() {
+    let mut e = CommandEngine::new("detail", Default::default());
+    let root = call(
+        &mut e,
+        json!({"op":"generate","intent":"oak oscilloscope","quality":"draft"}),
+    )["root_id"]
+        .clone();
+    let before = e.scene.objects.len();
+    let id = e
+        .scene
+        .objects
+        .values()
+        .find(|o| o.mesh.is_some())
+        .unwrap()
+        .id;
+    let mut tf = e.scene.objects[&id].local_transform;
+    tf.translation.x += 0.07;
+    e.scene.set_transform(id, tf).unwrap();
+    call(
+        &mut e,
+        json!({"op":"set_generation_profile","object_id":root,"quality":"studio"}),
+    );
+    assert!(e.scene.objects.len() > before);
+    assert_eq!(e.scene.objects[&id].local_transform, tf);
+    assert!(!e.scene.textures.is_empty());
+    e.scene
+        .objects
+        .get_mut(&id)
+        .unwrap()
+        .metadata
+        .insert("locked".into(), "true".into());
+    assert!(
+        !e.execute(
+            serde_json::from_value(
+                json!({"op":"transform_object","object_id":root,"transform":tf})
+            )
+            .unwrap()
+        )
+        .ok
+    );
+}

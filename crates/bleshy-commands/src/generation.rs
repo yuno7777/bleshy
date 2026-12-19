@@ -111,7 +111,10 @@ impl Builder<'_> {
         {
             return Err(invalid("profile part or time limit reached"));
         }
-        let n = self.labels.entry(label.into()).or_default();
+        let n = self
+            .labels
+            .entry(format!("{}/{label}", self.path))
+            .or_default();
         *n += 1;
         let path = format!("{}/{}_{n}", self.path, label);
         self.total += self.scene.meshes[&mesh].render.triangle_count();
@@ -135,6 +138,10 @@ impl Builder<'_> {
         meta.insert(
             "quality".into(),
             format!("{:?}", self.plan.current).to_lowercase(),
+        );
+        meta.insert(
+            "generated_material".into(),
+            serde_json::to_string(&mat).unwrap(),
         );
         if self.plan.simple {
             meta.insert("compact".into(), "true".into());
@@ -598,6 +605,14 @@ pub(crate) fn build(
         .unwrap()
         .metadata
         .insert("subject".into(), head.into());
+    if !environment && q.portrait_path.is_none() && q.head_fit.is_none() {
+        let mut recipe = q.clone();
+        recipe.quality = Some(g.plan.base);
+        g.scene.objects.get_mut(&root).unwrap().metadata.insert(
+            "native_recipe".into(),
+            serde_json::to_string(&recipe).unwrap(),
+        );
+    }
     Ok((root, g.count, g.total, family, "native"))
 }
 impl Builder<'_> {

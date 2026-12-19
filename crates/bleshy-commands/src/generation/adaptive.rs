@@ -274,6 +274,10 @@ pub(crate) fn set_quality(
     let mut replaced = std::collections::BTreeSet::new();
     let start = Instant::now();
     let bytes = crate::scene_approx_memory_bytes(s);
+    if regions::protected(s, root) {
+        return Err(invalid("missing or locked selection"));
+    }
+    let added = restore_detail(s, root, q, b)?;
     while let Some(id) = stack.pop() {
         if !visited.insert(id) {
             return Err(invalid("invalid hierarchy"));
@@ -359,5 +363,89 @@ pub(crate) fn set_quality(
         ));
     }
     s.revision = s.revision.next();
-    Ok(json!({"changed":changed,"quality":q,"triangles":total,"object_id":root}))
+    Ok(json!({"added":added,"changed":changed,"quality":q,"triangles":total,"object_id":root}))
+}
+
+// Replay only a native asset in isolation. Keep user transforms, IDs and assigned finishes.
+fn restore_detail(
+    s: &mut Scene,
+    root: ObjectId,
+    q: Quality,
+    b: &ResourceBudgets,
+) -> BleshyResult<usize> {
+    let Some(raw) = s.objects[&root].metadata.get("native_recipe") else {
+        return Ok(0);
+    };
+    let mut req: Request =
+        serde_json::from_str(raw).map_err(|_| invalid("invalid native recipe"))?;
+    if req.portrait_path.is_some() || req.head_fit.is_some() {
+        return Err(invalid(
+            "external inputs are not supported during detail restoration",
+        ));
+    }
+    if req.quality.is_some_and(|prev| prev >= q) {
+        return Ok(0);
+    }
+    req.name = Some(s.objects[&root].name.clone());
+    req.quality = Some(q);
+    let mut preview = Scene::new("Detail");
+    let (source, _, _, _, route) = build(&mut preview, &req, b)?;
+    if route != "native"
+        || preview.objects[&source].metadata.get("family")
+            != s.objects[&root].metadata.get("family")
+    {
+        return Err(invalid("recipe family mismatch"));
+    }
+    for tex in preview.textures.into_values() {
+        s.add_texture_checked((*tex).clone(), b)?;
+    }
+    for mat in preview.materials.definitions.into_values() {
+        s.materials.insert_definition(mat);
+    }
+    let mut pairs = vec![(source, root)];
+    let mut added = 0;
+    while let Some((from, to)) = pairs.pop() {
+        let mut existing: BTreeMap<_, _> = s.objects[&to]
+            .children
+            .iter()
+            .map(|id| (s.objects[id].name.clone(), *id))
+            .collect();
+        for child in &preview.objects[&from].children {
+            let node = &preview.objects[child];
+            let dest = if let Some(id) = existing.remove(&node.name) {
+                let old = s.objects.get_mut(&id).unwrap();
+                if old.metadata.get("generated_material").is_some_and(|m| {
+                    old.material_overrides
+                        .get(&0)
+                        .is_some_and(|v| serde_json::to_string(v).unwrap() == *m)
+                }) {
+                    old.material_overrides = node.material_overrides.clone();
+                    if let Some(v) = node.metadata.get("generated_material") {
+                        old.metadata.insert("generated_material".into(), v.clone());
+                    }
+                }
+                id
+            } else {
+                if let Some(mid) = node.mesh
+                    && !s.meshes.contains_key(&mid)
+                {
+                    s.add_mesh(preview.meshes[&mid].clone());
+                }
+                let id =
+                    s.create_object(&node.name, node.mesh, node.local_transform, Some(to), b)?;
+                let fresh = s.objects.get_mut(&id).unwrap();
+                fresh.metadata = node.metadata.clone();
+                fresh.material_overrides = node.material_overrides.clone();
+                added += 1;
+                id
+            };
+            pairs.push((*child, dest));
+        }
+    }
+    s.objects
+        .get_mut(&root)
+        .unwrap()
+        .metadata
+        .insert("native_recipe".into(), serde_json::to_string(&req).unwrap());
+    Ok(added)
 }
