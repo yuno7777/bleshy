@@ -23,6 +23,7 @@ use bleshy_core::{CancellationToken, QualityPreset, ResourceBudgets};
 use bleshy_geometry::SemanticSelector;
 use bleshy_material::list_presets;
 use bleshy_render::{RenderBackend, RenderPassKind};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -82,7 +83,7 @@ pub fn mcp_tool_definitions() -> Value {
                 "properties": {
                     "dsl": { "type": "string", "description": "Multi-line pipe DSL script" },
                     "command": { "type": "object", "description": "Single typed Command JSON" },
-                    "commands": { "type": "array", "description": "Ordered array of Command JSON objects" }
+                    "commands": { "type": "array", "description": "Ordered commands. Stops at first failure (zero-based failed_index). Earlier edits remain." }
                 }
             }
         },
@@ -205,7 +206,7 @@ pub fn handle_mcp_request(session: &mut McpSession, req: &Value) -> Option<Value
                         "type": "text",
                         "text": serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into())
                     }],
-                    "isError": false
+                    "isError": payload.get("ok").and_then(Value::as_bool) == Some(false)
                 })),
                 Err(msg) => Ok(json!({
                     "content": [{
@@ -348,11 +349,28 @@ fn dispatch_tool(session: &mut McpSession, name: &str, args: &Value) -> Result<V
                 return Ok(serde_json::to_value(resp).unwrap_or(Value::Null));
             }
             if let Some(cmds_val) = args.get("commands") {
-                let cmds: Vec<Command> = serde_json::from_value(cmds_val.clone())
-                    .map_err(|e| format!("invalid commands array: {e}"))?;
+                // Validate the entire batch before allowing any side effects.
+                let items = cmds_val.as_array().ok_or("commands must be an array")?;
+                let cmds = items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| {
+                        Command::deserialize(value).map_err(|e| {
+                            format!("invalid commands[{index}]: {e}. No commands executed.")
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 let resps = session.engine.execute_batch(cmds, true);
-                let ok_all = resps.iter().all(|r| r.ok);
-                return Ok(json!({ "ok": ok_all, "results": resps }));
+                if let Some(failure) = resps.last().filter(|r| !r.ok) {
+                    return Ok(json!({
+                        "ok": false,
+                        "failed_index": resps.len() - 1,
+                        "skipped": items.len() - resps.len(),
+                        "error": failure.error,
+                        "results": resps,
+                    }));
+                }
+                return Ok(json!({ "ok": true, "results": resps }));
             }
             Err("bleshy_exec requires one of 'dsl', 'command', or 'commands'".into())
         }

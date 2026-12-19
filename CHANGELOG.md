@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- MCP now flags failed engine operations with `isError`. Failed command batches report the failing index and skipped count, and malformed batches identify the invalid item before execution.
+
 - Fixed checkpoint and candidate restores leaking undo steps or losing redo history during transactions. Finish the active transaction before undoing, redoing or switching branches.
 
 - GLB exports and Studio GLB copies now replace the destination only after writing a complete file. Rust callers can move a frozen `GlbSnapshot` to a writer thread while editing or restoring the scene.

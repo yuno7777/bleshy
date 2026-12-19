@@ -20,6 +20,14 @@ Initialize the client, list tools and call `bleshy_discover` with `{"query":"gen
 
 Inspect by query or page through a parent's children using next as offset. If placement fails, inspect nearby objects. A failed change leaves the prior revision intact. Use native saves for editable projects. GLB exports can lose application-specific metadata.
 
+### Recovering from a failed tool call
+
+Check `result.isError` before continuing. For tool failures, parse `result.content[0].text` as JSON. Engine errors include a code and message, and may include a field and remediation. Invalid tool arguments can return a plain string in `error`. A JSON-RPC protocol error appears outside `result`.
+
+For `bleshy_exec` batches, Bleshy decodes the entire array before execution. A malformed item such as `commands[1]` prevents every command from running. Correct the input and resubmit the batch.
+
+If execution starts and a command fails, `failed_index` is zero-based. For example, `failed_index: 1` and `skipped: 1` mean the first command succeeded, the second failed and the third never ran. Read `results` for each attempted command and `error` for the failure. Check the current scene before retrying. Earlier edits can remain, so replaying the whole batch can duplicate work. If you opened a transaction, decide whether to roll it back first.
+
 ### Restoring a checkpoint inside a transaction
 
 Call `bleshy_transaction` with `{"action":"begin","label":"try recovery"}`, then `{"action":"restore","checkpoint_id":"CHECKPOINT_ID"}`. Inspect the scene and make any follow-up edits. Choose `commit` to keep the entire recovery as one undo step or `rollback` to recover the starting scene and preserve the prior undo and redo stacks.
