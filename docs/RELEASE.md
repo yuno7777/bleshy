@@ -1,15 +1,30 @@
-# Bleshy v0.1.0 Alpha | First Public Release
+**v0.1.0-alpha** · First public preview · Windows x64
 
-Bleshy is a local Rust engine and native Windows editor for building editable 3D assets and environments with short descriptions or MCP commands.
+[**Download Bleshy Studio**](https://github.com/yuno7777/bleshy/releases/download/v0.1.0-alpha/Bleshy-v0.1.0-alpha-windows-x64.zip) · [SHA-256](https://github.com/yuno7777/bleshy/releases/download/v0.1.0-alpha/SHA256SUMS.txt) · [Setup and MCP](https://github.com/yuno7777/bleshy/blob/v0.1.0-alpha/docs/START_HERE.md)
 
-- Generate physical objects, workshops, furnished rooms and outdoor scenes.
-- Choose from five quality profiles, adjust regional detail, transform assemblies and reuse versioned construction recipes.
-- Save native projects or export GLB. Use the CLI or MCP over stdio without a cloud account.
+Bleshy is a Rust-native 3D editor and generation engine for people and AI agents. Try **electronics workshop** in Create, then ask for **move desk closer to the window**.
 
-Download the Windows x64 ZIP and SHA256SUMS.txt. Verify the file with Get-FileHash, extract the ZIP and open Bleshy.exe. The Alpha is unsigned. Start with **walnut radio** in Create. See the [quick start](https://github.com/yuno7777/bleshy/blob/v0.1.0-alpha/docs/START_HERE.md).
+- **Build editable objects.** Generate a radio, oscilloscope or chair and select individual parts, from the housing to a single knob.
+- **Compose a scene.** Start with a furnished room, workshop or outdoor scene. Move whole assemblies and make local changes without replacing the project.
+- **Choose your detail.** Start in Draft and upgrade a selection through Lightweight, Standard, High or Studio.
+- **Work with an agent.** Connect over MCP, inspect a scene, replay a recipe or generate a coordinated set of variants.
+- **Keep the files local.** Save editable projects or export GLB. Native generation needs no cloud account or model download.
 
-The pre-release Windows benchmark generated 23 editable exports from 26 briefs, with 18.77 ms median generation across successes on one RTX 4060 laptop. All 23 passed independent GLB validation. Structural validity does not guarantee artistic quality.
+![Bleshy objects and environments](https://raw.githubusercontent.com/yuno7777/bleshy/v0.1.0-alpha/docs/showcase/gallery.jpg)
 
-The vocabulary is limited. Some environments reuse layouts and Studio differences can be subtle at room scale. Reconstruction and optional neural workers are experimental. Linux and macOS desktop sessions and long interactive editing runs remain unverified.
+### Install on Windows
 
-[Contributions](https://github.com/yuno7777/bleshy/blob/v0.1.0-alpha/CONTRIBUTING.md) and small reproducible bug reports are welcome.
+Extract the ZIP and open **Bleshy.exe**. The Alpha is unsigned. To verify the download, compare the output of `Get-FileHash .\Bleshy-v0.1.0-alpha-windows-x64.zip` with SHA256SUMS.txt.
+
+<details>
+<summary>Performance, limitations and changelog</summary>
+
+The frozen pre-release benchmark produced 23 editable exports from 26 briefs on one RTX 4060 laptop. Median generation took 18.77 ms across successes. All 23 passed independent GLB validation. This measures structure, not artistic accuracy.
+
+Unsupported categories can fail. Some rooms reuse layouts, and Studio improvements can be subtle at room scale. Reconstruction and optional neural workers are experimental. Linux and macOS desktop behavior and long editing sessions remain unverified.
+
+[Benchmark details](https://github.com/yuno7777/bleshy/blob/v0.1.0-alpha/docs/alpha/HANDOFF.md) · [Full changelog](https://github.com/yuno7777/bleshy/blob/v0.1.0-alpha/CHANGELOG.md)
+
+</details>
+
+[Contributions](https://github.com/yuno7777/bleshy/blob/v0.1.0-alpha/CONTRIBUTING.md) and [reproducible bug reports](https://github.com/yuno7777/bleshy/issues/new/choose) are welcome.

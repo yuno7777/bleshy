@@ -41,7 +41,7 @@ let command = serde_json::from_str(r#"{"op":"generate","intent":"desk lamp"}"#).
 assert!(engine.execute(command).ok);
 ```
 
-[CLI reference](docs/CLI_REFERENCE.md) · [MCP, Rust and recipes](docs/INTEGRATION.md) · [Architecture](docs/architecture/overview.md)
+[Documentation](docs/README.md) | [CLI reference](docs/CLI_REFERENCE.md) · [MCP, Rust and recipes](docs/INTEGRATION.md) · [Architecture](docs/architecture/overview.md)
 
 ## Build from source
 

@@ -1,6 +1,6 @@
 # Bleshy 0.1 Alpha engineering handoff
 
-Engine revision 1d08846, Windows x64. Keep the repository private. The verified scope is local procedural modelling, cutaway environments and editable exports. Treat this as an internal Alpha. The remaining limitations below should be visible to testers.
+Historical benchmark at engine revision 1d08846, Windows x64. The verified scope is local procedural modelling, cutaway environments and editable exports. The shipping build adds a vertex-cache safeguard. See the [release notes](../RELEASE.md) for current scope.
 
 ## Reproduction
 

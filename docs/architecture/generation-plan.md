@@ -4,7 +4,7 @@ Planning only · baseline 1f0591f · Apache-2.0 Rust core · local by default
 
 **First prove that a modest agent can request an unfamiliar asset, inspect it, and correct one part without writing geometry code.** Use the existing scene, compiler and render passes. Make the first experiment work with no network, GPU, downloads or model runtime. Add learned components only where an ablation shows a quality gain.
 
-[Source audit and model shortlist](../research/generation-audit.md) · [Frozen benchmark protocol](../benchmarks/generation-evaluation.md) · [Prior evidence](../milestone5/TASK_LEDGER.md)
+[Source audit and model shortlist](../research/generation-audit.md) · [Frozen benchmark protocol](../benchmarks/generation-evaluation.md) · [Prior evidence](../archive/milestone5/TASK_LEDGER.md)
 
 ## Product contract
 
