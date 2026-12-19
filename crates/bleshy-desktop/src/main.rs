@@ -118,6 +118,7 @@ struct Studio {
     zoom: f32,
     packs: Vec<PathBuf>,
     pack_path: String,
+    python: String,
     chat_enabled: bool,
 }
 impl Studio {
@@ -158,6 +159,7 @@ impl Studio {
             zoom: 1.,
             packs: vec![],
             pack_path: String::new(),
+            python: std::env::var("BLESHY_PYTHON").unwrap_or_default(),
             chat_enabled: std::env::var_os("BLESHY_CHAT_URL").is_some()
                 && std::env::var_os("BLESHY_CHAT_MODEL").is_some(),
         };
@@ -243,6 +245,14 @@ impl Studio {
         };
         self.task = None;
         match reply {
+            Reply::Analysis(msg) => {
+                if dir.join("depth.png").is_file() {
+                    self.reference(&dir.join("depth.png"), ctx);
+                } else {
+                    let _ = fs::remove_dir(&dir);
+                }
+                self.status = msg;
+            }
             Reply::Failed(msg) => self.status = msg,
             Reply::Message(msg) => {
                 self.conversation.push(["assistant".into(), msg]);
@@ -267,6 +277,7 @@ impl Studio {
                 if self.refs.len() >= 8 {
                     let _ = self.refs.remove(0);
                 }
+                self.reference = path.to_string_lossy().into_owned();
                 self.refs.push((
                     path.file_name()
                         .unwrap_or_default()
@@ -397,6 +408,18 @@ impl Studio {
                 if ui.button("Add reference").clicked() {
                     self.reference(&PathBuf::from(self.reference.trim()), ui.ctx())
                 }
+                ui.collapsing("Local analysis",|ui|{
+                    ui.small("Choose a trusted Python 3.11+ executable and a qualified model directory in Models. Analysis uses the path above.");
+                    let depth=ui.button("Estimate relative depth").clicked();
+                    let compare=ui.add_enabled(self.dir.is_some(),egui::Button::new("Compare with current render")).clicked();
+                    if (depth || compare) && self.task.is_none(){
+                        let render=if compare {self.dir.as_ref().map(|d|d.join("render.png"))} else {None};
+                        match Task::analyze(&self.root,Path::new(self.python.trim()),Path::new(self.pack_path.trim()),Path::new(self.reference.trim()),render){
+                            Ok(t)=>{self.status.clear(); self.task=Some(t);}
+                            Err(e)=>self.status=e.to_string(),
+                        }
+                    }
+                });
                 let mut remove = None;
                 for (i, (name, tex, color)) in self.refs.iter().enumerate() {
                     ui.separator();
@@ -488,7 +511,9 @@ impl Studio {
                 for path in &self.packs {
                     ui.label(path.file_name().unwrap_or_default().to_string_lossy());
                 }
-                ui.small("Discovery only. Weights are never loaded automatically.");
+                ui.small("Scanning only lists files. To run DINOv2 Small or Depth Anything V2 Small, select its directory above and open References.");
+                ui.label("Trusted Python executable");
+                ui.text_edit_singleline(&mut self.python);
                 ui.separator();
                 ui.label("Research catalog");
                 for pack in bleshy_commands::neural_worker::audited_neural_candidates() {

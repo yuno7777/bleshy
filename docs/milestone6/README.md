@@ -59,4 +59,3 @@ Values are medians. The largest candidate process peak was 87.62 MiB. The candid
 The two people share a face and haircut. The longer coat obscures pocket detail. The birds and vehicles have legible but simplified shapes. The pavilion and gateway reuse similar roofs. In the orchard the gold-colored canopy reads like metal. Seat cushions, slats, linkages and radio controls improve recognition. The baseline tree render only shows a canopy, so that comparison also reflects camera framing. No Rust changes were made to target individual outputs during either run.
 
 [Raw control](baseline.json) · [Raw candidate](candidate.json) · [Independent checks](verify.py)
-

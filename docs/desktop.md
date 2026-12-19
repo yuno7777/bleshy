@@ -29,3 +29,16 @@ Revisions live under `%LOCALAPPDATA%\Bleshy\Studio` on Windows or `$HOME/Bleshy/
 ## Verification
 
 The native integration tests use redirected stdio and a hidden Windows child. They check MCP discovery, CPU generation, saved files, a part edit and isolation of a rejected workflow. A unit test checks chat URL restrictions. For Windows visual checks, debug builds accept `BLESHY_STUDIO_SCREENSHOT` as an output PNG path and exit after capture. Set `BLESHY_LIGHT=1` or `BLESHY_COMPACT=1` to test the other theme or the minimum desktop window size.
+
+## Optional local perception
+
+In Models, enter the absolute path to a trusted Python 3.11 interpreter with the [offline lab dependencies](milestone6/README.md) and the directory containing the model, config and preprocessor. The interpreter is executable code. Use your own environment. You can also supply its path through BLESHY_PYTHON.
+
+In References, add a PNG or JPEG of up to 16 megapixels. Expand Local analysis. Use the DINOv2 Small directory for Compare with current render or the Depth Anything V2 Small directory for Estimate relative depth. Each explicit request starts one isolated Python child, checks the expected checkpoint digest and runs offline on four CPU threads. Depth appears as another reference. The cosine score estimates visual similarity. Neither action changes geometry. The app has no automatic model download or GPU inference switch yet.
+
+## Editing roadmap
+
+1. **Viewport and selection.** Share camera state across the preview and final renderer. Add orbit, pan, dolly, frame selection, mesh picking and a synchronized outliner with lock and visibility controls.
+2. **Object editing.** Add move, rotate and scale gizmos with local and world axes, snapping, numeric values, undo and redo. Keep object IDs stable across edits and show whether a material is shared.
+3. **Mesh and material editing.** Add vertex, edge and face selection, extrusion, bevels, mirror and subdivision previews, linked material editing, UV inspection and texture slots. Verify each operation through headless commands and round-trip export.
+4. **Character tools.** Add brush sculpting, curve-based hair guides, rig fitting, skin weights and pose controls. Gate animation and keyframes on reliable rig export.

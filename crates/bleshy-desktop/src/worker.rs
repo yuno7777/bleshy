@@ -3,6 +3,7 @@ use bleshy_commands::{CommandEngine, dsl::execute_dsl};
 use bleshy_core::ResourceBudgets;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::io::Write;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -55,6 +56,7 @@ pub struct Revision {
 pub enum Reply {
     Scene(Revision),
     Message(String),
+    Analysis(String),
     Failed(String),
 }
 
@@ -230,7 +232,24 @@ pub struct Task {
 }
 impl Task {
     pub fn start(root: &Path, job: &Request) -> Result<Self> {
-        use std::io::Write;
+        Self::launch(root, None, serde_json::to_vec(job)?)
+    }
+    pub fn analyze(
+        root: &Path,
+        python: &Path,
+        pack: &Path,
+        reference: &Path,
+        render: Option<PathBuf>,
+    ) -> Result<Self> {
+        if !python.is_absolute() || !python.is_file() || !pack.is_dir() || !reference.is_file() {
+            return Err(
+                "Choose an absolute Python executable, model directory and reference.".into(),
+            );
+        }
+        let data = json!({"reference":reference,"render":render,"pack":pack});
+        Self::launch(root, Some(python), serde_json::to_vec(&data)?)
+    }
+    fn launch(root: &Path, python: Option<&Path>, bytes: Vec<u8>) -> Result<Self> {
         let dir = root.join(format!(
             "{}-{}",
             std::time::SystemTime::now()
@@ -239,15 +258,23 @@ impl Task {
             std::process::id()
         ));
         fs::create_dir(&dir)?;
-        let mut cmd = Command::new(std::env::current_exe()?);
+        let mut cmd = if let Some(interpreter) = python {
+            let mut cmd = Command::new(interpreter);
+            cmd.args(["-I", "-c", include_str!("perception.py")]);
+            cmd.env_remove("BLESHY_CHAT_KEY")
+                .env_remove("BLESHY_CHAT_API_KEY");
+            cmd
+        } else {
+            let mut cmd = Command::new(std::env::current_exe()?);
+            cmd.arg("--worker");
+            cmd
+        };
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        let bytes = serde_json::to_vec(job)?;
         let child = cmd
-            .arg("--worker")
             .arg(&dir)
             .env("RAYON_NUM_THREADS", "4")
             .stdin(Stdio::piped())
@@ -284,6 +311,20 @@ impl Task {
 }
 impl Drop for Task {
     fn drop(&mut self) {
+        // Windows venv launchers can spawn a second Python process. Reap the
+        // entire active worker tree before releasing the original process handle.
+        #[cfg(windows)]
+        if matches!(self.child.try_wait(), Ok(None))
+            && let Some(system_root) = std::env::var_os("SystemRoot")
+        {
+            use std::os::windows::process::CommandExt;
+            let _ = Command::new(PathBuf::from(system_root).join("System32/taskkill.exe"))
+                .args(["/PID", &self.child.id().to_string(), "/T", "/F"])
+                .creation_flags(0x08000000)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -308,4 +349,49 @@ mod tests {
             assert!(validate_endpoint(url).is_err());
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires the optional offline CPU lab"]
+fn isolated_reference_workers() -> Result<()> {
+    let lab = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../out/m6")
+        .canonicalize()?;
+    let root = tempfile::tempdir()?;
+    let python = lab.join(if cfg!(windows) {
+        "lab/Scripts/python.exe"
+    } else {
+        "lab/bin/python"
+    });
+    let image = lab.join("baseline/11/front.png");
+    for name in ["depth", "dino"] {
+        let mut task = Task::analyze(
+            root.path(),
+            &python,
+            &lab.join(name),
+            &image,
+            (name == "dino").then(|| image.clone()),
+        )?;
+        loop {
+            if let Some(reply) = task.poll()? {
+                let Reply::Analysis(text) = reply else {
+                    panic!("{reply:?}")
+                };
+                if name == "depth" {
+                    assert!(task.dir.join("depth.png").is_file());
+                } else {
+                    assert!(text.contains("1.000"), "{text}");
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let task = Task::analyze(root.path(), &python, &lab.join("depth"), &image, None)?;
+    let path = task.dir.clone();
+    std::thread::sleep(Duration::from_millis(500));
+    drop(task);
+    assert!(!path.join("reply.json").exists());
+    Ok(())
 }
