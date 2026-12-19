@@ -413,7 +413,22 @@ fn restore_detail(
         for child in &preview.objects[&from].children {
             let node = &preview.objects[child];
             let dest = if let Some(id) = existing.remove(&node.name) {
+                let prior = &s.objects[&id];
+                let untouched = prior
+                    .metadata
+                    .get("generated_pose")
+                    .is_some_and(|v| *v == serde_json::to_string(&prior.local_transform).unwrap());
+                if untouched && prior.local_transform != node.local_transform {
+                    s.set_transform(id, node.local_transform)?;
+                }
                 let old = s.objects.get_mut(&id).unwrap();
+                if untouched {
+                    for key in ["construction", "generated_pose"] {
+                        if let Some(value) = node.metadata.get(key) {
+                            old.metadata.insert(key.into(), value.clone());
+                        }
+                    }
+                }
                 if old.metadata.get("generated_material").is_some_and(|m| {
                     old.material_overrides
                         .get(&0)

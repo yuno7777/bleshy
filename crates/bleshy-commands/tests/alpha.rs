@@ -116,6 +116,16 @@ fn collection_is_atomic_and_replayable() {
     recipe["validate_only"] = json!(false);
     let rows = call(&mut e, recipe.clone())["variants"].clone();
     assert_ne!(rows[0]["parts"], rows[1]["parts"]);
+    for label in ["/handle_", "/bracket_"] {
+        assert_eq!(
+            e.scene
+                .objects
+                .values()
+                .filter(|o| o.name.contains(label))
+                .count(),
+            if label == "/handle_" { 3 } else { 6 }
+        );
+    }
     let exported = call(
         &mut e,
         json!({"op":"export_recipe","object_id":rows[0]["root_id"]}),

@@ -134,7 +134,9 @@ impl Builder<'_> {
             self.b,
         )?;
         self.scene.assign_material(id, 0, mat)?;
+        let pose = serde_json::to_string(&self.scene.objects[&id].local_transform).unwrap();
         let meta = &mut self.scene.objects.get_mut(&id).unwrap().metadata;
+        meta.insert("generated_pose".into(), pose);
         meta.insert(
             "quality".into(),
             format!("{:?}", self.plan.current).to_lowercase(),
@@ -697,13 +699,6 @@ impl Builder<'_> {
     }
     fn audio(&mut self, radio: bool, c: &str) -> BleshyResult<()> {
         let w = if radio { 1.6 } else { 1.08 };
-        if radio && !self.seed.is_multiple_of(3) {
-            let h = 1.22 + 0.06 * (self.seed % 3) as f32;
-            for x in [-0.49, 0.49] {
-                self.span("bracket", [x, 1.04, 0.], [x, h, 0.], 0.034, STEEL)?;
-            }
-            self.span("grip", [-0.52, h, 0.], [0.52, h, 0.], 0.048, INK)?;
-        }
         self.panel("shell", [0., 0.57, 0.], [w, 1., 0.55], c)?;
         if self.plan.current >= Quality::High {
             for sign in [-1., 1.] {
@@ -764,16 +759,44 @@ impl Builder<'_> {
                 self.disc("grip", [u, 0.415, 0.426], 0.083, 0.012, INK)?;
                 self.panel("pointer", [u, 0.46, 0.437], [0.01, 0.047, 0.01], PALE)?;
             }
+            let height = 1.25 + 0.045 * (self.seed % 3) as f32;
             for s in [-1., 1.] {
                 self.span(
                     "bracket",
                     [s * 0.48, 1.04, 0.],
-                    [s * 0.48, 1.25, 0.],
+                    [s * 0.48, height, 0.],
                     0.034,
                     GOLD,
                 )?;
             }
-            self.panel("handle", [0., 1.255, 0.], [1.05, 0.083, 0.09], DARK)?;
+            if self.seed % 3 == 1 {
+                self.span(
+                    "handle",
+                    [-0.52, height, 0.],
+                    [0.52, height, 0.],
+                    0.047,
+                    DARK,
+                )?;
+                for x in [-0.42, 0.42] {
+                    self.span(
+                        "collar",
+                        [x - 0.019, height, 0.],
+                        [x + 0.019, height, 0.],
+                        0.052,
+                        GOLD,
+                    )?;
+                }
+            } else {
+                self.panel(
+                    "handle",
+                    [0., height + 0.005, 0.],
+                    [1.05, 0.083, 0.09],
+                    DARK,
+                )?;
+                if self.seed % 3 == 2 {
+                    self.panel("grip", [0., height, 0.], [0.67, 0.099, 0.101], INK)?;
+                }
+            }
         }
         Ok(())
     }
