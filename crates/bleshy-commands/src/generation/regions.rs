@@ -46,7 +46,7 @@ pub(crate) fn summary(
             "name":o.name,
             "children":o.children.len(),
             "quality":o.metadata.get("quality"),
-            "locked":o.metadata.contains_key("locked"),
+            "locked":protected(scene, o.id),
             "position":o.local_transform.translation
         })
     }).collect();

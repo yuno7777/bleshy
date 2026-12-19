@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed direct edits bypassing a parent region's lock. Region inspection now includes inherited locks, and rejected edits leave pending transaction changes intact.
+
 - Added semantic IDs to `inspect_regions`. Native detail upgrades now recognize renamed groups and parts by construction role, preserving existing object IDs and edits.
 
 - Fixed room additions that silently placed furniture opposite the bed when another target was requested. Unsupported or ambiguous `opposite` placements now return an error before changing the scene.

@@ -1,6 +1,26 @@
 use super::*;
 use bleshy_mesh::EditFace;
 
+// Moving or detaching a group also changes its descendants' world transforms.
+pub(super) fn check_descendants(scene: &Scene, id: ObjectId) -> BleshyResult<()> {
+    let mut pending = vec![id];
+    let mut remaining = scene.objects.len();
+    while let Some(k) = pending.pop() {
+        let Some(node) = scene.objects.get(&k) else {
+            return Err(BleshyError::invalid_param("object_id", "Missing child"));
+        };
+        if remaining == 0 || node.metadata.contains_key("locked") {
+            return Err(BleshyError::invalid_param(
+                "object_id",
+                "Group contains a locked part or invalid hierarchy",
+            ));
+        }
+        remaining -= 1;
+        pending.extend(node.children.iter().copied());
+    }
+    Ok(())
+}
+
 pub(super) fn edit(
     scene: &mut Scene,
     id: ObjectId,
@@ -22,7 +42,7 @@ pub(super) fn edit(
         }
         return Ok(json!({"locked":action=="lock"}));
     }
-    if obj.metadata.contains_key("locked") || !amount.is_finite() {
+    if !amount.is_finite() {
         return Err(bad());
     }
     if action == "duplicate" {
