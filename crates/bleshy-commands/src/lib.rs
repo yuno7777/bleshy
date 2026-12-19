@@ -761,7 +761,36 @@ impl CommandEngine {
         cmd: Command,
     ) -> BleshyResult<(String, Value, Vec<String>, Option<usize>)> {
         match &cmd {
+            // A local lock can be cleared, but an ancestor lock must be cleared
+            // at its owner before changing anything inside that region.
+            Command::EditRegion {
+                object_id, action, ..
+            } if action == "unlock" => {
+                if self
+                    .scene
+                    .objects
+                    .get(object_id)
+                    .and_then(|o| o.parent)
+                    .is_some_and(|parent| generation::regions::protected(&self.scene, parent))
+                {
+                    return Err(BleshyError::invalid_param(
+                        "object_id",
+                        "Unlock the locked parent region first",
+                    ));
+                }
+            }
+            Command::SetParent {
+                parent_id: Some(parent),
+                ..
+            } if generation::regions::protected(&self.scene, *parent) => {
+                return Err(BleshyError::invalid_param(
+                    "parent_id",
+                    "Choose an existing, unlocked parent region",
+                ));
+            }
             Command::TransformObject { object_id, .. }
+            | Command::EditRegion { object_id, .. }
+            | Command::FinishPart { object_id, .. }
             | Command::SetParent { object_id, .. }
             | Command::SetInstances { object_id, .. }
             | Command::DeleteObject { object_id, .. }
@@ -780,15 +809,14 @@ impl CommandEngine {
             | Command::AdaptiveSubdivide { object_id, .. }
             | Command::RetopologizeQuad { object_id, .. }
             | Command::UnwrapLscm { object_id, .. }
-                if self
-                    .scene
-                    .objects
-                    .get(object_id)
-                    .is_some_and(|o| o.metadata.contains_key("locked")) =>
+                if generation::regions::protected(&self.scene, *object_id) =>
             {
+                if !self.scene.objects.contains_key(object_id) {
+                    return Err(BleshyError::not_found("object", *object_id));
+                }
                 return Err(BleshyError::invalid_param(
                     "object_id",
-                    "Unlock this region before editing",
+                    "Unlock the locked region or its ancestor before editing",
                 ));
             }
             _ => {}
@@ -854,7 +882,7 @@ impl CommandEngine {
                     .scene
                     .objects
                     .get(&object_id)
-                    .is_none_or(|o| o.metadata.contains_key("locked") || o.mesh.is_none())
+                    .is_none_or(|o| o.mesh.is_none())
                     || [metallic, roughness, opacity]
                         .iter()
                         .any(|v| !(0.0..=1.).contains(v))
@@ -1741,27 +1769,7 @@ impl CommandEngine {
                 transform,
             } => {
                 transform.validate()?;
-                let mut pending = vec![object_id];
-                let mut remaining = self.scene.objects.len();
-                if generation::regions::protected(&self.scene, object_id) {
-                    return Err(BleshyError::invalid_param(
-                        "object_id",
-                        "Missing or locked transform target",
-                    ));
-                }
-                while let Some(k) = pending.pop() {
-                    let Some(node) = self.scene.objects.get(&k) else {
-                        return Err(BleshyError::invalid_param("object_id", "Missing child"));
-                    };
-                    if remaining == 0 || node.metadata.contains_key("locked") {
-                        return Err(BleshyError::invalid_param(
-                            "object_id",
-                            "Group contains a locked part or invalid hierarchy",
-                        ));
-                    }
-                    remaining -= 1;
-                    pending.extend(node.children.iter().copied());
-                }
+                region::check_descendants(&self.scene, object_id)?;
                 self.history
                     .record_snapshot("transform_object", &self.scene);
                 self.scene.set_transform(object_id, transform)?;
@@ -1776,6 +1784,7 @@ impl CommandEngine {
                 object_id,
                 parent_id,
             } => {
+                region::check_descendants(&self.scene, object_id)?;
                 self.history.record_snapshot("set_parent", &self.scene);
                 self.scene.set_parent(object_id, parent_id, &self.budgets)?;
                 Ok((
@@ -1809,6 +1818,7 @@ impl CommandEngine {
                 ))
             }
             Command::DeleteObject { object_id } => {
+                region::check_descendants(&self.scene, object_id)?;
                 self.history.record_snapshot("delete_object", &self.scene);
                 self.scene.delete_object(object_id)?;
                 Ok((

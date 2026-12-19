@@ -28,6 +28,12 @@ Generated regions and parts use their original parent UUID and construction role
 
 Roots, independent copies and older objects without a key return their existing object UUID. Older generated assets gain keys on a matching detail upgrade. Their original UUIDs still work. A legacy part renamed before it had a key may no longer match its recipe.
 
+### Editing a locked region
+
+`inspect_regions` reports `locked: true` for a locked object and its descendants. Unlock the owning group first with `edit_region` and `action: "unlock"`. A child with its own lock stays locked after its parent is unlocked. Direct object edits cannot move a part into or out of a locked group, or detach a group containing a locked part.
+
+A rejected lock check leaves the scene and undo history unchanged. In an explicit transaction, earlier successful edits remain pending. Send `rollback_transaction` to discard them or `commit_transaction` to keep them as one undo step.
+
 ## Quality and editing
 
 | Profile | Triangle ceiling | Parts | Texture side cap | Generation time budget |
