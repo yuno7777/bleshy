@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::Value;
-const TOOLS: [usize; 7] = [0, 1, 8, 2, 9, 7, 10];
+const TOOLS: [usize; 8] = [0, 4, 1, 8, 2, 9, 7, 10];
 fn icon(ui: &mut Ui, n: usize, active: bool) -> bool {
     let (r, response) = ui.allocate_exact_size(vec2(36., 36.), egui::Sense::click());
     let p = ui.painter();
@@ -74,6 +74,23 @@ fn icon(ui: &mut Ui, n: usize, active: bool) -> bool {
                 (9, -5),
             ]);
             path(&[(0, 0), (0, 10)]);
+        }
+        4 => {
+            path(&[
+                (-9, -6),
+                (-7, -8),
+                (7, -8),
+                (9, -6),
+                (9, 4),
+                (7, 6),
+                (-2, 6),
+                (-7, 10),
+                (-7, 6),
+                (-9, 4),
+                (-9, -6),
+            ]);
+            path(&[(-5, -3), (5, -3)]);
+            path(&[(-5, 1), (2, 1)]);
         }
         8 => {
             p.circle_stroke(center, 9., stroke);
@@ -166,7 +183,7 @@ impl Studio {
         };
         if let Some(dir) = stack.pop() {
             let prev = self.dir.clone();
-            match self.open(&dir, ctx) {
+            match self.open(&dir, ctx, false) {
                 Ok(()) => {
                     if let Some(p) = prev {
                         if forward {
@@ -234,6 +251,7 @@ impl Studio {
                             if let Some(p) = self.dir.take() {
                                 self.history.push(p);
                             }
+                            self.chat.reset();
                             self.rev = None;
                             self.preview = None;
                             self.prompt.clear();
@@ -326,6 +344,7 @@ impl Studio {
                             ui.spinner();
                             if ui.button("Cancel").clicked() {
                                 self.task = None;
+                                self.chat.sending = false;
                                 self.status = "Cancelled".into();
                             }
                         } else if ui.available_width() > 115. {
@@ -380,7 +399,7 @@ impl Studio {
                     ui.horizontal(|ui|{ui.strong("Proposed revision");
                         if ui.button("Accept").clicked(){
                             let prev=self.dir.clone();
-                            match self.open(&dir,&ctx).and_then(|_|Ok(fs::write(dir.join("ready"),"")?)){
+                            match self.open(&dir,&ctx,true).and_then(|_|Ok(fs::write(dir.join("ready"),"")?)){
                                 Ok(())=>{self.redo.clear();if let Some(p)=prev{self.history.push(p);}},
                                 Err(e)=>self.status=e.to_string()
                             }
@@ -764,6 +783,9 @@ for (i,o) in items{
             .add(egui::Slider::new(&mut self.viewport.light, 0.45..=1.8).text("Studio light"))
             .changed();
         ui.checkbox(&mut self.viewport.show_stats, "Viewport statistics");
+        ui.separator();
+        self.provider_settings(ui);
+        ui.separator();
         ui.collapsing("Model packs", |ui| self.pane(ui, 5));
         ui.collapsing("MCP", |ui| self.pane(ui, 6));
     }
