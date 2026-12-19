@@ -88,11 +88,11 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "bleshy_inspect",
-            "description": "Inspect scene summary, single object mesh stats, semantic selector, or assembly craftsmanship.",
+            "description": "Inspect a scene or asset. changes gives object IDs and fields since last scene/delta/changes inspection (16 per category). delta lists names.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["scene", "mesh", "selector", "craftsmanship"] },
+                    "mode": { "type": "string", "enum": ["scene", "changes", "delta", "mesh", "selector", "craftsmanship"] },
                     "object_id": { "type": "string" },
                     "selector": { "type": "object" },
                     "contact_tolerance": { "type": "number" }
@@ -233,6 +233,49 @@ pub fn handle_mcp_request(session: &mut McpSession, req: &Value) -> Option<Value
     }
 }
 
+// Count the entire diff but never assemble an unbounded list of names or IDs.
+fn object_changes(before: &bleshy_scene::Scene, after: &bleshy_scene::Scene) -> Value {
+    const LIMIT: usize = 16;
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut modified = Vec::new();
+    let mut added_count = 0usize;
+    let mut removed_count = 0usize;
+    let mut modified_count = 0usize;
+    for (id, obj) in &after.objects {
+        if let Some(prev) = before.objects.get(id) {
+            let mut fields = bleshy_scene::SceneDelta::modified_fields(prev, obj).peekable();
+            if fields.peek().is_some() {
+                modified_count += 1;
+                if modified.len() < LIMIT {
+                    modified.push(json!({"id":id,"fields":fields.collect::<Vec<_>>()}));
+                }
+            }
+        } else {
+            added_count += 1;
+            if added.len() < LIMIT {
+                added.push(id);
+            }
+        }
+    }
+    for id in before.objects.keys() {
+        if !after.objects.contains_key(id) {
+            removed_count += 1;
+            if removed.len() < LIMIT {
+                removed.push(id);
+            }
+        }
+    }
+    let total = added_count + removed_count + modified_count;
+    json!({
+        "ok":true, "mode":"changes",
+        "from_revision":before.revision, "to_revision":after.revision,
+        "total":total, "truncated":total > added.len() + removed.len() + modified.len(),
+        "counts":{"added":added_count,"removed":removed_count,"modified":modified_count},
+        "added":added, "removed":removed, "modified":modified
+    })
+}
+
 fn dispatch_tool(session: &mut McpSession, name: &str, args: &Value) -> Result<Value, String> {
     match name {
         "bleshy_discover" => {
@@ -315,16 +358,23 @@ fn dispatch_tool(session: &mut McpSession, name: &str, args: &Value) -> Result<V
         }
         "bleshy_inspect" => {
             let mode = args.get("mode").and_then(Value::as_str).unwrap_or("scene");
-            if mode == "delta" {
-                let delta = match &session.last_inspected_scene {
-                    Some(prev) => bleshy_scene::SceneDelta::compute(prev, &session.engine.scene),
-                    None => bleshy_scene::SceneDelta::compute(
-                        &bleshy_scene::Scene::new("empty"),
-                        &session.engine.scene,
-                    ),
+            if matches!(mode, "delta" | "changes") {
+                let empty;
+                let before = match &session.last_inspected_scene {
+                    Some(prev) => prev,
+                    None => {
+                        empty = bleshy_scene::Scene::new("empty");
+                        &empty
+                    }
+                };
+                let result = if mode == "changes" {
+                    object_changes(before, &session.engine.scene)
+                } else {
+                    let delta = bleshy_scene::SceneDelta::compute(before, &session.engine.scene);
+                    json!({ "ok": true, "mode": "delta", "delta": delta })
                 };
                 session.last_inspected_scene = Some(session.engine.scene.clone());
-                return Ok(json!({ "ok": true, "mode": "delta", "delta": delta }));
+                return Ok(result);
             }
             if mode == "scene" {
                 session.last_inspected_scene = Some(session.engine.scene.clone());
