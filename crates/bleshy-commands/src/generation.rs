@@ -117,6 +117,7 @@ impl Builder<'_> {
             .or_default();
         *n += 1;
         let path = format!("{}/{}_{n}", self.path, label);
+        let semantic_id = format!("{}/part:{label}_{n}", self.root);
         self.total += self.scene.meshes[&mesh].render.triangle_count();
         if self.total > self.limit {
             return Err(invalid("triangle limit exceeded"));
@@ -136,6 +137,7 @@ impl Builder<'_> {
         self.scene.assign_material(id, 0, mat)?;
         let pose = serde_json::to_string(&self.scene.objects[&id].local_transform).unwrap();
         let meta = &mut self.scene.objects.get_mut(&id).unwrap().metadata;
+        meta.insert("semantic_id".into(), semantic_id);
         meta.insert("generated_pose".into(), pose);
         meta.insert(
             "quality".into(),

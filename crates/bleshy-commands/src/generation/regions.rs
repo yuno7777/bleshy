@@ -11,20 +11,45 @@ pub(crate) fn summary(
         return Err(invalid("unknown region"));
     }
     let query = query.unwrap_or_default().to_lowercase();
+    // An ID lookup must never also match a user-controlled display name.
+    let id_query = query
+        .split('/')
+        .next()
+        .and_then(|s| s.parse::<ObjectId>().ok());
+    let semantic = query.contains('/');
     let mut objects: Vec<_> = scene
         .objects
         .values()
         .filter(|o| {
             if query.is_empty() {
                 o.parent == parent
+            } else if parent.is_some() && o.parent != parent {
+                false
+            } else if let Some(id) = id_query {
+                if semantic {
+                    o.metadata
+                        .get("semantic_id")
+                        .is_some_and(|key| key.eq_ignore_ascii_case(&query))
+                } else {
+                    o.id == id
+                }
             } else {
                 o.name.to_lowercase().contains(&query)
-                    && parent.is_none_or(|id| o.parent == Some(id))
             }
         })
         .collect();
     objects.sort_by_key(|o| &o.name);
-    let items:Vec<_>=objects.iter().skip(offset).take(limit.clamp(1,48)).map(|o|json!({"id":o.id,"name":o.name,"children":o.children.len(),"quality":o.metadata.get("quality"),"locked":o.metadata.contains_key("locked"),"position":o.local_transform.translation})).collect();
+    let items: Vec<_> = objects.iter().skip(offset).take(limit.clamp(1,48)).map(|o| {
+        json!({
+            "id":o.id,
+            "semantic_id":o.metadata.get("semantic_id").cloned().unwrap_or_else(|| o.id.to_string()),
+            "name":o.name,
+            "children":o.children.len(),
+            "quality":o.metadata.get("quality"),
+            "locked":o.metadata.contains_key("locked"),
+            "position":o.local_transform.translation
+        })
+    }).collect();
     let end = offset.saturating_add(items.len());
     Ok(json!({"items":items,"total":objects.len(),"next":(end<objects.len()).then_some(end)}))
 }

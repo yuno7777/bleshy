@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added semantic IDs to `inspect_regions`. Native detail upgrades now recognize renamed groups and parts by construction role, preserving existing object IDs and edits.
+
 - Fixed room additions that silently placed furniture opposite the bed when another target was requested. Unsupported or ambiguous `opposite` placements now return an error before changing the scene.
 
 ## 0.1.0-alpha
