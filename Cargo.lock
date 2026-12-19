@@ -450,7 +450,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "bleshy-cli"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-commands",
  "bleshy-core",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-commands"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-core",
  "bleshy-evaluation",
@@ -496,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-core"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "serde",
  "serde_json",
@@ -506,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-desktop"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-commands",
  "bleshy-core",
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-evaluation"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-core",
  "bleshy-math",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-geometry"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-core",
  "bleshy-math",
@@ -554,7 +554,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-io"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "base64 0.23.1",
  "bleshy-core",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-material"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-core",
  "bleshy-math",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-math"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-core",
  "bytemuck",
@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-mesh"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-core",
  "bleshy-math",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-render"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-core",
  "bleshy-geometry",
@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-scene"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-core",
  "bleshy-geometry",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-spatial"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-core",
  "bleshy-math",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-testkit"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-core",
  "bleshy-evaluation",
@@ -673,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "bleshy-texture"
-version = "0.1.0"
+version = "0.2.0-alpha"
 dependencies = [
  "bleshy-core",
  "bleshy-geometry",

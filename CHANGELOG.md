@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0-alpha
+
 - Studio now offers experimental scene chat using Codex with a ChatGPT sign-in or a session-only OpenAI API key. Select a provider in Settings, then preview a suggested finish on the selected part.
 
 - Windows CI and packaging now check the example and MCP entry points with temporary profiles and a system-only PATH. Maintainers can also verify Studio's default first launch.

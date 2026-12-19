@@ -569,7 +569,7 @@ fn build_gltf_payload(scene: &mut Scene, _is_glb: bool) -> BleshyResult<(Value, 
     }
 
     let mut root = json!({
-        "asset": { "version": "2.0", "generator": "Bleshy Engine 0.1.0" },
+        "asset": { "version": "2.0", "generator": concat!("Bleshy Engine ", env!("CARGO_PKG_VERSION")) },
         "scene": 0,
         "scenes": [{ "name": scene.name, "nodes": root_nodes }],
         "nodes": nodes,

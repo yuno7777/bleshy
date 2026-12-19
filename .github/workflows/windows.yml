@@ -1,7 +1,7 @@
 name: Windows Alpha distribution
 on:
   push:
-    tags: [v0.1.0-alpha]
+    tags: [v0.2.0-alpha]
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,5 +23,5 @@ jobs:
           name: windows-x64-candidate
           if-no-files-found: error
           path: |
-            out/release/Bleshy-v0.1.0-alpha-windows-x64.zip
+            out/release/Bleshy-v0.2.0-alpha-windows-x64.zip
             out/release/SHA256SUMS.txt
