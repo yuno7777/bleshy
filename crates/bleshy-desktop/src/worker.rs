@@ -1,0 +1,311 @@
+//! One bounded scene transaction per hidden child. Only the parent publishes revisions.
+use bleshy_commands::{CommandEngine, dsl::execute_dsl};
+use bleshy_core::ResourceBudgets;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub fn limits() -> ResourceBudgets {
+    ResourceBudgets {
+        max_triangles: 300_000,
+        max_vertices: 300_000,
+        max_import_file_bytes: 128 << 20,
+        max_scene_texture_bytes: 256 << 20,
+        ..Default::default()
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Action {
+    Generate(String),
+    Workflow(String),
+    Import(PathBuf),
+    Edit { part: Part, hex: Option<String> },
+    View,
+    Chat(Vec<[String; 2]>),
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Request {
+    pub action: Action,
+    pub source: Option<PathBuf>,
+    pub cpu: bool,
+    pub view: String,
+    pub size: u32,
+    pub pass: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Part {
+    pub id: String,
+    pub name: String,
+    pub transform: Value,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Revision {
+    pub parts: Vec<Part>,
+    pub label: String,
+    pub triangles: usize,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Reply {
+    Scene(Revision),
+    Message(String),
+    Failed(String),
+}
+
+fn validate_endpoint(url: &str) -> Result<()> {
+    let uri: ureq::http::Uri = url.parse()?;
+    let host = uri.host().ok_or("Chat endpoint needs a host.")?;
+    if uri.authority().is_some_and(|a| a.as_str().contains('@'))
+        || !(uri.scheme_str() == Some("https")
+            || (uri.scheme_str() == Some("http")
+                && matches!(host, "localhost" | "127.0.0.1" | "[::1]")))
+    {
+        return Err("Use an HTTPS chat completions endpoint or local loopback.".into());
+    }
+    Ok(())
+}
+fn chat(messages: Vec<[String; 2]>) -> Result<String> {
+    let endpoint = std::env::var("BLESHY_CHAT_URL")?;
+    validate_endpoint(&endpoint)?;
+    let agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(60)))
+        .build()
+        .new_agent();
+    let mut req = agent.post(endpoint);
+    if let Ok(key) = std::env::var("BLESHY_CHAT_KEY") {
+        req = req.header("Authorization", format!("Bearer {key}"));
+    }
+    let mut body = vec![
+        json!({"role":"system","content":"You are a concise art director for Bleshy. Give modeling advice or describe a short generation brief. You cannot inspect or edit a scene. Supported native families include furniture, birds, vehicles, architecture, trees, machines, radios, and characters."}),
+    ];
+    body.extend(
+        messages
+            .into_iter()
+            .map(|[role, content]| json!({"role":role,"content":content})),
+    );
+    let response: Value = req
+        .send_json(
+            json!({"model":std::env::var("BLESHY_CHAT_MODEL")?,"messages":body,"max_tokens":500}),
+        )?
+        .body_mut()
+        .with_config()
+        .limit(1 << 20)
+        .read_json()?;
+    Ok(response["choices"][0]["message"]["content"]
+        .as_str()
+        .ok_or("Expected a chat completion")?
+        .to_owned())
+}
+
+fn exec(e: &mut CommandEngine, cmd: Value) -> Result<()> {
+    let r = e.execute(serde_json::from_value(cmd)?);
+    if !r.ok {
+        return Err(r.error.map_or(r.summary, |e| e.to_string()).into());
+    }
+    Ok(())
+}
+
+fn run(dir: &Path, job: Request) -> Result<Reply> {
+    let mut e = CommandEngine::new("Bleshy", limits());
+    let mut label = String::from("Study");
+    if let Some(prev) = job.source {
+        label = read_revision(&prev)?.label;
+        exec(
+            &mut e,
+            json!({"op":"load_scene","path":prev.join("scene.bscene.json")}),
+        )?;
+    }
+    match job.action {
+        Action::Chat(messages) => return Ok(Reply::Message(chat(messages)?)),
+        Action::Generate(text) => {
+            label = text;
+            exec(
+                &mut e,
+                json!({"op":"generate_asset","intent":label,"name":"Subject","max_triangles":150000}),
+            )?;
+        }
+        Action::Workflow(dsl) => {
+            if dsl.len() > 8192 || dsl.lines().count() > 128 {
+                return Err("Workflow is too long.".into());
+            }
+            let (rows, _) = execute_dsl(&mut e, &dsl)?;
+            if let Some(r) = rows.into_iter().find(|r| !r.ok) {
+                return Err(r.summary.into());
+            }
+            label = "Workflow".into();
+        }
+        Action::Import(path) => {
+            label = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            exec(&mut e, json!({"op":"import_asset","path":path}))?;
+        }
+        Action::Edit { part, hex } => {
+            exec(
+                &mut e,
+                json!({"op":"transform_object","object_id":part.id,"transform":part.transform}),
+            )?;
+            if let Some(color) = hex {
+                exec(
+                    &mut e,
+                    json!({"op":"define_and_assign_material","object_id":part.id,"name":"Finish","base_color_hex":color}),
+                )?;
+            }
+        }
+        Action::View => {}
+    }
+    let mut parts = Vec::new();
+    let mut triangles = 0;
+    for (id, o) in &e.scene.objects {
+        if let Some(m) = o.mesh.and_then(|m| e.scene.meshes.get(&m)) {
+            triangles += m.render.triangle_count();
+            parts.push(Part {
+                id: serde_json::from_value(json!(id))?,
+                name: o.name.clone(),
+                transform: json!(o.local_transform),
+            });
+        }
+    }
+    if parts.is_empty() {
+        return Err("The scene contains no editable geometry.".into());
+    }
+    if triangles > 300000 || parts.len() > 1024 {
+        return Err("Scene exceeds desktop limits.".into());
+    }
+    parts.sort_by(|a, b| a.name.cmp(&b.name));
+    exec(
+        &mut e,
+        json!({"op":"set_lighting_preset","preset":"studio_product"}),
+    )?;
+    exec(
+        &mut e,
+        json!({"op":"frame_camera","view":job.view,"margin":1.13}),
+    )?;
+    let size = job.size.clamp(256, 1536);
+    exec(
+        &mut e,
+        json!({"op":"render_view","output_path":dir.join("render.png"),"width":size,"height":size,"pass":job.pass,"transparent_bg":true,"backend":if job.cpu{"cpu_only"}else{"auto"}}),
+    )?;
+    exec(
+        &mut e,
+        json!({"op":"save_scene","path":dir.join("scene.bscene.json")}),
+    )?;
+    exec(
+        &mut e,
+        json!({"op":"export_asset","path":dir.join("model.glb")}),
+    )?;
+    let revision = Revision {
+        parts,
+        label,
+        triangles,
+    };
+    fs::write(dir.join("info.json"), serde_json::to_vec(&revision)?)?;
+    Ok(Reply::Scene(revision))
+}
+
+pub fn read_revision(dir: &Path) -> Result<Revision> {
+    Ok(serde_json::from_slice(&fs::read(dir.join("info.json"))?)?)
+}
+
+pub fn worker(dir: &Path) -> Result<()> {
+    let job: Request = serde_json::from_reader(std::io::stdin().lock())?;
+    let reply = run(dir, job).unwrap_or_else(|e| Reply::Failed(e.to_string()));
+    fs::write(dir.join("reply.json"), serde_json::to_vec(&reply)?)?;
+    Ok(())
+}
+
+pub struct Task {
+    child: Child,
+    pub dir: PathBuf,
+    started: Instant,
+}
+impl Task {
+    pub fn start(root: &Path, job: &Request) -> Result<Self> {
+        use std::io::Write;
+        let dir = root.join(format!(
+            "{}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos(),
+            std::process::id()
+        ));
+        fs::create_dir(&dir)?;
+        let mut cmd = Command::new(std::env::current_exe()?);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let bytes = serde_json::to_vec(job)?;
+        let child = cmd
+            .arg("--worker")
+            .arg(&dir)
+            .env("RAYON_NUM_THREADS", "4")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut task = Self {
+            child,
+            dir,
+            started: Instant::now(),
+        };
+        task.child
+            .stdin
+            .take()
+            .ok_or("No worker input")?
+            .write_all(&bytes)?;
+        Ok(task)
+    }
+    pub fn poll(&mut self) -> Result<Option<Reply>> {
+        if self.started.elapsed() > Duration::from_secs(120) {
+            return Err("Worker timed out.".into());
+        }
+        let Some(status) = self.child.try_wait()? else {
+            return Ok(None);
+        };
+        if !status.success() {
+            return Err("Worker stopped. Previous revision retained. Try CPU rendering.".into());
+        }
+        let file = self.dir.join("reply.json");
+        let reply = serde_json::from_slice(&fs::read(&file)?)?;
+        fs::remove_file(file)?;
+        Ok(Some(reply))
+    }
+}
+impl Drop for Task {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_encrypted_or_loopback_chat() {
+        for url in [
+            "https://example.com/completions",
+            "http://127.0.0.1:8080/v1/chat/completions",
+        ] {
+            assert!(validate_endpoint(url).is_ok());
+        }
+        for url in [
+            "http://example.com",
+            "http://localhost:1@elsewhere.invalid",
+            "file:///data",
+        ] {
+            assert!(validate_endpoint(url).is_err());
+        }
+    }
+}

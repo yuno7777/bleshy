@@ -1,0 +1,73 @@
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Stdio},
+};
+
+fn child(args: &[&str], input: Value) -> Vec<u8> {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bleshy-desktop"));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut p = cmd
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(p.stdin.take().unwrap(), &input).unwrap();
+    let result = p.wait_with_output().unwrap();
+    assert!(result.status.success());
+    result.stdout
+}
+fn worker(dir: &Path, action: Value, source: Option<&Path>) -> Value {
+    child(
+        &["--worker", dir.to_str().unwrap()],
+        json!({"action":action,"source":source,"cpu":true,"view":"front","size":256,"pass":"final_color"}),
+    );
+    serde_json::from_slice(&fs::read(dir.join("reply.json")).unwrap()).unwrap()
+}
+#[test]
+fn mcp_works_over_pipes_without_a_console() {
+    let data = child(
+        &["--mcp"],
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
+    );
+    let reply: Value = serde_json::from_slice(&data).unwrap();
+    assert!(
+        reply["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["name"] == "bleshy_exec")
+    );
+}
+#[test]
+fn cpu_revisions_are_editable_and_failed_jobs_preserve_source() {
+    let original = tempfile::tempdir().unwrap();
+    let src = original.path();
+    let reply = worker(src, json!({"Generate":"Teal radio"}), None);
+    let mut part = reply["Scene"]["parts"][0].clone();
+    assert!(part["id"].is_string(), "{reply}");
+    let data = fs::read(src.join("scene.bscene.json")).unwrap();
+    assert!(src.join("model.glb").is_file());
+    assert!(src.join("render.png").is_file());
+    part["transform"]["translation"][0] = json!(0.25);
+    let dest = tempfile::tempdir().unwrap();
+    let edit = worker(
+        dest.path(),
+        json!({"Edit":{"part":part,"hex":"#EEAA99"}}),
+        Some(src),
+    );
+    assert_eq!(
+        edit["Scene"]["parts"][0]["transform"]["translation"][0],
+        0.25
+    );
+    let failed = tempfile::tempdir().unwrap();
+    let result = worker(failed.path(), json!({"Workflow":"x".repeat(8193)}), None);
+    assert!(result["Failed"].is_string());
+    assert_eq!(data, fs::read(src.join("scene.bscene.json")).unwrap());
+}

@@ -15,6 +15,7 @@ members = [
     "crates/bleshy-commands",
     "crates/bleshy-testkit",
     "crates/bleshy-cli",
+    "crates/bleshy-desktop",
 ]
 exclude = ["fuzz"]
 
