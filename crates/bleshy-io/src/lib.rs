@@ -13,7 +13,9 @@ use bleshy_math::Transform;
 use bleshy_mesh::RenderMesh;
 use std::path::{Component, Path};
 
-pub use gltf_io::{export_glb, export_gltf, import_gltf_from_bytes, import_gltf_or_glb};
+pub use gltf_io::{
+    GlbSnapshot, copy_glb, export_glb, export_gltf, import_gltf_from_bytes, import_gltf_or_glb,
+};
 pub use native::{
     load_native_asset, load_native_scene, load_native_scene_from_bytes, save_native_asset,
     save_native_scene,

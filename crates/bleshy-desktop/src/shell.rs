@@ -145,10 +145,14 @@ impl Studio {
         if let Some(dir) = &self.dir
             && let Some(path) = rfd::FileDialog::new().set_file_name(file).save_file()
         {
-            self.status = match fs::copy(dir.join(file), path) {
-                Ok(_) => "Saved a copy".into(),
-                Err(e) => e.to_string(),
+            let result = if file == "model.glb" {
+                bleshy_io::copy_glb(&dir.join(file), &path).map_err(|e| e.to_string())
+            } else {
+                fs::copy(dir.join(file), path)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
             };
+            self.status = result.err().unwrap_or_else(|| "Saved a copy".into());
         }
     }
     fn travel(&mut self, ctx: &egui::Context, forward: bool) {

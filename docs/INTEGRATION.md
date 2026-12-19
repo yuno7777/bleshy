@@ -20,6 +20,14 @@ Initialize the client, list tools and call `bleshy_discover` with `{"query":"gen
 
 Inspect by query or page through a parent's children using next as offset. If placement fails, inspect nearby objects. A failed change leaves the prior revision intact. Use native saves for editable projects. GLB exports can lose application-specific metadata.
 
+### GLB export and checkpoint ordering
+
+The stdio MCP server processes one request at a time per session. If you send `export_asset` and then `restore_checkpoint` before reading either reply, the export finishes first. A later restore cannot change that GLB. Separate processes have independent scenes. Studio workers write into separate revision directories.
+
+Rust callers can use `bleshy_io::GlbSnapshot::capture(&mut scene)` to resolve transforms and encode the current scene once. Release the scene lock after capture and move the snapshot to a worker. Call `snapshot.write(&path, &cancel)` there while the editor restores or edits the live scene. The immutable JSON and binary buffers own roughly one encoded file plus spare capacity. Share a snapshot via `Arc` for multiple destinations. Limit concurrent captures to your memory budget.
+
+GLB exports and Studio GLB copies stage a unique file beside the destination. On local filesystems with atomic replacement, the last successful rename wins. Use separate paths to keep both revisions. Windows may deny replacement while a viewer holds the file open. Close it and retry. Cancellation is cooperative during the Rust write, not during capture or after publication. A failed write or cancellation before publication preserves the destination. A killed process can leave a temporary file. This does not guarantee power-loss durability or change other export formats.
+
 ### Checking what changed
 
 Call `bleshy_inspect` with `{"mode":"scene"}` before an edit, then with `{"mode":"changes"}` after it. For example, moving one object returns a summary like this (ID abbreviated).

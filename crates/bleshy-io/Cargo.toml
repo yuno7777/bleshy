@@ -22,6 +22,7 @@ gltf.workspace = true
 image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile = "3"
 
 [dev-dependencies]
 bleshy-geometry.workspace = true
