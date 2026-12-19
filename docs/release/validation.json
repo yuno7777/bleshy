@@ -1,0 +1,369 @@
+{
+  "version": "2.0.0-dev.3.10",
+  "original": {
+    "0": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "1": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "2": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "3": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "4": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "5": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "6": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "7": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "8": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "9": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "10": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "11": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "12": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "13": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "14": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "15": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "16": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "17": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "18": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "19": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "20": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "21": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "22": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "23": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "24": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "26": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "28": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "29": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "30": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "31": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "32": {
+      "errors": 1,
+      "warnings": 0,
+      "codes": [
+        "VALUE_NOT_IN_RANGE"
+      ]
+    },
+    "33": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "34": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "35": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "36": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "37": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    }
+  },
+  "rebuilt": {
+    "0": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "1": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "2": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "3": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "4": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "5": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "6": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "7": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "8": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "9": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "10": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "11": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "12": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "13": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "14": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "15": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "16": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "17": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "18": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "19": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "20": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "21": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "22": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "23": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "24": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "26": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "28": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "29": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "30": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "31": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "32": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "33": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "34": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "35": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "36": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    },
+    "37": {
+      "errors": 0,
+      "warnings": 0,
+      "codes": []
+    }
+  }
+}

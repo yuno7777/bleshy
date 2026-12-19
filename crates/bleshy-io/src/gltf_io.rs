@@ -145,14 +145,14 @@ fn build_gltf_payload(scene: &mut Scene, _is_glb: bool) -> BleshyResult<(Value, 
             {
                 pbr["metallicRoughnessTexture"] = json!({ "index": tidx });
             }
+            // Keep the core glTF channels in [0,1] without clipping bright colors.
+            let radiance = [mat.emissive.r, mat.emissive.g, mat.emissive.b]
+                .map(|v| (v * mat.emissive_strength).max(0.));
+            let strength = radiance.into_iter().fold(1.0_f32, f32::max);
             let mut mjson = json!({
                 "name": mat.name,
                 "pbrMetallicRoughness": pbr,
-                "emissiveFactor": [
-                    mat.emissive.r * mat.emissive_strength,
-                    mat.emissive.g * mat.emissive_strength,
-                    mat.emissive.b * mat.emissive_strength
-                ],
+                "emissiveFactor": radiance.map(|v|v/strength),
                 "doubleSided": mat.double_sided,
                 "alphaMode": match mat.alpha_mode {
                     AlphaMode::Opaque => "OPAQUE",
@@ -160,6 +160,10 @@ fn build_gltf_payload(scene: &mut Scene, _is_glb: bool) -> BleshyResult<(Value, 
                     AlphaMode::Blend => "BLEND",
                 }
             });
+            if strength > 1. {
+                mjson["extensions"] =
+                    json!({"KHR_materials_emissive_strength":{"emissiveStrength":strength}});
+            }
             if mat.alpha_mode == AlphaMode::Mask {
                 mjson["alphaCutoff"] = json!(mat.alpha_cutoff);
             }
@@ -511,6 +515,12 @@ fn build_gltf_payload(scene: &mut Scene, _is_glb: bool) -> BleshyResult<(Value, 
         "bufferViews": buffer_views,
     });
     if !materials.is_empty() {
+        if materials
+            .iter()
+            .any(|m| m["extensions"]["KHR_materials_emissive_strength"].is_object())
+        {
+            root["extensionsUsed"] = json!(["KHR_materials_emissive_strength"]);
+        }
         root["materials"] = json!(materials);
     }
     if !textures.is_empty() {
@@ -673,7 +683,7 @@ pub fn import_gltf_from_bytes(
         let em = gm.emissive_factor();
         def.emissive = LinearColor::rgb(em[0], em[1], em[2]);
         if em[0] + em[1] + em[2] > 0.0 {
-            def.emissive_strength = 1.0;
+            def.emissive_strength = gm.emissive_strength().unwrap_or(1.0);
         }
         def.double_sided = gm.double_sided();
         def.alpha_mode = match gm.alpha_mode() {
@@ -1063,13 +1073,27 @@ mod tests {
         let rm = em.to_render_mesh();
         let mut scene = Scene::new("io_roundtrip");
         let mid = scene.add_mesh(MeshAsset::from_editable("box", em));
-        scene
+        let obj = scene
             .create_object("box_obj", Some(mid), Transform::IDENTITY, None, &budgets)
             .unwrap();
 
+        let mut glow = MaterialDefinition::new("indicator");
+        glow.emissive = LinearColor::rgb(1., 0.25, 0.);
+        glow.emissive_strength = 3.;
+        let mat = scene.materials.insert_definition(glow);
+        scene.assign_material(obj, 0, mat).unwrap();
         let glb_path = dir.join("test.glb");
         export_glb(&mut scene, &glb_path).unwrap();
         let re_scene = import_gltf_or_glb(&glb_path, &budgets).unwrap();
+        let restored = re_scene
+            .materials
+            .definitions
+            .values()
+            .find(|m| m.name == "indicator")
+            .unwrap();
+        assert_eq!(restored.emissive.r, 1.);
+        assert_eq!(restored.emissive.g, 0.25);
+        assert_eq!(restored.emissive_strength, 3.);
         assert_eq!(re_scene.objects.len(), 1);
         let re_tris = re_scene
             .meshes

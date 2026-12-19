@@ -90,6 +90,10 @@ fn default_true() -> bool {
 /// Complete Bleshy 3D scene holding hierarchy, shared assets, cameras, and lighting.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Scene {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_quality: Option<bleshy_core::GenerationProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_quality: Option<bleshy_core::GenerationProfile>,
     pub format_version: u32,
     pub id: SceneId,
     pub name: String,
@@ -125,6 +129,8 @@ impl Scene {
         cameras.insert("main".into(), Camera::default());
         let (lights, environment) = build_lighting_preset(LightingPreset::StudioProduct);
         Self {
+            project_quality: None,
+            scene_quality: None,
             format_version: FORMAT_VERSION,
             id: SceneId::new(),
             name: name.into(),

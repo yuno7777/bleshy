@@ -76,7 +76,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "bleshy_exec",
-            "description": "Execute compact pipe-style Bleshy DSL (`dsl`) or structured JSON Command (`command` / `commands`).",
+            "description": "Execute compact pipe-style Bleshy DSL (`dsl`) or structured JSON Command (`command` / `commands`). Discover quality with generation_profiles. Use generate with intent and optional quality, then set_generation_profile for a selected object.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

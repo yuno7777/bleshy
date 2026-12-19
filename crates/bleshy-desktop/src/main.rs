@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 //! Bleshy desktop. No service process, browser or listening port is needed.
+mod composer;
 mod shell;
 mod viewport;
 mod worker;
@@ -12,9 +13,9 @@ use std::{
 };
 use worker::{Action, Reply, Request, Result, Revision, Task};
 
-const ACCENT: C = C::from_rgb(132, 211, 185);
-const RAIL: C = C::from_rgb(18, 21, 27);
-const SHEET: C = C::from_rgb(34, 36, 40);
+const ACCENT: C = C::from_rgb(246, 246, 249);
+const RAIL: C = C::from_rgb(11, 11, 14);
+const SHEET: C = C::from_rgb(19, 19, 23);
 const PAGE: [&str; 11] = [
     "Create",
     "Model",
@@ -36,21 +37,52 @@ fn theme(ctx: &egui::Context, light: bool) {
         egui::Visuals::dark()
     };
     v.selection.bg_fill = if light {
-        C::from_rgb(186, 228, 212)
+        C::from_rgb(216, 216, 225)
     } else {
-        C::from_rgb(42, 81, 71)
+        C::from_rgb(57, 57, 67)
     };
     v.selection.stroke = egui::Stroke::new(1., if light { RAIL } else { ACCENT });
     v.widgets.inactive.weak_bg_fill = if light {
         C::from_gray(229)
     } else {
-        C::from_rgb(46, 49, 53)
+        C::from_rgb(38, 38, 45)
     };
     v.widgets.noninteractive.fg_stroke.color = if light {
         C::from_gray(60)
     } else {
         C::from_gray(196)
     };
+    v.widgets.inactive.corner_radius = 6.into();
+    v.widgets.active.corner_radius = 6.into();
+    v.widgets.hovered.corner_radius = 6.into();
+    v.window_corner_radius = 10.into();
+    v.panel_fill = if light {
+        C::from_rgb(251, 251, 253)
+    } else {
+        SHEET
+    };
+    v.window_fill = v.panel_fill;
+    v.extreme_bg_color = if light { C::WHITE } else { RAIL };
+    v.faint_bg_color = if light {
+        C::from_gray(239)
+    } else {
+        C::from_rgb(28, 28, 33)
+    };
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(
+        1.,
+        if light {
+            C::from_rgb(216, 216, 223)
+        } else {
+            C::from_rgb(45, 45, 53)
+        },
+    );
+    v.widgets.hovered.weak_bg_fill = if light {
+        C::from_gray(218)
+    } else {
+        C::from_rgb(50, 50, 59)
+    };
+    v.widgets.active.weak_bg_fill = v.selection.bg_fill;
+    v.hyperlink_color = if light { RAIL } else { ACCENT };
     ctx.set_visuals(v);
 }
 fn root() -> PathBuf {
@@ -76,6 +108,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(composer::mark())
             .with_inner_size(size)
             .with_min_inner_size([760., 540.]),
         ..Default::default()
@@ -162,8 +195,9 @@ struct Studio {
     amount: f32,
     palette: bool,
     sidebar: bool,
-    quality: usize,
-    style: usize,
+    prefs: composer::Preferences,
+    override_quality: bleshy_core::GenerationProfile,
+    brand: TextureHandle,
     question: String,
     conversation: Vec<[String; 2]>,
     light: bool,
@@ -222,8 +256,13 @@ impl Studio {
             amount: 0.05,
             palette: false,
             sidebar: true,
-            quality: 1,
-            style: 0,
+            prefs: composer::Preferences::load(&root),
+            override_quality: Default::default(),
+            brand: ctx.load_texture(
+                "Bleshy",
+                egui::ColorImage::from_rgba_unmultiplied([256, 256], &composer::mark().rgba),
+                egui::TextureOptions::LINEAR,
+            ),
             question: String::new(),
             conversation: vec![],
             light,
@@ -349,7 +388,7 @@ impl Studio {
             self.status = "Describe a subject first.".into();
             return;
         }
-        let style = ["", "anime ", "winter ", "field "][self.style];
+
         let color = if self.palette {
             self.reference_paths
                 .iter()
@@ -363,7 +402,7 @@ impl Studio {
                 .add_filter("TripoSR GLB", &["glb"])
                 .pick_file()
             {
-                self.start(Action::Command(json!({"op":"import_neural_draft","source_model":"stabilityai/TripoSR","path":path,"target_triangles_per_mesh":([25000,100000,250000][self.quality])})));
+                self.start(Action::Command(json!({"op":"import_neural_draft","source_model":"stabilityai/TripoSR","path":path,"target_triangles_per_mesh":self.prefs.quality.limits().triangles})));
             }
             return;
         }
@@ -376,7 +415,8 @@ impl Studio {
         } else {
             None
         };
-        self.start(Action::Command(json!({"op":"generate_asset","intent":format!("{style}{}",self.prompt.trim()),"portrait_path":portrait,"color":color,"max_triangles":([25000,100000,250000][self.quality])})))
+        let p = &self.prefs;
+        self.start(Action::Command(json!({"op":"generate_asset","intent":self.prompt.trim(),"quality":p.quality,"style":p.style,"purpose":p.purpose,"optimization":p.optimization,"detail_allocation":p.detail_allocation,"portrait_path":portrait,"color":color,"max_triangles":(p.cap>0).then_some(p.cap)})))
     }
     fn poll(&mut self, ctx: &egui::Context) {
         let Some(t) = &mut self.task else { return };
@@ -455,7 +495,7 @@ impl Studio {
     }
     fn pane(&mut self, ui: &mut Ui, page: usize) {
         ui.spacing_mut().item_spacing = vec2(6., 7.);
-        ui.label(Text::new(PAGE[page]).strong().size(16.));
+        ui.label(Text::new(PAGE[page]).strong().size(19.));
         ui.add_space(8.);
         match page {
             0 => {
@@ -501,24 +541,14 @@ impl Studio {
                         ui.small(path.file_name().unwrap_or_default().to_string_lossy());
                     }
                 }
-                ui.label("Describe your model");
+                ui.label("Describe an object or scene");
                 ui.add(
                     egui::TextEdit::multiline(&mut self.prompt)
                         .desired_width(f32::INFINITY)
-                        .desired_rows(4)
+                        .desired_rows(3)
                         .char_limit(500),
                 );
-                ui.horizontal_wrapped(|ui| {
-                    for (i, t) in ["Natural", "Anime", "Winter", "Field"].iter().enumerate() {
-                        ui.selectable_value(&mut self.style, i, *t);
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    for (i, t) in ["25k", "100k", "250k"].iter().enumerate() {
-                        ui.selectable_value(&mut self.quality, i, *t);
-                    }
-                    ui.small("Triangle cap");
-                });
+                self.quality_controls(ui);
                 if !self.refs.is_empty() {
                     ui.checkbox(&mut self.palette, "Use active reference palette");
                 }
@@ -536,6 +566,11 @@ impl Studio {
                 ui.separator();
                 ui.collapsing("References", |ui| self.pane(ui, 3));
                 ui.collapsing("Provider chat", |ui| self.pane(ui, 4));
+                if let Some(rev) = &self.rev
+                    && let Some(info) = &rev.generated
+                {
+                    ui.small(info);
+                }
                 self.region(ui);
             }
             1 => {
@@ -806,9 +841,13 @@ impl Studio {
 fn primary(ui: &mut Ui, label: &str) -> bool {
     ui.add_sized(
         [ui.available_width(), 38.],
-        Button::new(Text::new(label).strong().color(RAIL))
-            .fill(ACCENT)
-            .corner_radius(5),
+        Button::new(Text::new(label).strong().color(if ui.visuals().dark_mode {
+            RAIL
+        } else {
+            ACCENT
+        }))
+        .fill(if ui.visuals().dark_mode { ACCENT } else { RAIL })
+        .corner_radius(8),
     )
     .clicked()
 }
@@ -860,14 +899,14 @@ impl eframe::App for Studio {
         }
         let light = self.light;
         let sheet = if light {
-            C::from_rgb(245, 247, 250)
+            C::from_rgb(251, 251, 253)
         } else {
             SHEET
         };
         let canvas = if light {
-            C::from_rgb(230, 234, 240)
+            C::from_rgb(234, 234, 240)
         } else {
-            C::from_rgb(23, 25, 28)
+            C::from_rgb(13, 13, 17)
         };
         for path in ctx.input(|i| {
             i.raw

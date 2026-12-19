@@ -1,0 +1,363 @@
+use super::*;
+use serde_json::{Value, json};
+use std::time::Instant;
+macro_rules! options {
+($name:ident,$base:ident,$($rest:ident),*)=>{
+#[derive(Debug,Default,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum $name{#[default] $base,$($rest),*}
+}}
+options!(Scope, Scene, Project, Object);
+options!(Route, Auto, Native, Parametric);
+options!(Style, Natural, Realistic, LowPoly, Anime, Winter, Field);
+options!(Optimization, Balanced, Speed, Memory, Fidelity);
+options!(Purpose, General, Game, Product, Architecture);
+options!(Allocation, Auto, Uniform);
+pub(super) struct Plan {
+    pub base: Quality,
+    pub current: Quality,
+    pub simple: bool,
+    pub auto: bool,
+    pub overrides: BTreeMap<String, Quality>,
+    pub started: Instant,
+    pub ms: u64,
+    pub max_parts: usize,
+    pub purpose: Purpose,
+    pub optimization: Optimization,
+    pub focus: String,
+}
+impl Plan {
+    pub fn new(s: &Scene, q: &Request) -> Self {
+        let base = q
+            .quality
+            .or(s.scene_quality)
+            .or(s.project_quality)
+            .unwrap_or_default();
+        let cap = base.limits();
+        Self {
+            base,
+            current: base,
+            simple: q.style == Some(Style::LowPoly),
+            auto: q.detail_allocation != Some(Allocation::Uniform),
+            overrides: q.region_profiles.clone().unwrap_or_default(),
+            started: Instant::now(),
+            ms: q.max_time_ms.unwrap_or(cap.time_ms).min(cap.time_ms),
+            max_parts: q.max_parts.unwrap_or(cap.parts).min(cap.parts),
+            purpose: q.purpose.unwrap_or_default(),
+            optimization: q.optimization.unwrap_or_default(),
+            focus: q.intent.to_lowercase(),
+        }
+    }
+    pub fn omit(&self, label: &str) -> bool {
+        let fine = matches!(
+            label,
+            "rivet"
+                | "index"
+                | "bolt"
+                | "keys"
+                | "spine"
+                | "lit trace"
+                | "lit readout"
+                | "rush"
+                | "ripple"
+                | "stripe"
+                | "stitch"
+                | "button"
+                | "tick"
+                | "louvre"
+        );
+        let minor = matches!(
+            label,
+            "mullion" | "surround" | "fin" | "hoop" | "latch" | "trim" | "valance" | "marking"
+        );
+        (self.current <= Quality::Lightweight && fine) || (self.current == Quality::Draft && minor)
+    }
+    pub fn allocate(&self, scene: &Scene, id: ObjectId, name: &str, path: &str) -> Quality {
+        if let Some(&q) = self
+            .overrides
+            .get(path)
+            .or_else(|| self.overrides.get(name))
+        {
+            return q;
+        }
+        if !self.auto {
+            return self.base;
+        }
+        let mut score = self.base as i32;
+        let primary = matches!(
+            name,
+            "desk" | "equipment" | "feature" | "module" | "shelter" | "hearth"
+        ) || self.focus.split_whitespace().any(|t| t == name);
+        let background = name.starts_with("pine-")
+            || name.starts_with("streetlight-")
+            || matches!(name, "storage" | "planter" | "lamp" | "entry");
+        if self.optimization == Optimization::Fidelity
+            || self.purpose == Purpose::Product && primary
+        {
+            score += 1;
+        }
+        if background && !primary {
+            score -= 2
+        } else if !primary {
+            score -= 1
+        }
+        if self.purpose == Purpose::Architecture && name == "architecture" {
+            score += 1
+        }
+        if self.purpose == Purpose::Game
+            || matches!(
+                self.optimization,
+                Optimization::Speed | Optimization::Memory
+            )
+        {
+            score -= 1
+        }
+        if let Some(camera) = scene.cameras.get(&scene.active_camera) {
+            let mut point = Vec3::ZERO;
+            let mut radius = 1.;
+            let mut current = Some(id);
+            while let Some(k) = current {
+                let o = &scene.objects[&k];
+                let t = o.local_transform;
+                point = t.translation + t.rotation * (t.scale * point);
+                radius *= t.scale.max_element();
+                current = o.parent;
+            }
+            let delta = point - camera.position;
+            let depth = delta.dot((camera.target - camera.position).normalize_or_zero());
+            let clip = camera.projection_matrix(1.);
+            let projected = radius * clip.y_axis.y.abs()
+                / (if clip.w_axis.w == 0. {
+                    depth.abs().max(0.01)
+                } else {
+                    1.
+                });
+            let visible = camera
+                .frustum(1.)
+                .intersects_sphere(&bleshy_math::BoundingSphere {
+                    center: point,
+                    radius,
+                });
+            if !visible || depth < -radius || projected < 0.055 {
+                score -= 2
+            } else if projected < 0.11 && !primary {
+                score -= 1
+            }
+        }
+        Quality::ALL[score.clamp(0, self.base as i32) as usize]
+    }
+}
+pub(super) fn detail(spec: P, q: Quality, compact: bool) -> P {
+    let n = if compact {
+        [6, 8, 10, 12, 14]
+    } else {
+        [6, 10, 20, 28, 36]
+    }[q as usize];
+    match spec {
+        P::RoundedCube {
+            width,
+            height,
+            depth,
+            ..
+        } if q <= Quality::Lightweight || compact => P::Box {
+            width,
+            height,
+            depth,
+        },
+        P::RoundedCube {
+            width,
+            height,
+            depth,
+            radius,
+            ..
+        } => P::RoundedCube {
+            width,
+            height,
+            depth,
+            radius,
+            segments: q.limits().bevel_segments,
+        },
+        P::Cylinder {
+            radius,
+            height,
+            capped,
+            ..
+        } => P::Cylinder {
+            radius,
+            height,
+            capped,
+            segments: n,
+        },
+        P::TruncatedCone {
+            bottom_radius,
+            top_radius,
+            height,
+            capped,
+            ..
+        } => P::TruncatedCone {
+            bottom_radius,
+            top_radius,
+            height,
+            capped,
+            segments: n,
+        },
+        P::Torus {
+            major_radius,
+            minor_radius,
+            ..
+        } => P::Torus {
+            major_radius,
+            minor_radius,
+            major_segments: n * 2,
+            minor_segments: (n / 3 + 2).min(12),
+        },
+        other => other,
+    }
+}
+fn effective(s: &Scene, id: Option<ObjectId>) -> BleshyResult<Quality> {
+    if let Some(id) = id {
+        let obj = s
+            .objects
+            .get(&id)
+            .ok_or_else(|| invalid("unknown object"))?;
+        if let Some(v) = obj.metadata.get("quality") {
+            return serde_json::from_value(json!(v)).map_err(|_| invalid("invalid saved profile"));
+        }
+    }
+    Ok(s.scene_quality.or(s.project_quality).unwrap_or_default())
+}
+pub(crate) fn inspect(s: &Scene, id: Option<ObjectId>, detailed: bool) -> BleshyResult<Value> {
+    let profiles: Vec<_> = Quality::ALL
+        .into_iter()
+        .map(|q| {
+            if detailed {
+                json!({"quality":q,"description":q.description(),"limits":q.limits()})
+            } else {
+                json!(q)
+            }
+        })
+        .collect();
+    Ok(
+        json!({"profiles":profiles,"quality":effective(s,id)?,"project":s.project_quality,"scene":s.scene_quality,"route":id.and_then(|i|s.objects[&i].metadata.get("route")),"allocation":["auto","uniform"]}),
+    )
+}
+pub(crate) fn set_quality(
+    s: &mut Scene,
+    scope: Option<Scope>,
+    id: Option<ObjectId>,
+    q: Quality,
+    b: &ResourceBudgets,
+) -> BleshyResult<Value> {
+    let scope = scope.unwrap_or(if id.is_some() {
+        Scope::Object
+    } else {
+        Scope::Scene
+    });
+    if scope != Scope::Object {
+        if id.is_some() {
+            return Err(invalid("object_id requires object scope"));
+        }
+        if scope == Scope::Scene {
+            s.scene_quality = Some(q)
+        } else {
+            s.project_quality = Some(q)
+        }
+        s.revision = s.revision.next();
+        return inspect(s, None, false);
+    }
+    let root = id.ok_or_else(|| invalid("missing object_id"))?;
+    let mut stack = vec![root];
+    let mut changed = 0;
+    let mut total = 0;
+    let mut visited = std::collections::BTreeSet::new();
+    let mut cache = BTreeMap::new();
+    let mut replaced = std::collections::BTreeSet::new();
+    let start = Instant::now();
+    let bytes = crate::scene_approx_memory_bytes(s);
+    while let Some(id) = stack.pop() {
+        if !visited.insert(id) {
+            return Err(invalid("invalid hierarchy"));
+        }
+        let o = s
+            .objects
+            .get(&id)
+            .ok_or_else(|| invalid("unknown object"))?;
+        if o.metadata.contains_key("locked") {
+            return Err(invalid("selection contains a locked object"));
+        }
+        stack.extend(o.children.iter().copied());
+        if let Some(v) = o.metadata.get("construction") {
+            let orig: P =
+                serde_json::from_str(v).map_err(|_| invalid("invalid construction data"))?;
+            if !matches!(
+                orig,
+                P::Box { .. }
+                    | P::RoundedCube { .. }
+                    | P::Cylinder { .. }
+                    | P::TruncatedCone { .. }
+                    | P::Torus { .. }
+            ) {
+                return Err(invalid("unsupported component"));
+            }
+            let spec = detail(orig, q, o.metadata.contains_key("compact"));
+            let key = format!("{spec:?}");
+            let mesh = if let Some(&m) = cache.get(&key) {
+                m
+            } else {
+                let asset = MeshAsset::from_editable(
+                    &o.name,
+                    generate_primitive(&spec, &Default::default(), b)?,
+                );
+                let m = s.add_mesh(asset);
+                cache.insert(key, m);
+                m
+            };
+            let obj = s.objects.get_mut(&id).unwrap();
+            if let Some(old) = obj.mesh {
+                replaced.insert(old);
+                obj.metadata
+                    .entry("source_mesh".into())
+                    .or_insert_with(|| serde_json::to_string(&old).unwrap());
+            }
+            obj.mesh = Some(mesh);
+            total += s.meshes[&mesh].render.triangle_count();
+            changed += 1;
+        }
+        let o = s.objects.get_mut(&id).unwrap();
+        if o.mesh.is_none() || o.metadata.contains_key("construction") {
+            o.metadata
+                .insert("quality".into(), format!("{q:?}").to_lowercase());
+        }
+        if total > q.limits().triangles.min(b.max_triangles)
+            || changed > q.limits().parts
+            || start.elapsed().as_millis() > u128::from(q.limits().time_ms)
+        {
+            return Err(invalid("selection exceeds profile budget"));
+        }
+    }
+    // Retain editable originals and any meshes still shared outside the selection.
+    for o in s.objects.values() {
+        if let Some(mid) = o.mesh {
+            replaced.remove(&mid);
+        }
+        if let Some(mid) = o
+            .metadata
+            .get("source_mesh")
+            .and_then(|v| serde_json::from_str::<bleshy_core::MeshId>(v).ok())
+        {
+            replaced.remove(&mid);
+        }
+    }
+    for mid in replaced {
+        s.meshes.remove(&mid);
+    }
+    if changed == 0
+        || crate::scene_approx_memory_bytes(s).saturating_sub(bytes) > q.limits().memory_bytes
+    {
+        return Err(invalid(
+            "no supported components or profile memory exceeded",
+        ));
+    }
+    s.revision = s.revision.next();
+    Ok(json!({"changed":changed,"quality":q,"triangles":total,"object_id":root}))
+}

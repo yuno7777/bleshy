@@ -1,4 +1,8 @@
 //! Deterministic, whole-word intent resolution and constrained modular construction.
+mod adaptive;
+mod composition;
+pub use adaptive::*;
+pub use bleshy_core::GenerationProfile as Quality;
 use bleshy_core::{BleshyError, BleshyResult, ObjectId, ResourceBudgets};
 use bleshy_geometry::{
     PrimitiveSpec as P, generate_primitive, organic::build_outward_ellipsoid, validate_mesh,
@@ -6,6 +10,7 @@ use bleshy_geometry::{
 use bleshy_material::{MaterialPresetKind as Kind, build_preset_material};
 use bleshy_math::{LinearColor, Quat, Transform, Vec3};
 use bleshy_scene::{MeshAsset, Scene};
+pub(crate) use composition::refine;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, f32::consts::TAU, path::PathBuf};
 
@@ -13,6 +18,18 @@ use std::{collections::BTreeMap, f32::consts::TAU, path::PathBuf};
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub intent: String,
+    pub quality: Option<Quality>,
+    pub route: Option<Route>,
+    pub style: Option<Style>,
+    pub purpose: Option<Purpose>,
+    pub optimization: Option<Optimization>,
+    pub detail_allocation: Option<Allocation>,
+    pub region_profiles: Option<BTreeMap<String, Quality>>,
+    pub max_time_ms: Option<u64>,
+    pub max_parts: Option<usize>,
+    pub max_memory_bytes: Option<usize>,
+    pub seed: Option<u32>,
+    pub density: Option<u8>,
     pub name: Option<String>,
     pub max_triangles: Option<usize>,
     pub portrait_path: Option<PathBuf>,
@@ -30,13 +47,21 @@ const BLUE: &str = "#287993";
 const DARK: &str = "#38292C";
 const RED: &str = "#B74632";
 struct Builder<'a> {
+    plan: Plan,
     scene: &'a mut Scene,
     b: &'a ResourceBudgets,
     root: ObjectId,
     limit: usize,
-    name: &'a str,
+
     count: usize,
     total: usize,
+    path: String,
+    cache: BTreeMap<String, bleshy_core::MeshId>,
+    textures: BTreeMap<String, bleshy_core::TextureId>,
+    seed: u32,
+    density: u8,
+    compact: bool,
+    aged: bool,
     labels: BTreeMap<String, usize>,
     mats: BTreeMap<String, bleshy_core::MaterialId>,
 }
@@ -53,34 +78,41 @@ impl Builder<'_> {
         rot: Quat,
         color: &str,
     ) -> BleshyResult<()> {
+        if self.plan.omit(label) {
+            return Ok(());
+        }
+        let asset = MeshAsset::from_editable(label, mesh);
+        let mesh = self.register(asset)?;
+        self.place(label, mesh, pos, rot, color)
+    }
+    fn register(&mut self, asset: MeshAsset) -> BleshyResult<bleshy_core::MeshId> {
+        let report = validate_mesh(&asset.render, false);
+        if !report.valid || report.stats.non_manifold_edges > 0 {
+            return Err(invalid("invalid module mesh"));
+        }
+        Ok(self.scene.add_mesh(asset))
+    }
+    fn place(
+        &mut self,
+        label: &str,
+        mesh: bleshy_core::MeshId,
+        pos: V,
+        rot: Quat,
+        color: &str,
+    ) -> BleshyResult<()> {
+        if self.count >= self.plan.max_parts
+            || self.plan.started.elapsed().as_millis() >= u128::from(self.plan.ms)
+        {
+            return Err(invalid("profile part or time limit reached"));
+        }
         let n = self.labels.entry(label.into()).or_default();
         *n += 1;
-        let path = format!("{}/{}_{n}", self.name, label);
-        let asset = MeshAsset::from_editable(&path, mesh);
-        self.total += asset.render.triangle_count();
-        self.b.check_triangles(self.total)?;
+        let path = format!("{}/{}_{n}", self.path, label);
+        self.total += self.scene.meshes[&mesh].render.triangle_count();
         if self.total > self.limit {
             return Err(invalid("triangle limit exceeded"));
         }
-        let report = validate_mesh(&asset.render, false);
-        if !report.valid || report.stats.non_manifold_edges > 0 {
-            return Err(invalid(&format!("invalid {path}")));
-        }
-        let mat = if let Some(&id) = self.mats.get(color) {
-            id
-        } else {
-            let mut m = build_preset_material(if color == GOLD {
-                Kind::Gold
-            } else {
-                Kind::Plastic
-            });
-            m.base_color = LinearColor::from_hex(color)?;
-            m.roughness = if color == GOLD { 0.3 } else { 0.56 };
-            let id = self.scene.materials.insert_definition(m);
-            self.mats.insert(color.to_string(), id);
-            id
-        };
-        let mesh = self.scene.add_mesh(asset);
+        let mat = self.finish(label, color)?;
         let id = self.scene.create_object(
             &path,
             Some(mesh),
@@ -93,15 +125,109 @@ impl Builder<'_> {
             self.b,
         )?;
         self.scene.assign_material(id, 0, mat)?;
+        let meta = &mut self.scene.objects.get_mut(&id).unwrap().metadata;
+        meta.insert(
+            "quality".into(),
+            format!("{:?}", self.plan.current).to_lowercase(),
+        );
+        if self.plan.simple {
+            meta.insert("compact".into(), "true".into());
+        }
         self.count += 1;
         Ok(())
     }
     fn part(&mut self, label: &str, spec: P, pos: V, rot: Quat, c: &str) -> BleshyResult<()> {
-        let mesh = generate_primitive(&spec, &Default::default(), self.b)?;
-        self.put(label, mesh, pos, rot, c)
+        if self.plan.omit(label) {
+            return Ok(());
+        }
+        let original = serde_json::to_string(&spec).unwrap();
+        let quality = self
+            .plan
+            .overrides
+            .get(&format!("{}/{}", self.path, label))
+            .or_else(|| self.plan.overrides.get(label))
+            .copied()
+            .unwrap_or(self.plan.current);
+        let previous = std::mem::replace(&mut self.plan.current, quality);
+        let spec = adaptive::detail(
+            spec,
+            quality,
+            self.compact && (self.plan.simple || quality <= Quality::Standard),
+        );
+        let key = format!("{spec:?}");
+        let mesh = if let Some(&mid) = self.cache.get(&key) {
+            mid
+        } else {
+            let mid = self.register(MeshAsset::from_editable(
+                label,
+                generate_primitive(&spec, &Default::default(), self.b)?,
+            ))?;
+            self.cache.insert(key, mid);
+            mid
+        };
+        self.place(label, mesh, pos, rot, c)?;
+        self.plan.current = previous;
+        let id = *self.scene.objects[&self.root].children.last().unwrap();
+        self.scene
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .metadata
+            .insert("construction".into(), original);
+        Ok(())
     }
     fn panel(&mut self, l: &str, p: V, [width, height, depth]: V, c: &str) -> BleshyResult<()> {
+        if width.min(height).min(depth) < 0.026 {
+            return self.block(l, p, [width, height, depth], c);
+        }
         let radius = width.min(height).min(depth) * 0.18;
+        if matches!(l, "housing" | "shell" | "carcass" | "armor" | "body")
+            && self.plan.current >= Quality::High
+            && depth > 0.14
+        {
+            let [x, y, z] = p;
+            let lip = radius.min(0.022);
+            let mut inset = lip;
+            // Fit side service vents inside the bevel and leave a solid rim.
+            for _ in 0..self.plan.current.limits().passes {
+                inset = (inset + radius * 1.4) * 0.5;
+            }
+            let clear = (depth - 2. * inset).max(0.01);
+            let slots = if self.plan.current == Quality::Studio {
+                8
+            } else {
+                5
+            };
+            for side in [-1., 1.] {
+                for i in 0..slots {
+                    self.block(
+                        "cooling slot",
+                        [
+                            x + side * width * 0.5,
+                            y + height * (0.16 - i as f32 * 0.32 / slots as f32),
+                            z - clear * 0.14,
+                        ],
+                        [0.003, height * 0.014, clear * 0.41],
+                        INK,
+                    )?;
+                }
+                if self.plan.current == Quality::Studio {
+                    for dy in [-0.32, 0.32] {
+                        self.span(
+                            "service screw",
+                            [x + side * width * 0.5, y + dy * height, z + clear * 0.28],
+                            [
+                                x + side * (width * 0.5 + 0.005),
+                                y + dy * height,
+                                z + clear * 0.28,
+                            ],
+                            lip * 0.52,
+                            "#798B98",
+                        )?;
+                    }
+                }
+            }
+        }
         self.part(
             l,
             P::RoundedCube {
@@ -117,13 +243,26 @@ impl Builder<'_> {
         )
     }
     fn oval(&mut self, l: &str, p: V, r: V, c: &str) -> BleshyResult<()> {
-        self.put(
-            l,
-            build_outward_ellipsoid(Vec3::ZERO, r.into(), 24, 14, l, [1.; 4]),
-            p,
-            Quat::IDENTITY,
-            c,
-        )
+        if self.plan.omit(l) {
+            return Ok(());
+        }
+        let key = format!("oval{r:?}{:?}", self.plan.current);
+        let mid = if let Some(&mid) = self.cache.get(&key) {
+            mid
+        } else {
+            let (x, y) = if self.compact {
+                (10, 6)
+            } else {
+                [(6, 4), (10, 6), (24, 14), (28, 16), (32, 20)][self.plan.current as usize]
+            };
+            let mid = self.register(MeshAsset::from_editable(
+                l,
+                build_outward_ellipsoid(Vec3::ZERO, r.into(), x, y, l, [1.; 4]),
+            ))?;
+            self.cache.insert(key, mid);
+            mid
+        };
+        self.place(l, mid, p, Quat::IDENTITY, c)
     }
     fn span(&mut self, l: &str, start: V, end: V, r: f32, c: &str) -> BleshyResult<()> {
         let a = Vec3::from(start);
@@ -133,7 +272,7 @@ impl Builder<'_> {
             P::Cylinder {
                 radius: r,
                 height: d.length(),
-                segments: 20,
+                segments: if self.compact { 10 } else { 20 },
                 capped: true,
             },
             (a + d * 0.5).into(),
@@ -150,8 +289,8 @@ impl Builder<'_> {
             P::Torus {
                 major_radius: r,
                 minor_radius: t,
-                major_segments: 40,
-                minor_segments: 8,
+                major_segments: if self.compact { 18 } else { 40 },
+                minor_segments: if self.compact { 5 } else { 8 },
             },
             p,
             Quat::from_rotation_x(TAU / 4.),
@@ -190,10 +329,19 @@ pub(crate) fn build(
 ) -> BleshyResult<(ObjectId, usize, usize, &'static str, &'static str)> {
     let name = q.name.as_deref().unwrap_or("Subject");
     let scale = q.scale.unwrap_or(1.);
+    if (q.route == Some(Route::Native) && q.portrait_path.is_some())
+        || (q.route == Some(Route::Parametric) && q.portrait_path.is_none())
+    {
+        return Err(invalid(
+            "parametric generation requires a portrait, native generation does not accept one",
+        ));
+    }
+    let mut plan = Plan::new(scene, q);
     let limit = q
         .max_triangles
         .unwrap_or(b.max_triangles)
-        .min(b.max_triangles);
+        .min(b.max_triangles)
+        .min(plan.base.limits().triangles);
     if name.trim().is_empty()
         || name.len() > 96
         || scene.find_object_by_name(name).is_some()
@@ -202,9 +350,10 @@ pub(crate) fn build(
     {
         return Err(invalid("check name, scale and intent length"));
     }
-    let prompt = q.intent.to_lowercase();
+    let prompt = format!("{:?} {}", q.style.unwrap_or_default(), q.intent).to_lowercase();
     let words: Vec<_> = prompt.split(|c: char| !c.is_alphanumeric()).collect();
     let has = |set: &str| set.split_whitespace().any(|x| words.contains(&x));
+    plan.simple |= has("lowpoly") || prompt.contains("low-poly");
     let tf = Transform {
         scale: Vec3::splat(scale),
         ..Transform::IDENTITY
@@ -232,7 +381,13 @@ pub(crate) fn build(
     if let Some(c) = color {
         LinearColor::from_hex(c)?;
     }
-    if has("person human botanist courier explorer character woman man adventurer girl boy ranger")
+    let environment = has(
+        "bedroom workshop street alley station marketplace market office warehouse campsite camp apartment room cockpit studio village plaza laboratory cabin showroom garage dormitory classroom loft",
+    ) && (!has("compressor generator lamp") || has("with containing and"));
+    if !environment
+        && has(
+            "person human botanist courier explorer character woman man adventurer girl boy ranger",
+        )
     {
         let mut spec = crate::character::CharacterSpec {
             transform: tf,
@@ -300,13 +455,63 @@ pub(crate) fn build(
         b,
         root,
         limit,
-        name,
+        path: name.into(),
+        seed: q.seed.unwrap_or(42),
+        density: q
+            .density
+            .unwrap_or([1, 1, 2, 3, 4][plan.base as usize])
+            .clamp(1, 4),
+        compact: plan.simple
+            || has("lowpoly")
+            || prompt.contains("low-poly")
+            || (environment && plan.base <= Quality::Standard),
+        plan,
+        aged: has("old worn abandoned rusty weathered"),
+        cache: BTreeMap::new(),
+        textures: BTreeMap::new(),
         count: 0,
         total: 0,
         labels: BTreeMap::new(),
         mats: BTreeMap::new(),
     };
-    let family = if has("lamp light lantern lighthouse beacon") {
+    let family = if environment {
+        g.compose(&has)?;
+        "environment"
+    } else if has(
+        "monitor screen television tv terminal console computer oscilloscope radar arcade display laptop tablet",
+    ) {
+        g.instrument(
+            &has,
+            color.unwrap_or(if has("retro wooden") { WOOD } else { INK }),
+        )?;
+        "instrument"
+    } else if has(
+        "generator compressor motor engine reactor battery cell crate case chest supply rover sentry turret drone robot pump toolbox inverter synthesizer amplifier server appliance",
+    ) && !has("arm")
+    {
+        g.machine(
+            &has,
+            color.unwrap_or(if has("industrial workshop") {
+                "#D58A2F"
+            } else {
+                "#568186"
+            }),
+        )?;
+        "assembly"
+    } else if has("door window shutter portal doorway") {
+        g.opening(
+            has("door doorway portal"),
+            has("arch arched"),
+            color.unwrap_or(WOOD),
+        )?;
+        "opening"
+    } else if has("nightstand cabinet dresser drawers cupboard") {
+        g.storage(color.unwrap_or(WOOD), if has("nightstand") { 2 } else { 4 })?;
+        "cabinet"
+    } else if has("bed futon") {
+        g.bed(color.unwrap_or(BLUE))?;
+        "bed"
+    } else if has("lamp light lantern lighthouse beacon") {
         g.luminaire(has("lighthouse beacon"), color.unwrap_or("#34777B"))?;
         "lighting"
     } else if has("camera rangefinder") {
@@ -374,6 +579,12 @@ pub(crate) fn build(
             "unknown subject. Try a person, bird, vehicle, gate, tree, chair, arm or speaker",
         ));
     };
+    g.scene
+        .objects
+        .get_mut(&root)
+        .unwrap()
+        .metadata
+        .insert("family".into(), family.into());
     Ok((root, g.count, g.total, family, "native"))
 }
 impl Builder<'_> {
@@ -459,6 +670,25 @@ impl Builder<'_> {
     fn audio(&mut self, radio: bool, c: &str) -> BleshyResult<()> {
         let w = if radio { 1.6 } else { 1.08 };
         self.panel("shell", [0., 0.57, 0.], [w, 1., 0.55], c)?;
+        if self.plan.current >= Quality::High {
+            for sign in [-1., 1.] {
+                self.panel(
+                    "edge band",
+                    [sign * (w * 0.5 - 0.056), 0.57, 0.],
+                    [0.026, 1.006, 0.556],
+                    GOLD,
+                )?;
+                for y in [0.173, 0.967] {
+                    self.disc(
+                        "screw",
+                        [sign * (w * 0.5 - 0.118), y, 0.313],
+                        0.019,
+                        0.025,
+                        GOLD,
+                    )?;
+                }
+            }
+        }
         self.panel("baffle", [0., 0.57, 0.273], [w - 0.096, 0.9, 0.065], DARK)?;
         for s in [-1., 1.] {
             self.panel("foot", [s * w * 0.34, 0.046, 0.], [0.18, 0.092, 0.38], INK)?;

@@ -95,6 +95,21 @@ pub enum Command {
         #[serde(default)]
         vertices: Vec<u32>,
     },
+    RefineScene {
+        root_id: ObjectId,
+        intent: String,
+    },
+    GenerationProfiles {
+        object_id: Option<ObjectId>,
+        #[serde(default)]
+        detailed: bool,
+    },
+    SetGenerationProfile {
+        scope: Option<generation::Scope>,
+        object_id: Option<ObjectId>,
+        quality: bleshy_core::GenerationProfile,
+    },
+    #[serde(alias = "generate")]
     GenerateAsset {
         #[serde(flatten)]
         request: generation::Request,
@@ -887,16 +902,89 @@ impl CommandEngine {
                 self.scene = next;
                 Ok((action, data, vec![], None))
             }
+            Command::RefineScene { root_id, intent } => {
+                let mut next = self.scene.clone();
+                let data = generation::refine(&mut next, root_id, &intent, &self.budgets)?;
+                self.history
+                    .record_snapshot("refine_scene".to_string(), &self.scene);
+                self.scene = next;
+                Ok(("Updated scene".into(), data, vec![], None))
+            }
+            Command::GenerationProfiles {
+                object_id,
+                detailed,
+            } => Ok((
+                "Generation profiles".into(),
+                generation::inspect(&self.scene, object_id, detailed)?,
+                vec![],
+                None,
+            )),
+            Command::SetGenerationProfile {
+                scope,
+                object_id,
+                quality,
+            } => {
+                let mut next = self.scene.clone();
+                let data =
+                    generation::set_quality(&mut next, scope, object_id, quality, &self.budgets)?;
+                self.history
+                    .record_snapshot("set_generation_profile".to_string(), &self.scene);
+                self.scene = next;
+                Ok(("Quality updated".into(), data, vec![], None))
+            }
             Command::GenerateAsset { request } => {
+                let started = Instant::now();
+                let quality = request
+                    .quality
+                    .or(self.scene.scene_quality)
+                    .or(self.scene.project_quality)
+                    .unwrap_or_default();
+                let limits = quality.limits();
+                let max_time = request
+                    .max_time_ms
+                    .unwrap_or(limits.time_ms)
+                    .min(limits.time_ms);
+                let max_bytes = request
+                    .max_memory_bytes
+                    .unwrap_or(limits.memory_bytes)
+                    .min(limits.memory_bytes);
+                if let Some(path) = &request.portrait_path
+                    && std::fs::metadata(path).is_ok_and(|m| m.len() > limits.reference_bytes)
+                {
+                    return Err(BleshyError::invalid_param(
+                        "portrait_path",
+                        "reference exceeds profile limit",
+                    ));
+                }
+
                 let mut next = self.scene.clone();
                 let (root, count, total, family, mode) =
                     generation::build(&mut next, &request, &self.budgets)?;
+                let bytes = scene_approx_memory_bytes(&next)
+                    .saturating_sub(scene_approx_memory_bytes(&self.scene));
+                if started.elapsed().as_millis() >= u128::from(max_time)
+                    || bytes > max_bytes
+                    || count > request.max_parts.unwrap_or(limits.parts).min(limits.parts)
+                {
+                    return Err(BleshyError::invalid_param(
+                        "quality",
+                        "profile time, memory or part limit exceeded",
+                    ));
+                }
+                let meta = &mut next.objects.get_mut(&root).unwrap().metadata;
+                meta.insert("quality".into(), format!("{quality:?}").to_lowercase());
+                meta.insert("route".into(), mode.into());
+                meta.insert(
+                    "style".into(),
+                    format!("{:?}", request.style.unwrap_or_default()),
+                );
+
                 self.history
                     .record_snapshot("generate_asset".to_string(), &self.scene);
                 self.scene = next;
                 Ok((
                     format!("Generated {family}"),
-                    json!({"root_id":root,"family":family,"part_count":count,"total_triangles":total,"mode":mode}),
+                    json!({"quality":quality,"mesh_texture_bytes":bytes,"root_id":root,"family":family,"part_count":count,"total_triangles":total,"mode":mode}),
                     vec![],
                     Some(total),
                 ))

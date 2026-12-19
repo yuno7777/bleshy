@@ -43,12 +43,18 @@ pub struct Request {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Part {
+    #[serde(default)]
+    pub region: Option<String>,
     pub id: String,
     pub name: String,
     pub transform: Value,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Revision {
+    #[serde(default)]
+    pub generated: Option<String>,
+    #[serde(default)]
+    pub environment: Option<String>,
     pub parts: Vec<Part>,
     pub label: String,
     pub triangles: usize,
@@ -155,9 +161,31 @@ fn run(dir: &Path, job: Request) -> Result<Reply> {
             if dsl.len() > 8192 || dsl.lines().count() > 128 {
                 return Err("Workflow is too long.".into());
             }
-            let (rows, _) = execute_dsl(&mut e, &dsl)?;
-            if let Some(r) = rows.into_iter().find(|r| !r.ok) {
-                return Err(r.summary.into());
+            if dsl.trim_start().starts_with('[') {
+                let commands: Vec<Value> = serde_json::from_str(&dsl)?;
+                if commands.len() > 128 {
+                    return Err("Too many workflow steps".into());
+                }
+                for v in commands {
+                    if !matches!(
+                        v["op"].as_str(),
+                        Some(
+                            "generate"
+                                | "generate_asset"
+                                | "set_generation_profile"
+                                | "generation_profiles"
+                                | "refine_scene"
+                        )
+                    ) {
+                        return Err("Only generation commands can run in this composer".into());
+                    }
+                    exec(&mut e, v)?;
+                }
+            } else {
+                let (rows, _) = execute_dsl(&mut e, &dsl)?;
+                if let Some(r) = rows.into_iter().find(|r| !r.ok) {
+                    return Err(r.summary.into());
+                }
             }
             label = "Workflow".into();
         }
@@ -189,6 +217,7 @@ fn run(dir: &Path, job: Request) -> Result<Reply> {
         if let Some(m) = o.mesh.and_then(|m| e.scene.meshes.get(&m)) {
             triangles += m.render.triangle_count();
             parts.push(Part {
+                region: o.parent.map(|p| json!(p).as_str().unwrap().to_string()),
                 id: serde_json::from_value(json!(id))?,
                 name: o.name.clone(),
                 transform: json!(o.local_transform),
@@ -202,10 +231,19 @@ fn run(dir: &Path, job: Request) -> Result<Reply> {
         return Err("Scene exceeds desktop limits.".into());
     }
     parts.sort_by(|a, b| a.name.cmp(&b.name));
-    exec(
-        &mut e,
-        json!({"op":"set_lighting_preset","preset":"studio_product"}),
-    )?;
+    let environment = e
+        .scene
+        .objects
+        .values()
+        .find(|o| o.metadata.get("family").is_some_and(|f| f == "environment"))
+        .map(|o| serde_json::from_value(json!(o.id)))
+        .transpose()?;
+    if environment.is_none() {
+        exec(
+            &mut e,
+            json!({"op":"set_lighting_preset","preset":"studio_product"}),
+        )?;
+    }
     exec(
         &mut e,
         json!({"op":"frame_camera","view":job.view,"margin":1.13}),
@@ -223,7 +261,16 @@ fn run(dir: &Path, job: Request) -> Result<Reply> {
         &mut e,
         json!({"op":"export_asset","path":dir.join("model.glb")}),
     )?;
+    let generated = e.scene.objects.values().find_map(|o| {
+        Some(format!(
+            "{}  /  {} quality",
+            o.metadata.get("route")?,
+            o.metadata.get("quality")?
+        ))
+    });
     let revision = Revision {
+        generated,
+        environment,
         parts,
         label,
         triangles,

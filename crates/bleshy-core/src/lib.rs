@@ -20,3 +20,6 @@ pub use ids::{
     AssetId, CheckpointId, MaterialId, MeshId, ObjectId, OperationId, RevisionId, SceneId,
     TextureId,
 };
+
+pub mod profile;
+pub use profile::GenerationProfile;

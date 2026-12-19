@@ -5,18 +5,38 @@ fn icon(ui: &mut Ui, n: usize, active: bool) -> bool {
     let (r, response) = ui.allocate_exact_size(vec2(36., 36.), egui::Sense::click());
     let p = ui.painter();
     let center = r.center();
-    if active || response.hovered() {
+    let motion = ui
+        .ctx()
+        .animate_bool_with_time(response.id, active || response.hovered(), 0.13);
+    if motion > 0. {
         p.rect_filled(
             r,
-            6.,
+            10.,
             if active {
-                C::from_rgb(43, 67, 61)
+                if ui.visuals().dark_mode {
+                    C::from_rgb(48, 48, 56)
+                } else {
+                    C::from_rgb(210, 210, 219)
+                }
             } else {
-                C::from_gray(53)
+                if ui.visuals().dark_mode {
+                    C::from_gray(53)
+                } else {
+                    C::from_gray(217)
+                }
+                .gamma_multiply(motion)
             },
         );
     }
-    let stroke = egui::Stroke::new(1.6, if active { ACCENT } else { C::from_gray(199) });
+    let stroke = egui::Stroke::new(
+        1.6,
+        match (ui.visuals().dark_mode, active) {
+            (true, true) => ACCENT,
+            (false, true) => RAIL,
+            (true, false) => C::from_gray(184),
+            _ => C::from_gray(85),
+        },
+    );
     let path = |v: &[(i8, i8)]| {
         for a in v.windows(2) {
             p.line_segment(
@@ -99,7 +119,7 @@ fn icon(ui: &mut Ui, n: usize, active: bool) -> bool {
     response.on_hover_text(PAGE[n]).clicked()
 }
 impl Studio {
-    fn command(&mut self, v: Value) {
+    pub(super) fn command(&mut self, v: Value) {
         self.start(Action::Command(v))
     }
     fn part_id(&self) -> Value {
@@ -174,18 +194,19 @@ impl Studio {
         egui::Panel::left("rail")
             .exact_size(52.)
             .resizable(false)
-            .frame(Frame::NONE.fill(RAIL).inner_margin(8))
+            .frame(
+                Frame::NONE
+                    .fill(if self.light {
+                        C::from_rgb(240, 240, 244)
+                    } else {
+                        RAIL
+                    })
+                    .inner_margin(8),
+            )
             .show(ui, |ui| {
                 ui.add_space(4.);
-                let (r, _) = ui.allocate_exact_size(vec2(36., 36.), egui::Sense::hover());
-                ui.painter().rect_filled(r, 8., ACCENT);
-                ui.painter().text(
-                    r.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "B",
-                    egui::FontId::proportional(23.),
-                    RAIL,
-                );
+                ui.image((self.brand.id(), vec2(36., 36.)))
+                    .on_hover_text("Bleshy Studio");
                 ui.add_space(14.);
                 for n in TOOLS {
                     if n == 10 {
@@ -282,7 +303,16 @@ impl Studio {
                         if ui
                             .add_enabled(
                                 self.rev.is_some(),
-                                Button::new(Text::new("Export GLB").color(RAIL)).fill(ACCENT),
+                                Button::new(Text::new("Export GLB").color(if self.light {
+                                    ACCENT
+                                } else {
+                                    RAIL
+                                }))
+                                .fill(if self.light {
+                                    RAIL
+                                } else {
+                                    ACCENT
+                                }),
                             )
                             .clicked()
                         {
@@ -420,8 +450,15 @@ impl Studio {
         });
         let query = self.viewport.search.to_lowercase();
         let mut cmd = None;
-        egui::ScrollArea::vertical().show(ui,|ui|{egui::CollapsingHeader::new("Objects").default_open(true).show(ui,|ui|{
- for(i,o)in self.rev.as_ref().unwrap().parts.iter().enumerate().filter(|(_,o)|o.name.to_lowercase().contains(&query)){
+        egui::ScrollArea::vertical().show(ui,|ui|{let parts=&self.rev.as_ref().unwrap().parts;
+let mut sections=std::collections::BTreeMap::new();
+for(i,o)in parts.iter().enumerate().filter(|(_,o)|o.name.to_lowercase().contains(&query)){
+let path=o.name.rsplit_once('/').map_or("Objects",|(p,_)|p);
+sections.entry(path).or_insert_with(Vec::new).push((i,o));
+}
+for(path,items)in sections{
+egui::CollapsingHeader::new(path.strip_prefix("Subject/").unwrap_or(path)).default_open(!query.is_empty()||parts.len()<60||items.iter().any(|(i,_)|*i==self.selected)).show(ui,|ui|{
+for (i,o) in items{
  ui.horizontal(|ui|{let mut visible=!self.viewport.hidden.contains(&i);
  if ui.checkbox(&mut visible,"").changed(){if visible{self.viewport.hidden.remove(&i);}else{self.viewport.hidden.insert(i);}self.viewport.dirty=true;}
  let label=o.name.rsplit('/').next().unwrap().replace('_'," ");
@@ -429,7 +466,7 @@ impl Studio {
  if r.clicked(){self.selected=i;self.viewport.picked=true;self.viewport.dirty=true;self.viewport.vertices.clear();self.viewport.face=0;self.pending=None;self.shift=[0.;3];self.scale=1.;}
  r.context_menu(|ui|{for a in ["duplicate",if self.viewport.locked.contains(&i){"unlock"}else{"lock"}]{if ui.button(a).clicked(){cmd=Some(json!({"op":"edit_region","object_id":o.id,"action":a,"amount":0.1}));ui.close();}}});
  });}
- });});
+ });}});
         if let Some(v) = cmd {
             self.command(v);
         }
@@ -587,11 +624,15 @@ impl Studio {
         self.region(ui);
     }
     pub fn region(&mut self, ui: &mut Ui) {
+        self.quality_override(ui);
         let Some(rev) = &self.rev else {
             return;
         };
         ui.separator();
         ui.strong("Local edit");
+        if rev.environment.is_some() {
+            ui.label("Scene edits include more space, desk by window, metal furniture or nighttime lighting.");
+        }
         ui.label(&rev.parts[self.selected].name);
         if self.viewport.locked.contains(&self.selected) {
             ui.label("Region locked");
@@ -606,7 +647,13 @@ impl Studio {
         if ui.button("Review change").clicked() {
             let s = self.edit.to_lowercase();
             let id = self.part_id();
-            self.pending = if s.contains("brass") {
+            self.pending = if rev.environment.is_some()
+                && ["spacious", "window", "metal", "night", "day", "clutter"]
+                    .iter()
+                    .any(|k| s.contains(k))
+            {
+                Some(json!({"op":"refine_scene","root_id":rev.environment,"intent":s}))
+            } else if s.contains("brass") {
                 Some(
                     json!({"op":"define_and_assign_material","name":"Brushed brass","object_id":id,"base_color_hex":"#CF994E","metallic":0.94,"roughness":0.38}),
                 )
@@ -629,6 +676,7 @@ impl Studio {
         }
         if let Some(v) = self.pending.clone() {
             ui.label(match v["op"].as_str() {
+                Some("refine_scene") => "Preview changes to the environment",
                 Some("edit_region") => "Infer missing contacts for an upright four-support form",
                 Some("transform_object") => "Increase X and Z scale by 15%",
                 Some("add_modifier") => "Bevel all edges of selected part",

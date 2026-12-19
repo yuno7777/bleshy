@@ -21,8 +21,8 @@ pub fn builtin_skill_catalog() -> Vec<SkillCard> {
     vec![
         SkillCard {
             id:"generate-asset".into(),version:"1.0.0".into(),topic:"generation".into(),
-            summary:"Build editable people, birds, vehicles, timber structures, trees, seating, linkages or audio devices from short descriptions. JSON accepts color, scale, shoulder_ratio, portrait_path with head_fit, and max_triangles.".into(),
-            recommended_commands:vec!["generate_asset".into(),"frame_camera".into(),"save_scene".into()],
+            summary:"Use generation_profiles for levels, set_generation_profile for scoped edits. Build editable rooms, workshops, streets, markets and camps with seed and density 1 to 4. Use refine_scene with root_id and intent for desk placement, space, lighting or metal. Also supports instruments, storage, machines, people, birds, vehicles, timber structures, trees, seating, linkages or audio devices from short descriptions. JSON accepts color, scale, shoulder_ratio, portrait_path with head_fit, and max_triangles.".into(),
+            recommended_commands:vec!["generation_profiles".into(),"generate_asset".into(),"set_generation_profile".into(),"refine_scene".into(),"frame_camera".into(),"save_scene".into()],
             dsl_example:"generate Studio teal radio\nframe three_quarter".into(),
             preconditions:vec!["Use a new name and one supported subject.".into()],
             failure_recovery:"Check subject, triangle budget and reference roles.".into(),
