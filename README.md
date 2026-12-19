@@ -4,7 +4,12 @@ A Rust-native 3D generation and editing engine for people and AI agents. Describ
 
 [**Download Windows x64 · v0.1.0 Alpha**](https://github.com/yuno7777/bleshy/releases/download/v0.1.0-alpha/Bleshy-v0.1.0-alpha-windows-x64.zip) · [Release notes and checksums](https://github.com/yuno7777/bleshy/releases/tag/v0.1.0-alpha) · [Quick start](docs/START_HERE.md) · [MCP](docs/INTEGRATION.md)
 
-![Bleshy Studio showing an editable connected apartment and the scene hierarchy](docs/showcase/studio.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/showcase/studio.png">
+  <img src="docs/showcase/walkthrough.gif" width="704" alt="Bleshy Studio walkthrough showing local 3D generation, part editing, MCP commands and GLB export">
+</picture>
+
+[View the full-resolution Studio screenshot](docs/showcase/studio.png)
 
 ## Install with your AI agent
 
