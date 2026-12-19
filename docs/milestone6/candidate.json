@@ -1,0 +1,297 @@
+{
+  "binary": "fd77b2747a8a848d489045d044a258792fa9388a6bb946bdd8011f204dfc4860",
+  "briefs": "b7e177ed40f5c8eb371b14eaf19b16132a042d437a20d232d055566810e005c2",
+  "driver": "7b8b91fb64a3f639e3302970a3841e672df645a9b8ae79f0f60209aece89a1f7",
+  "sources": "074364cc2e7d9be70737f269c1550f501d1558130214b236ac528c37b4e1c28a",
+  "run": "candidate",
+  "rows": [
+    {
+      "id": 1,
+      "prompt": "field botanist in a green jacket",
+      "category": "character",
+      "request_bytes": 1981,
+      "response_bytes": 7154,
+      "command": {
+        "op": "generate_asset",
+        "intent": "field botanist in a green jacket",
+        "max_triangles": 100000
+      },
+      "build_ms": 47.39,
+      "triangles": 24760,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 272.19,
+      "peak_mib": 31.7
+    },
+    {
+      "id": 2,
+      "prompt": "blue winter courier with a hood and pockets",
+      "category": "character",
+      "request_bytes": 1992,
+      "response_bytes": 7133,
+      "command": {
+        "op": "generate_asset",
+        "intent": "blue winter courier with a hood and pockets",
+        "max_triangles": 100000
+      },
+      "build_ms": 45.86,
+      "triangles": 24652,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 247.63,
+      "peak_mib": 29.86
+    },
+    {
+      "id": 3,
+      "prompt": "songbird",
+      "category": "creature",
+      "request_bytes": 1957,
+      "response_bytes": 7142,
+      "command": {
+        "op": "generate_asset",
+        "intent": "songbird",
+        "max_triangles": 100000
+      },
+      "build_ms": 15.81,
+      "triangles": 10016,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 165.85,
+      "peak_mib": 19.55
+    },
+    {
+      "id": 4,
+      "prompt": "long-legged coral marsh bird",
+      "category": "creature",
+      "request_bytes": 1977,
+      "response_bytes": 7147,
+      "command": {
+        "op": "generate_asset",
+        "intent": "long-legged coral marsh bird",
+        "max_triangles": 100000
+      },
+      "build_ms": 31.15,
+      "triangles": 18128,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 224.89,
+      "peak_mib": 28.8
+    },
+    {
+      "id": 5,
+      "prompt": "delivery truck",
+      "category": "vehicle",
+      "request_bytes": 1963,
+      "response_bytes": 7055,
+      "command": {
+        "op": "generate_asset",
+        "intent": "delivery truck",
+        "max_triangles": 100000
+      },
+      "build_ms": 21.52,
+      "triangles": 12460,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 237.91,
+      "peak_mib": 28.35
+    },
+    {
+      "id": 6,
+      "prompt": "yellow compact city bus with dark windows",
+      "category": "vehicle",
+      "request_bytes": 1990,
+      "response_bytes": 7032,
+      "command": {
+        "op": "generate_asset",
+        "intent": "yellow compact city bus with dark windows",
+        "max_triangles": 100000
+      },
+      "build_ms": 25.91,
+      "triangles": 13360,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 224.99,
+      "peak_mib": 29.45
+    },
+    {
+      "id": 7,
+      "prompt": "garden pavilion",
+      "category": "architecture",
+      "request_bytes": 1964,
+      "response_bytes": 6996,
+      "command": {
+        "op": "generate_asset",
+        "intent": "garden pavilion",
+        "max_triangles": 100000
+      },
+      "build_ms": 27.45,
+      "triangles": 14268,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 284.26,
+      "peak_mib": 28.31
+    },
+    {
+      "id": 8,
+      "prompt": "red timber gateway with a tiled roof",
+      "category": "architecture",
+      "request_bytes": 1985,
+      "response_bytes": 7079,
+      "command": {
+        "op": "generate_asset",
+        "intent": "red timber gateway with a tiled roof",
+        "max_triangles": 100000
+      },
+      "build_ms": 26.47,
+      "triangles": 14268,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 259.43,
+      "peak_mib": 28.41
+    },
+    {
+      "id": 9,
+      "prompt": "pine grove",
+      "category": "environment",
+      "request_bytes": 1959,
+      "response_bytes": 7210,
+      "command": {
+        "op": "generate_asset",
+        "intent": "pine grove",
+        "max_triangles": 100000
+      },
+      "build_ms": 6.88,
+      "triangles": 2368,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 280.12,
+      "peak_mib": 15.49
+    },
+    {
+      "id": 10,
+      "prompt": "autumn orchard on an island",
+      "category": "environment",
+      "request_bytes": 1976,
+      "response_bytes": 7204,
+      "command": {
+        "op": "generate_asset",
+        "intent": "autumn orchard on an island",
+        "max_triangles": 100000
+      },
+      "build_ms": 192.67,
+      "triangles": 72704,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 994.43,
+      "peak_mib": 87.62
+    },
+    {
+      "id": 11,
+      "prompt": "reading chair",
+      "category": "furniture",
+      "request_bytes": 1962,
+      "response_bytes": 7132,
+      "command": {
+        "op": "generate_asset",
+        "intent": "reading chair",
+        "max_triangles": 100000
+      },
+      "build_ms": 11.03,
+      "triangles": 4408,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 195.85,
+      "peak_mib": 15.71
+    },
+    {
+      "id": 12,
+      "prompt": "wide walnut bench with a slatted back",
+      "category": "furniture",
+      "request_bytes": 1986,
+      "response_bytes": 7187,
+      "command": {
+        "op": "generate_asset",
+        "intent": "wide walnut bench with a slatted back",
+        "max_triangles": 100000
+      },
+      "build_ms": 7.28,
+      "triangles": 2200,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 171.81,
+      "peak_mib": 15.38
+    },
+    {
+      "id": 13,
+      "prompt": "robot arm",
+      "category": "mechanical",
+      "request_bytes": 1958,
+      "response_bytes": 7194,
+      "command": {
+        "op": "generate_asset",
+        "intent": "robot arm",
+        "max_triangles": 100000
+      },
+      "build_ms": 7.58,
+      "triangles": 2848,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 159.2,
+      "peak_mib": 15.59
+    },
+    {
+      "id": 14,
+      "prompt": "orange hydraulic crane on a rotating base",
+      "category": "mechanical",
+      "request_bytes": 1990,
+      "response_bytes": 7213,
+      "command": {
+        "op": "generate_asset",
+        "intent": "orange hydraulic crane on a rotating base",
+        "max_triangles": 100000
+      },
+      "build_ms": 6.27,
+      "triangles": 2848,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 109.88,
+      "peak_mib": 15.16
+    },
+    {
+      "id": 15,
+      "prompt": "radio",
+      "category": "product",
+      "request_bytes": 1954,
+      "response_bytes": 7148,
+      "command": {
+        "op": "generate_asset",
+        "intent": "radio",
+        "max_triangles": 100000
+      },
+      "build_ms": 23.89,
+      "triangles": 12464,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 220.47,
+      "peak_mib": 28.08
+    },
+    {
+      "id": 16,
+      "prompt": "teal tabletop speaker with brass trim",
+      "category": "product",
+      "request_bytes": 1986,
+      "response_bytes": 7113,
+      "command": {
+        "op": "generate_asset",
+        "intent": "teal tabletop speaker with brass trim",
+        "max_triangles": 100000
+      },
+      "build_ms": 10.53,
+      "triangles": 4784,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 192.18,
+      "peak_mib": 15.95
+    }
+  ]
+}

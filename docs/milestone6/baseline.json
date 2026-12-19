@@ -1,0 +1,285 @@
+{
+  "binary": "702789061371a232559f6ff42ffa26c85b79beb24d96f560684885e585e8aa44",
+  "briefs": "b7e177ed40f5c8eb371b14eaf19b16132a042d437a20d232d055566810e005c2",
+  "driver": "7b8b91fb64a3f639e3302970a3841e672df645a9b8ae79f0f60209aece89a1f7",
+  "sources": "ddc07f0e9e80071c1849c87c9920a2dfc96d963093a254b91ba5b9f46dd6d0eb",
+  "run": "baseline",
+  "rows": [
+    {
+      "id": 1,
+      "prompt": "field botanist in a green jacket",
+      "category": "character",
+      "request_bytes": 1983,
+      "response_bytes": 7128,
+      "command": {
+        "op": "create_character",
+        "name": "Subject",
+        "outfit": {
+          "hood": false,
+          "cargo": false
+        },
+        "coat": "#397849"
+      },
+      "build_ms": 27.78,
+      "triangles": 23924,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 125.42,
+      "peak_mib": 29.62
+    },
+    {
+      "id": 2,
+      "prompt": "blue winter courier with a hood and pockets",
+      "category": "character",
+      "request_bytes": 1981,
+      "response_bytes": 7115,
+      "command": {
+        "op": "create_character",
+        "name": "Subject",
+        "outfit": {
+          "hood": true,
+          "cargo": true
+        },
+        "coat": "#225487"
+      },
+      "build_ms": 29.15,
+      "triangles": 24828,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 141.76,
+      "peak_mib": 46.03
+    },
+    {
+      "id": 3,
+      "prompt": "songbird",
+      "category": "creature",
+      "request_bytes": 0,
+      "response_bytes": 0,
+      "status": "no_direct_recipe"
+    },
+    {
+      "id": 4,
+      "prompt": "long-legged coral marsh bird",
+      "category": "creature",
+      "request_bytes": 0,
+      "response_bytes": 0,
+      "status": "no_direct_recipe"
+    },
+    {
+      "id": 5,
+      "prompt": "delivery truck",
+      "category": "vehicle",
+      "request_bytes": 0,
+      "response_bytes": 0,
+      "status": "no_direct_recipe"
+    },
+    {
+      "id": 6,
+      "prompt": "yellow compact city bus with dark windows",
+      "category": "vehicle",
+      "request_bytes": 0,
+      "response_bytes": 0,
+      "status": "no_direct_recipe"
+    },
+    {
+      "id": 7,
+      "prompt": "garden pavilion",
+      "category": "architecture",
+      "request_bytes": 1965,
+      "response_bytes": 7534,
+      "command": {
+        "op": "create_recipe",
+        "prefix": "Subject",
+        "spec": {
+          "recipe": "architectural_bay"
+        }
+      },
+      "build_ms": 0.48,
+      "triangles": 184,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 26.13,
+      "peak_mib": 14.41
+    },
+    {
+      "id": 8,
+      "prompt": "red timber gateway with a tiled roof",
+      "category": "architecture",
+      "request_bytes": 1965,
+      "response_bytes": 7528,
+      "command": {
+        "op": "create_recipe",
+        "prefix": "Subject",
+        "spec": {
+          "recipe": "architectural_bay"
+        }
+      },
+      "build_ms": 0.37,
+      "triangles": 184,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 34.65,
+      "peak_mib": 14.5
+    },
+    {
+      "id": 9,
+      "prompt": "pine grove",
+      "category": "environment",
+      "request_bytes": 1960,
+      "response_bytes": 7259,
+      "command": {
+        "op": "create_recipe",
+        "prefix": "Subject",
+        "spec": {
+          "recipe": "organic_tree"
+        }
+      },
+      "build_ms": 0.99,
+      "triangles": 1376,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 32.88,
+      "peak_mib": 15.19
+    },
+    {
+      "id": 10,
+      "prompt": "autumn orchard on an island",
+      "category": "environment",
+      "request_bytes": 1960,
+      "response_bytes": 7254,
+      "command": {
+        "op": "create_recipe",
+        "prefix": "Subject",
+        "spec": {
+          "recipe": "organic_tree"
+        }
+      },
+      "build_ms": 1.09,
+      "triangles": 1376,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 24.77,
+      "peak_mib": 15.26
+    },
+    {
+      "id": 11,
+      "prompt": "reading chair",
+      "category": "furniture",
+      "request_bytes": 1963,
+      "response_bytes": 7732,
+      "command": {
+        "op": "create_recipe",
+        "prefix": "Subject",
+        "spec": {
+          "recipe": "chair_furniture"
+        }
+      },
+      "build_ms": 0.5,
+      "triangles": 216,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 21.99,
+      "peak_mib": 14.84
+    },
+    {
+      "id": 12,
+      "prompt": "wide walnut bench with a slatted back",
+      "category": "furniture",
+      "request_bytes": 1963,
+      "response_bytes": 7772,
+      "command": {
+        "op": "create_recipe",
+        "prefix": "Subject",
+        "spec": {
+          "recipe": "chair_furniture"
+        }
+      },
+      "build_ms": 0.55,
+      "triangles": 216,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 21.66,
+      "peak_mib": 14.58
+    },
+    {
+      "id": 13,
+      "prompt": "robot arm",
+      "category": "mechanical",
+      "request_bytes": 1958,
+      "response_bytes": 7819,
+      "command": {
+        "op": "create_recipe",
+        "prefix": "Subject",
+        "spec": {
+          "recipe": "robot_limb"
+        }
+      },
+      "build_ms": 0.79,
+      "triangles": 916,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 35.22,
+      "peak_mib": 15.04
+    },
+    {
+      "id": 14,
+      "prompt": "orange hydraulic crane on a rotating base",
+      "category": "mechanical",
+      "request_bytes": 1958,
+      "response_bytes": 7782,
+      "command": {
+        "op": "create_recipe",
+        "prefix": "Subject",
+        "spec": {
+          "recipe": "robot_limb"
+        }
+      },
+      "build_ms": 0.72,
+      "triangles": 916,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 35.62,
+      "peak_mib": 14.82
+    },
+    {
+      "id": 15,
+      "prompt": "radio",
+      "category": "product",
+      "request_bytes": 1968,
+      "response_bytes": 8434,
+      "command": {
+        "op": "create_recipe",
+        "prefix": "Subject",
+        "spec": {
+          "recipe": "mechanical_enclosure"
+        }
+      },
+      "build_ms": 0.93,
+      "triangles": 1224,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 45.98,
+      "peak_mib": 14.81
+    },
+    {
+      "id": 16,
+      "prompt": "teal tabletop speaker with brass trim",
+      "category": "product",
+      "request_bytes": 1968,
+      "response_bytes": 8426,
+      "command": {
+        "op": "create_recipe",
+        "prefix": "Subject",
+        "spec": {
+          "recipe": "mechanical_enclosure"
+        }
+      },
+      "build_ms": 0.84,
+      "triangles": 1224,
+      "route": "native",
+      "status": "ok",
+      "total_ms": 41.51,
+      "peak_mib": 15.24
+    }
+  ]
+}

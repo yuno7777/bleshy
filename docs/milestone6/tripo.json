@@ -1,0 +1,13 @@
+{
+  "device": "cpu",
+  "threads": 5,
+  "input": "out/m6/masked.png",
+  "resolution": 96,
+  "triangles": 14548,
+  "watertight": true,
+  "components": 1,
+  "load_s": 6.598835900000267,
+  "inference_s": 12.350999000000229,
+  "extraction_s": 1.0315279999995255,
+  "peak_mib": 2266.37109375
+}
