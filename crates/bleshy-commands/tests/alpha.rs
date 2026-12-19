@@ -34,6 +34,84 @@ fn compound_heads_and_functional_interfaces() {
 }
 
 #[test]
+fn invalid_opposite_targets_preserve_room_and_history() {
+    let mut e = CommandEngine::new("rooms", Default::default());
+    let root = call(
+        &mut e,
+        json!({"op":"generate","intent":"connected interior bedroom"}),
+    )["root_id"]
+        .clone();
+    for part in ["/mattress_", "/desk"] {
+        assert!(
+            e.scene.objects.values().any(|o| o.name.contains(part)),
+            "{part}"
+        );
+    }
+    let before = serde_json::to_vec(&e.scene).unwrap();
+    let history = e.history.entries().len();
+    for intent in [
+        "add television opposite the desk",
+        "add television opposite",
+        "add television opposite the bed and desk",
+        "add television opposite bed opposite bed",
+        "add television opposite\tthe desk",
+    ] {
+        let result = e.execute(
+            serde_json::from_value(json!({"op":"refine_scene","root_id":root,"intent":intent}))
+                .unwrap(),
+        );
+        assert!(!result.ok, "{intent}");
+        assert!(
+            result
+                .error
+                .unwrap()
+                .to_string()
+                .contains("opposite the bed")
+        );
+        assert_eq!(e.history.entries().len(), history);
+        assert!(serde_json::to_vec(&e.scene).unwrap() == before);
+    }
+    call(&mut e, json!({"op":"undo"}));
+    assert!(e.scene.objects.is_empty());
+    call(&mut e, json!({"op":"redo"}));
+    assert!(serde_json::to_vec(&e.scene).unwrap() == before);
+}
+
+#[test]
+fn opposite_requires_one_recognized_bed() {
+    let mut e = CommandEngine::new("rooms", Default::default());
+    let root = call(&mut e, json!({"op":"generate","intent":"office"}))["root_id"].clone();
+    let add = json!({"op":"refine_scene","root_id":root,"intent":"add television opposite bed"});
+    let result = e.execute(serde_json::from_value(add).unwrap());
+    assert!(result.error.unwrap().to_string().contains("no bed"));
+
+    let root = call(
+        &mut e,
+        json!({"op":"generate","intent":"bedroom","name":"Bedroom"}),
+    )["root_id"]
+        .clone();
+    let bed = e
+        .scene
+        .objects
+        .values()
+        .find(|o| o.name.contains("/mattress_"))
+        .unwrap()
+        .clone();
+    e.scene
+        .create_object(
+            format!("{}_copy", bed.name),
+            bed.mesh,
+            bed.local_transform,
+            bed.parent,
+            &e.budgets,
+        )
+        .unwrap();
+    let add = json!({"op":"refine_scene","root_id":root,"intent":"add television opposite bed"});
+    let result = e.execute(serde_json::from_value(add).unwrap());
+    assert!(result.error.unwrap().to_string().contains("multiple beds"));
+}
+
+#[test]
 fn room_addition_and_navigation() {
     let mut e = CommandEngine::new("rooms", Default::default());
     let root = call(
