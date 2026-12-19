@@ -230,8 +230,21 @@ impl SceneHistory {
         Ok(label)
     }
 
+    // Rollback saves only the scene, not the history stacks or active branch.
+    fn require_committed_history(&self) -> BleshyResult<()> {
+        if self.in_transaction() {
+            return Err(BleshyError::new(
+                ErrorCode::TransactionError,
+                "Cannot navigate history during an active transaction",
+            )
+            .with_remediation("Commit or roll back the active transaction first"));
+        }
+        Ok(())
+    }
+
     /// Undo the last committed change, returning its label.
     pub fn undo(&mut self, scene: &mut Scene) -> BleshyResult<String> {
+        self.require_committed_history()?;
         let snap = self
             .undo_stack
             .pop()
@@ -247,6 +260,7 @@ impl SceneHistory {
 
     /// Redo the most recently undone change.
     pub fn redo(&mut self, scene: &mut Scene) -> BleshyResult<String> {
+        self.require_committed_history()?;
         let snap = self
             .redo_stack
             .pop()
@@ -285,7 +299,7 @@ impl SceneHistory {
         self.checkpoints.len()
     }
 
-    /// Restore scene state from a previously saved checkpoint (recording current state onto undo stack).
+    /// Restore a checkpoint as one edit or as part of the active transaction.
     pub fn restore_checkpoint(
         &mut self,
         id: CheckpointId,
@@ -296,8 +310,7 @@ impl SceneHistory {
             .get(&id)
             .cloned()
             .ok_or_else(|| BleshyError::not_found("checkpoint", id))?;
-        self.push_undo(format!("before restore '{label}'"), scene.clone());
-        self.redo_stack.clear();
+        self.record_snapshot(format!("before restore '{label}'"), scene);
         *scene = saved;
         Ok(label)
     }
@@ -325,7 +338,7 @@ impl SceneHistory {
         let (score, label, best) = self.best_candidate.clone().ok_or_else(|| {
             BleshyError::new(ErrorCode::NotFound, "no evaluated candidates recorded yet")
         })?;
-        self.push_undo(format!("before best candidate '{label}'"), scene.clone());
+        self.record_snapshot(format!("before best candidate '{label}'"), scene);
         *scene = best;
         Ok((score, label))
     }
@@ -365,6 +378,7 @@ impl SceneHistory {
 
     /// Switch to a named branch, saving the current active branch state first.
     pub fn switch_branch(&mut self, name: &str, scene: &mut Scene) -> BleshyResult<SceneDelta> {
+        self.require_committed_history()?;
         let target = self
             .branches
             .get(name)
@@ -401,6 +415,108 @@ mod tests {
     use super::*;
     use bleshy_core::ResourceBudgets;
     use bleshy_math::Transform;
+
+    #[test]
+    fn rollback_after_restore_preserves_both_history_stacks() {
+        let mut hist = SceneHistory::new(4);
+        let mut scene = Scene::new("start");
+        let checkpoint = hist.create_checkpoint("initial", &scene);
+        for name in ["one", "two", "three", "four", "five"] {
+            hist.record_snapshot(name, &scene);
+            scene.name = name.into();
+        }
+        hist.undo(&mut scene).unwrap();
+        hist.begin_transaction("temporary", &scene).unwrap();
+        scene.name = "pending".into();
+        for _ in 0..3 {
+            hist.restore_checkpoint(checkpoint, &mut scene).unwrap();
+            assert_eq!(scene.name, "start");
+        }
+        hist.rollback_transaction(&mut scene).unwrap();
+        assert_eq!(scene.name, "four");
+        assert_eq!(hist.entries().len(), 3);
+        hist.redo(&mut scene).unwrap();
+        assert_eq!(scene.name, "five");
+        for expected in ["four", "three", "two", "one"] {
+            hist.undo(&mut scene).unwrap();
+            assert_eq!(scene.name, expected);
+        }
+    }
+
+    #[test]
+    fn committed_restores_are_one_reversible_edit() {
+        let mut hist = SceneHistory::default();
+        let mut scene = Scene::new("checkpoint");
+        let checkpoint = hist.create_checkpoint("initial", &scene);
+        scene.name = "candidate".into();
+        hist.record_candidate(1., "candidate", &scene);
+        scene.name = "before".into();
+        hist.begin_transaction("recover", &scene).unwrap();
+        let missing = CheckpointId::new();
+        assert!(hist.restore_checkpoint(missing, &mut scene).is_err());
+        assert_eq!(scene.name, "before");
+        hist.restore_checkpoint(checkpoint, &mut scene).unwrap();
+        hist.restore_best_candidate(&mut scene).unwrap();
+        assert_eq!(scene.name, "candidate");
+        hist.commit_transaction().unwrap();
+        assert_eq!(hist.entries().len(), 1);
+        assert_eq!(hist.undo(&mut scene).unwrap(), "recover");
+        assert_eq!(scene.name, "before");
+        hist.redo(&mut scene).unwrap();
+        assert_eq!(scene.name, "candidate");
+    }
+
+    #[test]
+    fn standalone_recovery_replaces_stale_redo_and_can_be_undone() {
+        let mut hist = SceneHistory::default();
+        let mut scene = Scene::new("saved");
+        let checkpoint = hist.create_checkpoint("saved", &scene);
+        hist.record_candidate(1., "saved", &scene);
+        scene.name = "current".into();
+        hist.record_snapshot("edit", &scene);
+        scene.name = "future".into();
+        hist.undo(&mut scene).unwrap();
+        for candidate in [false, true] {
+            if candidate {
+                hist.restore_best_candidate(&mut scene).unwrap();
+            } else {
+                hist.restore_checkpoint(checkpoint, &mut scene).unwrap();
+            }
+            assert!(hist.redo(&mut scene).is_err());
+            assert_eq!(scene.name, "saved");
+            hist.undo(&mut scene).unwrap();
+            assert_eq!(scene.name, "current");
+        }
+    }
+
+    #[test]
+    fn navigation_cannot_replace_uncommitted_edits() {
+        let mut hist = SceneHistory::default();
+        let mut scene = Scene::new("before");
+        hist.create_branch("other", &scene).unwrap();
+        hist.record_snapshot("edit", &scene);
+        scene.name = "current".into();
+        hist.record_snapshot("future", &scene);
+        scene.name = "future".into();
+        hist.undo(&mut scene).unwrap();
+        hist.begin_transaction("pending", &scene).unwrap();
+        scene.name = "pending".into();
+        for err in [
+            hist.undo(&mut scene).unwrap_err(),
+            hist.redo(&mut scene).unwrap_err(),
+            hist.switch_branch("other", &mut scene).unwrap_err(),
+        ] {
+            assert_eq!(err.code, ErrorCode::TransactionError);
+            assert!(err.remediation.is_some());
+        }
+        assert_eq!(scene.name, "pending");
+        assert_eq!(hist.active_branch(), "main");
+        hist.rollback_transaction(&mut scene).unwrap();
+        hist.redo(&mut scene).unwrap();
+        assert_eq!(scene.name, "future");
+        hist.switch_branch("other", &mut scene).unwrap();
+        assert_eq!(scene.name, "before");
+    }
 
     #[test]
     fn scene_hierarchy_cycle_check_and_transaction_rollback() {
