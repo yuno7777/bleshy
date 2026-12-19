@@ -2,6 +2,7 @@ use super::*;
 use bleshy_math::{Quat, Vec3};
 #[derive(Default)]
 struct PartMesh {
+    targets: Vec<(String, Value, bleshy_math::Transform)>,
     points: Vec<Vec3>,
     normals: Vec<Vec3>,
     faces: Vec<Vec<u32>>,
@@ -10,6 +11,7 @@ struct PartMesh {
 }
 #[derive(Default)]
 pub struct View {
+    target: usize,
     tool: usize,
     snap: bool,
     local: bool,
@@ -58,6 +60,7 @@ impl View {
         self.snap = old.snap;
         self.local = old.local;
         self.tool = old.tool;
+        self.target = old.target;
     }
     pub fn load(&mut self, path: &Path, rev: &Revision) -> Result<()> {
         let mut s = bleshy_io::load_native_scene(path, &worker::limits())?;
@@ -82,6 +85,22 @@ impl View {
                 self.hidden.insert(i);
             }
             let mut mesh = PartMesh::default();
+            let mut ancestor = Some(id);
+            while let Some(k) = ancestor {
+                let node = &s.objects[&k];
+                if node.metadata.contains_key("locked") {
+                    self.locked.insert(i);
+                }
+                mesh.targets.push((
+                    node.name.rsplit('/').next().unwrap_or("Object").to_string(),
+                    json!(k),
+                    node.local_transform,
+                ));
+                ancestor = node.parent;
+                if mesh.targets.len() > s.objects.len() {
+                    return Err("Cyclic scene".into());
+                }
+            }
             if let Some(em) = s.meshes[&o.mesh.unwrap()]
                 .editable
                 .as_ref()
@@ -295,7 +314,12 @@ impl View {
         self.dirty = false;
         self.ms = start.elapsed().as_secs_f32() * 1000.;
     }
-    pub fn show(&mut self, ui: &mut Ui, selected: &mut usize, orientation: Quat) {
+    pub fn target(&self, selected: usize) -> (Value, bleshy_math::Transform) {
+        let v = &self.meshes[selected].targets;
+        let (_, id, t) = &v[self.target.min(v.len() - 1)];
+        (id.clone(), *t)
+    }
+    pub fn show(&mut self, ui: &mut Ui, selected: &mut usize) {
         ui.horizontal_wrapped(|ui| {
             for (name, y, p) in [
                 ("Orbit", -0.57, 0.29),
@@ -332,6 +356,28 @@ impl View {
         });
         if self.picked && self.mode == 0 {
             ui.horizontal_wrapped(|ui| {
+                let targets = &self.meshes[*selected].targets;
+                self.target = self.target.min(targets.len() - 1);
+                if targets.len() > 1 {
+                    egui::ComboBox::from_id_salt("transform_scope")
+                        .width(114.)
+                        .selected_text(if self.target == 0 {
+                            "Part"
+                        } else {
+                            &targets[self.target].0
+                        })
+                        .show_ui(ui, |ui| {
+                            for (i, (name, _, _)) in targets.iter().enumerate() {
+                                ui.selectable_value(
+                                    &mut self.target,
+                                    i,
+                                    if i == 0 { "Part" } else { name.as_str() },
+                                );
+                            }
+                        })
+                        .response
+                        .on_hover_text("Transform the part, its group or the whole model");
+                }
                 for (n, l) in ["Move", "Rotate", "Scale"].iter().enumerate() {
                     ui.selectable_value(&mut self.tool, n, *l);
                 }
@@ -400,6 +446,7 @@ impl View {
             && !self.hidden.contains(selected)
             && !self.locked.contains(selected)
         {
+            let orientation = self.target(*selected).1.rotation;
             let points = &self.proj[*selected];
             let c = points.iter().copied().sum::<Vec3>() / points.len().max(1) as f32;
             let origin =
@@ -466,6 +513,7 @@ impl View {
                 hover = Some(i);
                 if response.clicked() {
                     *selected = i;
+                    self.target = 0;
                     self.picked = true;
                     self.face = j;
                     self.dirty = true;

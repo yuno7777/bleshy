@@ -1677,6 +1677,27 @@ impl CommandEngine {
                 transform,
             } => {
                 transform.validate()?;
+                let mut pending = vec![object_id];
+                let mut remaining = self.scene.objects.len();
+                if generation::regions::protected(&self.scene, object_id) {
+                    return Err(BleshyError::invalid_param(
+                        "object_id",
+                        "Missing or locked transform target",
+                    ));
+                }
+                while let Some(k) = pending.pop() {
+                    let Some(node) = self.scene.objects.get(&k) else {
+                        return Err(BleshyError::invalid_param("object_id", "Missing child"));
+                    };
+                    if remaining == 0 || node.metadata.contains_key("locked") {
+                        return Err(BleshyError::invalid_param(
+                            "object_id",
+                            "Group contains a locked part or invalid hierarchy",
+                        ));
+                    }
+                    remaining -= 1;
+                    pending.extend(node.children.iter().copied());
+                }
                 self.history
                     .record_snapshot("transform_object", &self.scene);
                 self.scene.set_transform(object_id, transform)?;

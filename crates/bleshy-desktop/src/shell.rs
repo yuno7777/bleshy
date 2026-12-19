@@ -401,18 +401,18 @@ impl Studio {
                             ));
                         }
                         let old = self.selected;
-                        let orientation:bleshy_math::Quat=serde_json::from_value(r.parts[old].transform["rotation"].clone()).unwrap_or_default();
-                        self.viewport.show(ui, &mut self.selected,orientation);
+                        self.viewport.show(ui, &mut self.selected);
                         if let Some((tool,axis,d,local))=self.viewport.delta.take(){
-                            use bleshy_math::{Vec3,Quat,Transform};
-                            if let Ok(mut t)=serde_json::from_value::<Transform>(r.parts[self.selected].transform.clone()){
+                            use bleshy_math::{Vec3,Quat};
+                            let (target,mut t)=self.viewport.target(self.selected);
+                            {
                                 let a=[Vec3::X,Vec3::Y,Vec3::Z][axis];
                                 match tool{
                                     0=>t.translation+=if local{t.rotation*a*d}else{a*d},
                                     1=>{let q=Quat::from_axis_angle(a,d);t.rotation=if local{t.rotation*q}else{q*t.rotation};}
                                     _=>t.scale[axis]*=(1.+d).max(0.01)
                                 }
-                                self.command(json!({"op":"transform_object","object_id":self.part_id(),"transform":t}));
+                                self.command(json!({"op":"transform_object","object_id":target,"transform":t}));
                             }
                         }
                         if old != self.selected {

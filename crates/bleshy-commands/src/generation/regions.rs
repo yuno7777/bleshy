@@ -28,7 +28,7 @@ pub(crate) fn summary(
     let end = offset.saturating_add(items.len());
     Ok(json!({"items":items,"total":objects.len(),"next":(end<objects.len()).then_some(end)}))
 }
-pub(super) fn protected(s: &Scene, id: ObjectId) -> bool {
+pub(crate) fn protected(s: &Scene, id: ObjectId) -> bool {
     let mut current = Some(id);
     for _ in 0..=s.objects.len() {
         let Some(k) = current else { return false };
