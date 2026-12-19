@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed room additions that silently placed furniture opposite the bed when another target was requested. Unsupported or ambiguous `opposite` placements now return an error before changing the scene.
+
 ## 0.1.0-alpha
 
 First public preview of Studio, procedural objects and environments, five generation profiles, editable scene groups, MCP, recipe replay and GLB export. The mesh optimizer now rejects candidate orders that increase cache misses. See [release notes](docs/RELEASE.md).

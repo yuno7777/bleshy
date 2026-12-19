@@ -24,7 +24,7 @@ Use the existing JSON command dispatcher through the CLI, Studio custom workflow
 {"op":"refine_scene","root_id":"ROOT_ID","intent":"add television opposite the bed"}
 ```
 
-The parent filter covers immediate children. Search without a parent covers all named objects. Follow the returned next offset. Room additions test a bounded set of positions against visible mesh bounds in the main room. The supported opposite relation faces the bed. This is not a general floor planner. Review the result after moving walls or resizing a room.
+The parent filter covers immediate children. Search without a parent covers all named objects. Follow the returned next offset. Room additions test a bounded set of positions against visible mesh bounds in the main room. Use `opposite the bed` or `opposite bed` only in a room with one recognized bed. Missing, unsupported or ambiguous targets return an error without changing the scene or undo history. Omit the placement for automatic positioning. Review the result after moving walls or resizing a room.
 
 ```json
 {"op":"generate_variants","version":1,"source":"local","count":5,"request":{"intent":"industrial chair","name":"Seat","color":"#48636A","seed":10,"quality":"standard"}}

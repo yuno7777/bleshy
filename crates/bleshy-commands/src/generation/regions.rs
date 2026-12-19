@@ -49,15 +49,33 @@ pub(super) fn add(
     intent: &str,
     b: &ResourceBudgets,
 ) -> BleshyResult<Value> {
-    let item = intent.split(" opposite ").next().unwrap().trim();
-    let words: Vec<_> = item.split_whitespace().collect();
-    let head = functional::subject(&words);
+    let tokens: Vec<_> = intent.split_whitespace().collect();
+    let (words, bed) = if let Some(index) = tokens.iter().position(|&word| word == "opposite") {
+        if !matches!(&tokens[index + 1..], ["bed"] | ["the", "bed"]) {
+            return Err(invalid("use 'opposite the bed' or omit the placement"));
+        }
+        let mut beds = ids.iter().copied().filter(|id| {
+            s.objects[id]
+                .name
+                .rsplit('/')
+                .next()
+                .is_some_and(|part| part.starts_with("mattress_"))
+        });
+        let bed = beds.next().ok_or_else(|| invalid("no bed to face"))?;
+        if beds.next().is_some() {
+            return Err(invalid("multiple beds found, omit the opposite placement"));
+        }
+        (&tokens[..index], Some(bed))
+    } else {
+        (tokens.as_slice(), None)
+    };
+    let head = functional::subject(words);
     if head.is_empty() || functional::space(head) {
         return Err(invalid("select an object to add"));
     }
     let name = format!("{}/{}-{}", s.objects[&root].name, head, s.objects.len());
     let q = Request {
-        intent: item.into(),
+        intent: words.join(" "),
         name: Some(name),
         quality: s.objects[&root]
             .metadata
@@ -93,20 +111,9 @@ pub(super) fn add(
         _ => 1.,
     };
     let factor = width / size.x.max(0.001);
-    let bed = ids
-        .iter()
-        .filter_map(|i| s.objects.get(i))
-        .find(|o| o.name.contains("/mattress_"));
-    let opposite = intent.contains("opposite");
-    if opposite && bed.is_none() {
-        return Err(invalid("no bed to face"));
-    }
-    let x = bed.map_or(0., |o| {
-        (inverse * o.world_matrix).transform_point3(Vec3::ZERO).x
-    });
     let mut tf = Transform {
         scale: Vec3::splat(factor),
-        rotation: if opposite {
+        rotation: if bed.is_some() {
             Quat::from_rotation_y(TAU * 0.5)
         } else {
             Quat::IDENTITY
@@ -114,7 +121,10 @@ pub(super) fn add(
         ..Transform::IDENTITY
     };
     let floor = 0.036;
-    let positions = if opposite {
+    let positions = if let Some(bed) = bed {
+        let x = (inverse * s.objects[&bed].world_matrix)
+            .transform_point3(Vec3::ZERO)
+            .x;
         (0..8)
             .flat_map(|i| [0., 0.34, -0.34].map(|dx| [x + dx, 2.41 - i as f32 * 0.13]))
             .collect()
