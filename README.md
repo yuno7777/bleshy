@@ -2,7 +2,7 @@
 
 A Rust-native 3D generation and editing engine for people and AI agents. Describe an object or environment, edit its parts in Bleshy Studio, and export a GLB. Native generation runs locally without an account, a model download or a cloud service.
 
-[**Download Windows x64 · v0.1.0 Alpha**](https://github.com/yuno7777/bleshy/releases/download/v0.1.0-alpha/Bleshy-v0.1.0-alpha-windows-x64.zip) · [Release notes and checksums](https://github.com/yuno7777/bleshy/releases/tag/v0.1.0-alpha) · [Quick start](docs/START_HERE.md) · [MCP](docs/INTEGRATION.md)
+[**Download Windows x64 · v0.2.0 Alpha**](https://github.com/yuno7777/bleshy/releases/download/v0.2.0-alpha/Bleshy-v0.2.0-alpha-windows-x64.zip) · [Release notes and checksums](https://github.com/yuno7777/bleshy/releases/tag/v0.2.0-alpha) · [Quick start](docs/START_HERE.md) · [MCP](docs/INTEGRATION.md)
 
 <p align="center">
   <a href="https://cdn.jsdelivr.net/gh/yuno7777/bleshy@main/docs/showcase/walkthrough.mp4">
@@ -15,16 +15,20 @@ A Rust-native 3D generation and editing engine for people and AI agents. Describ
   <a href="docs/showcase/studio.png">Full-resolution Studio screenshot</a>
 </p>
 
+## Scene chat
+
+Select a part in Studio, open **Chat** and ask for a new finish. Preview the change before accepting it. [Set up Codex or an OpenAI API key](docs/milestone7/README.md#scene-chat-experimental) in Settings. Chat is optional and experimental.
+
 ## Install with your AI agent
 
 Copy this into a coding agent that can run local commands and configure MCP servers. It sets up the Windows app and gives the agent a small modelling task to verify the connection.
 
 ```text
-Install Bleshy v0.1.0-alpha for me and connect it to this agent over stdio.
+Install Bleshy v0.2.0-alpha for me and connect it to this agent over stdio.
 
 1. Check my OS, CPU architecture and existing Bleshy installation. On Windows
-   x64, use only https://github.com/yuno7777/bleshy/releases/tag/v0.1.0-alpha
-   Download Bleshy-v0.1.0-alpha-windows-x64.zip and SHA256SUMS.txt. Match the
+   x64, use only https://github.com/yuno7777/bleshy/releases/tag/v0.2.0-alpha
+   Download Bleshy-v0.2.0-alpha-windows-x64.zip and SHA256SUMS.txt. Match the
    ZIP's SHA-256 to its entry before extraction. Stop on a mismatch.
    On another platform, show me the source build instructions instead.
 2. Extract to a versioned folder under my local application data. Reuse a

@@ -6,6 +6,14 @@ Extract the entire ZIP into a writable directory. Open Bleshy.exe. This unsigned
 2. In Local edit, try **move desk closer to the window**. Review the proposal before accepting. Use Ctrl+Z to undo. Save an editable native project and export GLB for interchange. Materials in Render can differ from the editing viewport.
 3. Try **walnut radio**, **portable oscilloscope** or **forest campsite**. Requests use a limited vocabulary. Some details may be omitted or simplified.
 
+## Optional scene chat
+
+In **Settings > AI provider**, choose Codex with an existing ChatGPT CLI login or enter a session-only OpenAI API key and a Chat Completions model ID. API usage is billed separately. For Codex, install the Codex CLI on PATH and run `codex login` before checking sign-in.
+
+Select a part, open Chat and ask for a brushed brass finish. Review the preview before accepting. Chat shares recent messages, the scene title, selected part name and part count with the chosen provider. Transcripts for these two options are stored locally in plain text. Keep secrets out of messages.
+
+## CLI and MCP
+
 From PowerShell in the extracted directory, run:
 
 ```powershell

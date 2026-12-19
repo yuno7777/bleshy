@@ -1,30 +1,26 @@
-**v0.1.0-alpha** · First public preview · Windows x64
+[**Download Bleshy Studio**](https://github.com/yuno7777/bleshy/releases/download/v0.2.0-alpha/Bleshy-v0.2.0-alpha-windows-x64.zip) · [SHA-256](https://github.com/yuno7777/bleshy/releases/download/v0.2.0-alpha/SHA256SUMS.txt) · [Setup and MCP](https://github.com/yuno7777/bleshy/blob/v0.2.0-alpha/docs/START_HERE.md)
 
-[**Download Bleshy Studio**](https://github.com/yuno7777/bleshy/releases/download/v0.1.0-alpha/Bleshy-v0.1.0-alpha-windows-x64.zip) · [SHA-256](https://github.com/yuno7777/bleshy/releases/download/v0.1.0-alpha/SHA256SUMS.txt) · [Setup and MCP](https://github.com/yuno7777/bleshy/blob/v0.1.0-alpha/docs/START_HERE.md)
+## Conversational Studio (v0.2.0-alpha)
 
-Bleshy is a Rust-native 3D editor and generation engine for people and AI agents. Try **electronics workshop** in Create, then ask for **move desk closer to the window**.
+Select a part in the viewport, open **Chat**, and try **Give this dial a brushed brass finish**. Preview the proposed finish before you accept it. Use **Ctrl+Z** to go back.
 
-- **Build editable objects.** Generate a radio, oscilloscope or chair and select individual parts, from the housing to a single knob.
-- **Compose a scene.** Start with a furnished room, workshop or outdoor scene. Move whole assemblies and make local changes without replacing the project.
-- **Choose your detail.** Start in Draft and upgrade a selection through Lightweight, Standard, High or Studio.
-- **Work with an agent.** Connect over MCP, inspect a scene, replay a recipe or generate a coordinated set of variants.
-- **Keep the files local.** Save editable projects or export GLB. Native generation needs no cloud account or model download.
+![Studio chat with a sample conversation](https://raw.githubusercontent.com/yuno7777/bleshy/v0.2.0-alpha/docs/milestone7/scene-chat.png)
 
-![Bleshy objects and environments](https://raw.githubusercontent.com/yuno7777/bleshy/v0.1.0-alpha/docs/showcase/gallery.jpg)
+### What's new
 
-### Install on Windows
+- **Chat with Codex or an OpenAI API model.** Choose a provider in Settings. Codex uses your installed CLI's ChatGPT sign-in. OpenAI API keys are session-only and billed separately. Existing custom endpoints remain available.
+- **Keep conversations with local projects.** Codex and OpenAI API save separate transcripts and send recent turns plus basic selection details. Custom endpoint history is temporary.
+- **Edit with more confidence.** Stable semantic IDs help agents follow parts through detail upgrades. Regional edits honor parent locks. Undo and redo stay isolated during transactions.
+- **Export safely.** GLB files are replaced only after a complete write. Rust clients can keep a frozen export snapshot while editing or restoring the live scene.
+- **Recover from MCP errors.** Inspect changed objects and fields, see which batch command failed and identify skipped steps.
+- **Check a fresh Windows install.** The package verifier now tests the example and MCP entry points with isolated profiles and a system-only PATH.
 
-Extract the ZIP and open **Bleshy.exe**. The Alpha is unsigned. To verify the download, compare the output of `Get-FileHash .\Bleshy-v0.1.0-alpha-windows-x64.zip` with SHA256SUMS.txt.
+### Install on Windows x64
 
-<details>
-<summary>Performance, limitations and changelog</summary>
+Download **Bleshy-v0.2.0-alpha-windows-x64.zip** and **SHA256SUMS.txt** below. Compare the ZIP's SHA-256 with the checksum, extract to a new folder and open **Bleshy.exe**. The portable build is unsigned. Back up important projects before upgrading. Native creation works offline without an AI account.
 
-The frozen pre-release benchmark produced 23 editable exports from 26 briefs on one RTX 4060 laptop. Median generation took 18.77 ms across successes. All 23 passed independent GLB validation. This measures structure, not artistic accuracy.
+### Alpha limits
 
-Unsupported categories can fail. Some rooms reuse layouts, and Studio improvements can be subtle at room scale. Reconstruction and optional neural workers are experimental. Linux and macOS desktop behavior and long editing sessions remain unverified.
+Chat proposes selected-part finishes and generation briefs. Streaming and arbitrary scene edits are not available. A finish replaces textures with an opaque, non-emissive material. Local chat files are plaintext. Generation uses a bounded procedural vocabulary. Windows x64 is the tested desktop platform.
 
-[Benchmark details](https://github.com/yuno7777/bleshy/blob/v0.1.0-alpha/docs/alpha/HANDOFF.md) · [Full changelog](https://github.com/yuno7777/bleshy/blob/v0.1.0-alpha/CHANGELOG.md)
-
-</details>
-
-[Contributions](https://github.com/yuno7777/bleshy/blob/v0.1.0-alpha/CONTRIBUTING.md) and [reproducible bug reports](https://github.com/yuno7777/bleshy/issues/new/choose) are welcome.
+[Chat setup](https://github.com/yuno7777/bleshy/blob/v0.2.0-alpha/docs/milestone7/README.md#scene-chat-experimental) · [MCP guide](https://github.com/yuno7777/bleshy/blob/v0.2.0-alpha/docs/INTEGRATION.md) · [Full changelog](https://github.com/yuno7777/bleshy/compare/v0.1.0-alpha...v0.2.0-alpha)

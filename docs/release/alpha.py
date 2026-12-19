@@ -19,7 +19,7 @@ args = parser.parse_args()
 out = args.out_dir
 out.mkdir(parents=True, exist_ok=True)
 dist = Path("out/distribution/release")
-zip_path = out / "Bleshy-v0.1.0-alpha-windows-x64.zip"
+zip_path = out / "Bleshy-v0.2.0-alpha-windows-x64.zip"
 with tempfile.TemporaryDirectory(prefix="Bleshy Alpha ") as tmp:
     root = Path(tmp)
     desktop = portable_copy(dist / "bleshy-desktop.exe", root)
