@@ -12,6 +12,18 @@ Open **bleshy-desktop.exe**. The graphical application owns its hidden workers. 
 6. Choose Materials to apply a finish to the selected mesh. The live viewport shows the base tint. Inspect maps and lighting in Render. Export GLB saves a copy of the latest completed revision.
 7. For a local proposal, select one mesh, type “brushed brass”, “thicker”, “bevel” or “rebuild supports”, then use Review change and Preview. Accept publishes the rendered revision. Reject keeps the source. Bevel applies to the complete selected object. Use support repair only on an upright single mesh that should stand on four corner supports.
 
+## Scene chat (experimental)
+
+Choose **Settings > AI provider**. Native generation remains offline. See the [provider settings](ai-provider.png) and [chat panel with sample messages](scene-chat.png). Press Enter or use the arrow to send. The stop button cancels a pending response.
+
+- **Codex** uses the installed Codex CLI and its ChatGPT sign-in. Run `codex login` separately, then choose **Check sign-in**. Leave Model blank for the CLI default. Tested with CLI 0.179.0 on Windows x64. Studio checks the login and runs a temporary read-only turn with user configuration, shell tools, hooks and subagents disabled. Usage counts against your account.
+- **OpenAI API** uses a separately billed API key and a Chat Completions model ID. The masked key is session-only. Forget it in Settings or switch providers. Studio saves the provider choice and model ID. There is no automatic billing fallback.
+- **Configured endpoint** retains the existing environment option. Set `BLESHY_CHAT_URL`, `BLESHY_CHAT_MODEL` and optionally `BLESHY_CHAT_KEY` before launching. HTTPS is required outside loopback. This mode sends conversation text only and keeps temporary history.
+
+Select a part, open **Chat** and try **Give this dial a brushed brass finish**. Choose **Preview finish** for a valid proposal, then accept or reject the rendered revision. The original part must still be selected. Accepting replaces textures with an opaque, non-emissive finish. Ctrl+Z restores the prior revision. Copy a plain reply into Create with **Use as brief**.
+
+Codex and OpenAI API receive recent conversation pairs (about 48 KB maximum), the question, scene title, selected part name and part count. Studio saves completed turns in separate plain-text transcripts under the local Studio profile's `chats` folder once a scene exists. Keep secrets out of messages. Start a new project before changing accounts on a shared device. Startup and undo/redo restore history. Exporting a scene does not transfer chat files. The model does not see the full transcript on long threads, images, mesh data or the results of manual edits.
+
 ## Capability matrix
 
 | Area | Available | Limits |

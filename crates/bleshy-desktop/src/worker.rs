@@ -22,17 +22,29 @@ pub fn limits() -> ResourceBudgets {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub enum Action {
     Generate(String),
     Command(Value),
     Workflow(String),
     Import(PathBuf),
-    Edit { part: Part, hex: Option<String> },
+    Edit {
+        part: Part,
+        hex: Option<String>,
+    },
     View,
     Chat(Vec<[String; 2]>),
+    Codex {
+        messages: Vec<[String; 2]>,
+        model: String,
+    },
+    OpenAi {
+        messages: Vec<[String; 2]>,
+        key: String,
+        model: String,
+    },
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Request {
     pub action: Action,
     pub source: Option<PathBuf>,
@@ -79,38 +91,72 @@ fn validate_endpoint(url: &str) -> Result<()> {
     }
     Ok(())
 }
-fn chat(messages: Vec<[String; 2]>) -> Result<String> {
-    let endpoint = std::env::var("BLESHY_CHAT_URL")?;
-    validate_endpoint(&endpoint)?;
+fn chat(messages: Vec<[String; 2]>, openai: Option<(String, String)>) -> Result<String> {
+    let direct = openai.is_some();
+    let (endpoint, key, model) = match openai {
+        Some((key, model)) => (
+            "https://api.openai.com/v1/chat/completions".to_owned(),
+            Some(key),
+            model,
+        ),
+        None => (
+            std::env::var("BLESHY_CHAT_URL").map_err(|_| "Set BLESHY_CHAT_URL before launch.")?,
+            std::env::var("BLESHY_CHAT_KEY").ok(),
+            std::env::var("BLESHY_CHAT_MODEL")
+                .map_err(|_| "Set BLESHY_CHAT_MODEL before launch.")?,
+        ),
+    };
+    request_chat(&endpoint, key, model, messages, direct)
+}
+fn request_chat(
+    endpoint: &str,
+    key: Option<String>,
+    model: String,
+    messages: Vec<[String; 2]>,
+    direct: bool,
+) -> Result<String> {
+    validate_endpoint(endpoint)?;
     let agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(60)))
         .build()
         .new_agent();
     let mut req = agent.post(endpoint);
-    if let Ok(key) = std::env::var("BLESHY_CHAT_KEY") {
+    if let Some(key) = &key {
         req = req.header("Authorization", format!("Bearer {key}"));
     }
-    let mut body = vec![
-        json!({"role":"system","content":"You are a concise art director for Bleshy. Give modeling advice or describe a short generation brief. You cannot inspect or edit a scene. Supported native families include furniture, birds, vehicles, architecture, trees, machines, radios, and characters."}),
-    ];
+    let mut body = vec![json!({"role":"system","content":crate::chat::INSTRUCTIONS})];
     body.extend(
         messages
             .into_iter()
             .map(|[role, content]| json!({"role":role,"content":content})),
     );
+    let mut payload = json!({"model":model,"messages":body});
+    if direct {
+        payload["max_completion_tokens"] = json!(2048);
+    } else {
+        payload["max_tokens"] = json!(500);
+    }
     let response: Value = req
-        .send_json(
-            json!({"model":std::env::var("BLESHY_CHAT_MODEL")?,"messages":body,"max_tokens":500}),
-        )?
+        .send_json(payload)
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(401 | 403) => {
+                "Chat authentication failed. Check your key in Settings."
+            }
+            ureq::Error::StatusCode(429) => "Chat quota or rate limit reached. Try again later.",
+            _ => "Chat request failed. Check the model, connection and endpoint.",
+        })?
         .body_mut()
         .with_config()
         .limit(1 << 20)
         .read_json()?;
-    Ok(response["choices"][0]["message"]["content"]
+    let text = response["choices"][0]["message"]["content"]
         .as_str()
-        .ok_or("Expected a chat completion")?
-        .to_owned())
+        .ok_or("Expected a chat completion")?;
+    if key.is_some_and(|k| !k.is_empty() && text.contains(&k)) {
+        return Err("Provider echoed a credential. Reply discarded.".into());
+    }
+    Ok(text.to_owned())
 }
 
 fn exec(e: &mut CommandEngine, cmd: Value) -> Result<()> {
@@ -149,7 +195,13 @@ fn run(dir: &Path, job: Request) -> Result<Reply> {
             }
             exec(&mut e, value)?;
         }
-        Action::Chat(messages) => return Ok(Reply::Message(chat(messages)?)),
+        Action::Chat(messages) => return Ok(Reply::Message(chat(messages, None)?)),
+        Action::OpenAi {
+            messages,
+            key,
+            model,
+        } => return Ok(Reply::Message(chat(messages, Some((key, model)))?)),
+        Action::Codex { .. } => return Err("Codex must run as a managed task.".into()),
         Action::Generate(text) => {
             label = text;
             exec(
@@ -299,14 +351,69 @@ pub fn worker(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn codex_command() -> Result<Command> {
+    let binary = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join(if cfg!(windows) { "codex.exe" } else { "codex" }))
+        .find(|p| p.is_file())
+        .ok_or("Install Codex CLI on PATH and run codex login.")?;
+    let mut cmd = Command::new(binary);
+    for key in [
+        "BLESHY_CHAT_KEY",
+        "BLESHY_CHAT_API_KEY",
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "OPENAI_BASE_URL",
+    ] {
+        cmd.env_remove(key);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    Ok(cmd)
+}
+
+pub fn codex_login() -> Result<()> {
+    let output = codex_command()?.args(["login", "status"]).output()?;
+    if !output.status.success()
+        || ![output.stderr, output.stdout].iter().any(|buf| {
+            String::from_utf8_lossy(buf)
+                .lines()
+                .any(|l| l.trim() == "Logged in using ChatGPT")
+        })
+    {
+        return Err("ChatGPT sign-in required. Run codex login, then check again.".into());
+    }
+    Ok(())
+}
+
 pub struct Task {
+    codex: bool,
     child: Child,
     pub dir: PathBuf,
     started: Instant,
 }
 impl Task {
     pub fn start(root: &Path, job: &Request) -> Result<Self> {
-        Self::launch(root, None, serde_json::to_vec(job)?)
+        if let Action::Codex { messages, model } = &job.action {
+            if !model
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                || model.starts_with('-')
+            {
+                return Err("Check the Codex model ID in Settings.".into());
+            }
+            codex_login()?;
+            let prompt = format!(
+                "{}\nConversation: {}",
+                crate::chat::INSTRUCTIONS,
+                serde_json::to_string(messages)?
+            );
+            return Self::launch(root, None, prompt.into_bytes(), Some(model));
+        }
+        Self::launch(root, None, serde_json::to_vec(job)?, None)
     }
     pub fn analyze(
         root: &Path,
@@ -321,9 +428,15 @@ impl Task {
             );
         }
         let data = json!({"reference":reference,"render":render,"pack":pack});
-        Self::launch(root, Some(python), serde_json::to_vec(&data)?)
+        Self::launch(root, Some(python), serde_json::to_vec(&data)?, None)
     }
-    fn launch(root: &Path, python: Option<&Path>, bytes: Vec<u8>) -> Result<Self> {
+    fn launch(
+        root: &Path,
+        python: Option<&Path>,
+        bytes: Vec<u8>,
+        codex_model: Option<&str>,
+    ) -> Result<Self> {
+        let codex = codex_model.is_some();
         let dir = root.join(format!(
             "{}-{}",
             std::time::SystemTime::now()
@@ -332,7 +445,31 @@ impl Task {
             std::process::id()
         ));
         fs::create_dir(&dir)?;
-        let mut cmd = if let Some(interpreter) = python {
+        let mut cmd = if codex {
+            let mut cmd = codex_command()?;
+            cmd.current_dir(&dir).args([
+                "exec",
+                "--ignore-user-config",
+                "--ignore-rules",
+                "--ephemeral",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "read-only",
+                "--disable",
+                "shell_tool",
+                "--disable",
+                "hooks",
+                "--disable",
+                "multi_agent",
+                "--output-last-message",
+                "answer.txt",
+            ]);
+            if let Some(model) = codex_model.filter(|x| !x.is_empty()) {
+                cmd.arg("--model").arg(model);
+            }
+            cmd.arg("-");
+            cmd
+        } else if let Some(interpreter) = python {
             let mut cmd = Command::new(interpreter);
             cmd.args(["-I", "-c", include_str!("perception.py")]);
             cmd.env_remove("BLESHY_CHAT_KEY")
@@ -348,23 +485,30 @@ impl Task {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
+        if !codex {
+            cmd.arg(&dir);
+        }
         let child = cmd
-            .arg(&dir)
             .env("RAYON_NUM_THREADS", "4")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
         let mut task = Self {
+            codex,
             child,
             dir,
             started: Instant::now(),
         };
-        task.child
-            .stdin
-            .take()
-            .ok_or("No worker input")?
-            .write_all(&bytes)?;
+        let mut input = task.child.stdin.take().ok_or("No worker input")?;
+        if codex {
+            // A long history can exceed pipe capacity before the CLI starts reading.
+            std::thread::Builder::new().spawn(move || {
+                let _ = input.write_all(&bytes);
+            })?;
+        } else {
+            input.write_all(&bytes)?;
+        }
         Ok(task)
     }
     pub fn poll(&mut self) -> Result<Option<Reply>> {
@@ -374,6 +518,18 @@ impl Task {
         let Some(status) = self.child.try_wait()? else {
             return Ok(None);
         };
+        if self.codex {
+            if !status.success() {
+                return Err(
+                    "Codex stopped. Check CLI version, ChatGPT usage limits and connection.".into(),
+                );
+            }
+            let file = self.dir.join("answer.txt");
+            if fs::metadata(&file)?.len() > 32768 {
+                return Err("Oversized Codex response.".into());
+            }
+            return Ok(Some(Reply::Message(fs::read_to_string(file)?)));
+        }
         if !status.success() {
             return Err("Worker stopped. Previous revision retained. Try CPU rendering.".into());
         }
@@ -401,12 +557,70 @@ impl Drop for Task {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if self.codex {
+            let _ = fs::remove_file(self.dir.join("answer.txt"));
+            let _ = fs::remove_dir(&self.dir);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn api_key_is_header_only_and_echoes_are_rejected() {
+        use std::io::{BufRead, BufReader, Read};
+        for echo in [false, true] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let endpoint = format!(
+                "http://{}/v1/chat/completions",
+                listener.local_addr().unwrap()
+            );
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut len = 0;
+                let mut authorized = false;
+                for line in reader.by_ref().lines() {
+                    let line = line.unwrap().to_ascii_lowercase();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(n) = line.strip_prefix("content-length: ") {
+                        len = n.parse().unwrap();
+                    }
+                    authorized |= line == "authorization: bearer test-sentinel";
+                }
+                assert!(authorized);
+                let mut buf = vec![0; len];
+                reader.read_exact(&mut buf).unwrap();
+                let body: Value = serde_json::from_slice(&buf).unwrap();
+                assert_eq!(body["model"], "test-model");
+                assert!(body["max_completion_tokens"].is_number());
+                assert!(!body.to_string().contains("test-sentinel"));
+                let reply = if echo { "test-sentinel" } else { "Try brass" };
+                let response = json!({"choices":[{"message":{"content":reply}}]}).to_string();
+                write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
+            });
+            let response = request_chat(
+                &endpoint,
+                Some("test-sentinel".into()),
+                "test-model".into(),
+                vec![["user".into(), "Suggest a finish".into()]],
+                true,
+            );
+            server.join().unwrap();
+            if echo {
+                assert!(response.is_err());
+            } else {
+                assert_eq!(response.unwrap(), "Try brass");
+            }
+        }
+    }
+
     #[test]
     fn only_encrypted_or_loopback_chat() {
         for url in [

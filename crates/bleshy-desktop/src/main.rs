@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 //! Bleshy desktop. No service process, browser or listening port is needed.
+mod chat;
 mod composer;
 mod shell;
 mod viewport;
@@ -198,14 +199,12 @@ struct Studio {
     prefs: composer::Preferences,
     override_quality: bleshy_core::GenerationProfile,
     brand: TextureHandle,
-    question: String,
-    conversation: Vec<[String; 2]>,
+    chat: chat::Chat,
     light: bool,
 
     packs: Vec<PathBuf>,
     pack_path: String,
     python: String,
-    chat_enabled: bool,
 }
 impl Studio {
     fn new(ctx: &egui::Context) -> Self {
@@ -263,15 +262,12 @@ impl Studio {
                 egui::ColorImage::from_rgba_unmultiplied([256, 256], &composer::mark().rgba),
                 egui::TextureOptions::LINEAR,
             ),
-            question: String::new(),
-            conversation: vec![],
+            chat: chat::Chat::load(&root),
             light,
 
             packs: vec![],
             pack_path: String::new(),
             python: std::env::var("BLESHY_PYTHON").unwrap_or_default(),
-            chat_enabled: std::env::var_os("BLESHY_CHAT_URL").is_some()
-                && std::env::var_os("BLESHY_CHAT_MODEL").is_some(),
         };
         if let Err(e) = fs::create_dir_all(&root) {
             s.status = e.to_string();
@@ -285,7 +281,7 @@ impl Studio {
                 .collect();
             s.history.sort();
             while let Some(last) = s.history.pop() {
-                if s.open(&last, ctx).is_ok() {
+                if s.open(&last, ctx, false).is_ok() {
                     return s;
                 }
             }
@@ -308,7 +304,7 @@ impl Studio {
         }
         s
     }
-    fn open(&mut self, path: &Path, ctx: &egui::Context) -> Result<()> {
+    fn open(&mut self, path: &Path, ctx: &egui::Context, new_revision: bool) -> Result<()> {
         let rev = worker::read_revision(path)?;
         if rev.parts.is_empty()
             || !path.join("scene.bscene.json").is_file()
@@ -341,6 +337,10 @@ impl Studio {
                 path,
                 serde_json::to_vec(&json!({"triangles":rev.triangles,"cpu_redraw_ms":samples}))?,
             )?;
+        }
+        if let Err(e) = self.chat.open(path, new_revision) {
+            self.chat.reset();
+            self.status = format!("Could not load chat: {e}");
         }
         self.viewport = viewport;
         self.pending = None;
@@ -430,6 +430,7 @@ impl Studio {
             Err(e) => Reply::Failed(e.to_string()),
         };
         self.task = None;
+        self.chat.sending = false;
         match reply {
             Reply::Analysis(msg) => {
                 if dir.join("depth.png").is_file() {
@@ -447,7 +448,9 @@ impl Studio {
                 }
             }
             Reply::Message(msg) => {
-                self.conversation.push(["assistant".into(), msg]);
+                if let Err(e) = self.chat.complete(msg) {
+                    self.status = e.to_string();
+                }
                 let _ = fs::remove_dir(dir);
             }
             Reply::Scene(_) if self.review => {
@@ -461,7 +464,7 @@ impl Studio {
                 self.redo.clear();
                 let prev = self.dir.clone();
                 if let Err(e) = self
-                    .open(&dir, ctx)
+                    .open(&dir, ctx, true)
                     .and_then(|_| Ok(fs::write(dir.join("ready"), "")?))
                 {
                     self.status = e.to_string()
@@ -565,7 +568,9 @@ impl Studio {
                 });
                 ui.separator();
                 ui.collapsing("References", |ui| self.pane(ui, 3));
-                ui.collapsing("Provider chat", |ui| self.pane(ui, 4));
+                if ui.button("Chat about this scene").clicked() {
+                    self.page = 4;
+                }
                 if let Some(rev) = &self.rev
                     && let Some(info) = &rev.generated
                 {
@@ -714,38 +719,6 @@ impl Studio {
                         .reference_paths
                         .last()
                         .map_or_else(String::new, |p| p.display().to_string());
-                }
-            }
-            4 => {
-                if self.chat_enabled {
-                    ui.label("Only this conversation is sent to your configured provider.");
-                    for [role, msg] in &self.conversation {
-                        ui.strong(if role == "user" { "You" } else { "Assistant" });
-                        ui.label(msg);
-                    }
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.question)
-                            .desired_rows(3)
-                            .char_limit(2000),
-                    );
-                    if primary(ui, "Send message") && !self.question.trim().is_empty() {
-                        self.conversation
-                            .push(["user".into(), std::mem::take(&mut self.question)]);
-                        if self.conversation.len() > 12 {
-                            self.conversation.drain(..2);
-                        }
-                        self.start(Action::Chat(self.conversation.clone()))
-                    }
-                    if let Some([role, msg]) = self.conversation.last()
-                        && role == "assistant"
-                        && ui.button("Use as brief").clicked()
-                    {
-                        self.prompt = msg.clone();
-                        self.page = 0
-                    }
-                } else {
-                    ui.label("No chat provider configured.");
-                    ui.label("Set BLESHY_CHAT_URL and BLESHY_CHAT_MODEL before launch. Use BLESHY_CHAT_KEY for a private credential.");
                 }
             }
             5 => {

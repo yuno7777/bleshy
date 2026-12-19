@@ -18,7 +18,7 @@ On Windows, double-click `target/release/bleshy-desktop.exe`. It can live next t
 - **Render** offers five passes at 384, 768 and 1536 pixels. Select CPU rendering to bypass GPU scene rendering. Use the view buttons for new renders and the wheel to zoom the image. This is a rendered preview with preset camera positions.
 - **References** keeps up to eight PNG or JPEG thumbnails in memory. Use a sampled color to prefill the Edit finish. This does not fit geometry to images.
 - **Models** lists the research catalog and discovers up to 64 weight files in one local directory. Discovery does not validate, install or run a model. Neural qualification is separate.
-- **Chat** is disabled by default. To opt in, set `BLESHY_CHAT_URL` to a trusted OpenAI-compatible chat completions endpoint, `BLESHY_CHAT_MODEL` to a model identifier and optionally `BLESHY_CHAT_KEY` in the launching environment. HTTPS is required outside loopback. Only the conversation and a fixed instruction are sent when you submit. Review a reply before choosing Use as brief. No live provider was configured in the Windows test.
+- **Chat** now has a provider selector under Settings. See [Scene chat](milestone7/README.md#scene-chat-experimental) for setup, local history and what is sent.
 - **MCP** copies the configuration for a client to launch this executable with `--mcp`. Sessions are independent. Exchange scenes through saved files. The UI does not edit a client's configuration.
 - **Workflows** runs Bleshy DSL in a fresh scene. Only run trusted scripts. The worker has the user's file permissions and cannot undo external files written by a script.
 
