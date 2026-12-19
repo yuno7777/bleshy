@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- GLB exports and Studio GLB copies now replace the destination only after writing a complete file. Rust callers can move a frozen `GlbSnapshot` to a writer thread while editing or restoring the scene.
+
 - Added `bleshy_inspect` mode `changes` for bounded object ID and field summaries. The existing `delta` mode now also recognizes edits to names, locks, metadata, instances and modifiers.
 
 - Fixed direct edits bypassing a parent region's lock. Region inspection now includes inherited locks, and rejected edits leave pending transaction changes intact.

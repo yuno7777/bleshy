@@ -13,44 +13,107 @@ use bleshy_texture::Texture;
 use image::{ImageFormat, RgbaImage};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 use std::path::Path;
 
-/// Export a complete `Scene` as a self-contained binary GLB (glTF 2.0) file.
+/// Frozen GLB bytes. Move this value to a writer thread after capture, or
+/// share it via Arc for multiple outputs. It holds no borrow of the editor.
+#[derive(Debug)]
+pub struct GlbSnapshot {
+    header: Vec<u8>,
+    bin: Vec<u8>,
+}
+
+impl GlbSnapshot {
+    /// Resolve transforms and encode one revision while the scene is exclusive.
+    pub fn capture(scene: &mut Scene) -> BleshyResult<Self> {
+        let (mut json, mut bin) = build_gltf_payload(scene, true)?;
+        json["buffers"] = json!([{ "byteLength": bin.len() }]);
+        // Reserve the file header and JSON chunk header, then serialize in place.
+        let mut header = vec![0; 20];
+        serde_json::to_writer(&mut header, &json)?;
+        while !header.len().is_multiple_of(4) {
+            header.push(b' ');
+        }
+        while !bin.len().is_multiple_of(4) {
+            bin.push(0);
+        }
+        let total = u32::try_from(header.len().saturating_add(8).saturating_add(bin.len()))
+            .map_err(|_| {
+                BleshyError::budget_exceeded(
+                    "GLB exceeds the 32-bit file size limit",
+                    "Export a smaller scene",
+                )
+            })?;
+        let json_len = (header.len() - 20) as u32;
+        header[..4].copy_from_slice(b"glTF");
+        header[4..8].copy_from_slice(&2u32.to_le_bytes());
+        header[8..12].copy_from_slice(&total.to_le_bytes());
+        header[12..16].copy_from_slice(&json_len.to_le_bytes());
+        header[16..20].copy_from_slice(b"JSON");
+        header.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        header.extend_from_slice(b"BIN\0");
+        Ok(Self { header, bin })
+    }
+
+    /// Publish only a complete file. Cancellation is cooperative until the final rename.
+    pub fn write(&self, path: &Path, cancel: &bleshy_core::CancellationToken) -> BleshyResult<()> {
+        cancel.check()?;
+        publish_glb(path, |file| self.write_to(file, cancel))
+    }
+
+    fn write_to(
+        &self,
+        file: &mut impl Write,
+        cancel: &bleshy_core::CancellationToken,
+    ) -> BleshyResult<()> {
+        for bytes in [&self.header, &self.bin] {
+            for chunk in bytes.chunks(1024 * 1024) {
+                cancel.check()?;
+                file.write_all(chunk)?;
+            }
+        }
+        file.flush()?;
+        cancel.check()
+    }
+}
+
+// A unique sibling keeps the rename on one filesystem. A failed writer
+// drops its own temporary file and never truncates an existing destination.
+fn publish_glb(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> BleshyResult<()>,
+) -> BleshyResult<()> {
+    validate_safe_path(path)?;
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+    write(staged.as_file_mut())?;
+    staged.persist(path).map_err(|err| {
+        BleshyError::from(err.error).with_remediation(
+            "Check destination permissions and close any open GLB viewer before retrying",
+        )
+    })?;
+    Ok(())
+}
+
+/// Copy an already completed Studio worker GLB without exposing a partial file.
+pub fn copy_glb(source: &Path, path: &Path) -> BleshyResult<()> {
+    validate_safe_path(source)?;
+    let mut input = std::fs::File::open(source)?;
+    publish_glb(path, |file| {
+        std::io::copy(&mut input, file)?;
+        Ok(())
+    })
+}
+
+/// Export a complete scene synchronously, preserving the existing command contract.
 pub fn export_glb(scene: &mut Scene, path: &Path) -> BleshyResult<()> {
     validate_safe_path(path)?;
-    let (mut gltf_json, bin_data) = build_gltf_payload(scene, true)?;
-    // Set buffer byteLength without external URI for GLB chunk 1.
-    gltf_json["buffers"] = json!([{ "byteLength": bin_data.len() }]);
-    let mut json_bytes = serde_json::to_vec(&gltf_json)?;
-    while !json_bytes.len().is_multiple_of(4) {
-        json_bytes.push(b' ');
-    }
-    let mut bin_padded = bin_data;
-    while !bin_padded.len().is_multiple_of(4) {
-        bin_padded.push(0);
-    }
-    let total_len = 12 + 8 + json_bytes.len() + 8 + bin_padded.len();
-    let mut out = Vec::with_capacity(total_len);
-    out.extend_from_slice(&0x4654_6C67u32.to_le_bytes()); // "glTF"
-    out.extend_from_slice(&2u32.to_le_bytes()); // version 2
-    out.extend_from_slice(&(total_len as u32).to_le_bytes());
-    // JSON chunk
-    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
-    out.extend_from_slice(&0x4E4F_534Au32.to_le_bytes()); // "JSON"
-    out.extend_from_slice(&json_bytes);
-    // BIN chunk
-    out.extend_from_slice(&(bin_padded.len() as u32).to_le_bytes());
-    out.extend_from_slice(&0x004E_4942u32.to_le_bytes()); // "BIN\0"
-    out.extend_from_slice(&bin_padded);
-
-    if let Some(p) = path.parent()
-        && !p.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(p)?;
-    }
-    std::fs::write(path, out)?;
-    Ok(())
+    GlbSnapshot::capture(scene)?.write(path, &Default::default())
 }
 
 /// Export a complete `Scene` as a self-contained `.gltf` JSON file with base64 data URI buffer.
@@ -1043,6 +1106,9 @@ fn resolve_safe_uri_bytes(
     let full = dir.join(rel);
     read_bounded_bytes(&full, budgets)
 }
+
+#[cfg(test)]
+mod isolation_tests;
 
 #[cfg(test)]
 mod tests {
