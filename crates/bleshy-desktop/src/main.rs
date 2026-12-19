@@ -1,5 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 //! Bleshy desktop. No service process, browser or listening port is needed.
+mod shell;
+mod viewport;
 mod worker;
 use eframe::egui::{self, Button, Color32 as C, Frame, RichText as Text, TextureHandle, Ui, vec2};
 use serde_json::json;
@@ -10,20 +12,47 @@ use std::{
 };
 use worker::{Action, Reply, Request, Result, Revision, Task};
 
-const ACCENT: C = C::from_rgb(114, 224, 193);
+const ACCENT: C = C::from_rgb(132, 211, 185);
 const RAIL: C = C::from_rgb(18, 21, 27);
-const SHEET: C = C::from_rgb(31, 35, 43);
-const PAGE: [&str; 8] = [
+const SHEET: C = C::from_rgb(34, 36, 40);
+const PAGE: [&str; 11] = [
     "Create",
-    "Edit",
+    "Model",
     "Render",
     "References",
     "Chat",
     "Models",
     "MCP",
     "Workflows",
+    "Materials",
+    "Assets",
+    "Settings",
 ];
 
+fn theme(ctx: &egui::Context, light: bool) {
+    let mut v = if light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    v.selection.bg_fill = if light {
+        C::from_rgb(186, 228, 212)
+    } else {
+        C::from_rgb(42, 81, 71)
+    };
+    v.selection.stroke = egui::Stroke::new(1., if light { RAIL } else { ACCENT });
+    v.widgets.inactive.weak_bg_fill = if light {
+        C::from_gray(229)
+    } else {
+        C::from_rgb(46, 49, 53)
+    };
+    v.widgets.noninteractive.fg_stroke.color = if light {
+        C::from_gray(60)
+    } else {
+        C::from_gray(196)
+    };
+    ctx.set_visuals(v);
+}
 fn root() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("HOME"))
@@ -40,7 +69,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         Some("--mcp") => return Ok(bleshy_commands::mcp::serve_stdio(worker::limits())?),
         _ => {}
     }
-    let size = if cfg!(debug_assertions) && std::env::var_os("BLESHY_COMPACT").is_some() {
+    let size = if std::env::var_os("BLESHY_COMPACT").is_some() {
         [760., 540.]
     } else {
         [1220., 800.]
@@ -94,6 +123,7 @@ struct Studio {
     dir: Option<PathBuf>,
     history: Vec<PathBuf>,
     rev: Option<Revision>,
+    capture_requested: bool,
     task: Option<Task>,
     page: usize,
     preview: Option<TextureHandle>,
@@ -101,6 +131,9 @@ struct Studio {
     prompt: String,
     reference: String,
     refs: Vec<(String, TextureHandle, String)>,
+    reference_paths: Vec<PathBuf>,
+    foundation: Option<PathBuf>,
+    route: usize,
     view: String,
     pass: String,
     cpu: bool,
@@ -111,11 +144,30 @@ struct Studio {
     tint: String,
     recolor: bool,
     workflow: String,
-    import: String,
+    viewport: viewport::View,
+    redo: Vec<PathBuf>,
+    opacity: f32,
+    emission: f32,
+    albedo: Option<PathBuf>,
+    normal: Option<PathBuf>,
+    metallic: f32,
+    roughness: f32,
+    edit: String,
+    pending: Option<serde_json::Value>,
+    proposal: Option<(PathBuf, TextureHandle)>,
+    review: bool,
+    concept: bool,
+    second: usize,
+    thumbnails: std::collections::HashMap<PathBuf, TextureHandle>,
+    amount: f32,
+    palette: bool,
+    sidebar: bool,
+    quality: usize,
+    style: usize,
     question: String,
     conversation: Vec<[String; 2]>,
     light: bool,
-    zoom: f32,
+
     packs: Vec<PathBuf>,
     pack_path: String,
     python: String,
@@ -123,18 +175,15 @@ struct Studio {
 }
 impl Studio {
     fn new(ctx: &egui::Context) -> Self {
-        let light = cfg!(debug_assertions) && std::env::var_os("BLESHY_LIGHT").is_some();
-        ctx.set_visuals(if light {
-            egui::Visuals::light()
-        } else {
-            egui::Visuals::dark()
-        });
+        let light = std::env::var_os("BLESHY_LIGHT").is_some() || root().join("light").exists();
+        theme(ctx, light);
         let root = root();
         let mut s = Self {
             root: root.clone(),
             dir: None,
             history: vec![],
             rev: None,
+            capture_requested: false,
             task: None,
             page: 0,
             preview: None,
@@ -142,6 +191,9 @@ impl Studio {
             prompt: "Teal tabletop radio with brass trim".into(),
             reference: String::new(),
             refs: vec![],
+            reference_paths: vec![],
+            foundation: None,
+            route: 0,
             view: "three_quarter".into(),
             pass: "final_color".into(),
             cpu: false,
@@ -152,11 +204,30 @@ impl Studio {
             tint: "#D3A359".into(),
             recolor: false,
             workflow: "character Guide hoodie".into(),
-            import: String::new(),
+            viewport: Default::default(),
+            redo: vec![],
+            opacity: 1.,
+            emission: 0.,
+            albedo: None,
+            normal: None,
+            metallic: 0.,
+            roughness: 0.45,
+            edit: String::new(),
+            pending: None,
+            proposal: None,
+            review: false,
+            concept: false,
+            second: 0,
+            thumbnails: Default::default(),
+            amount: 0.05,
+            palette: false,
+            sidebar: true,
+            quality: 1,
+            style: 0,
             question: String::new(),
             conversation: vec![],
             light,
-            zoom: 1.,
+
             packs: vec![],
             pack_path: String::new(),
             python: std::env::var("BLESHY_PYTHON").unwrap_or_default(),
@@ -180,7 +251,22 @@ impl Studio {
                 }
             }
         }
-        s.generate();
+        if std::env::var_os("BLESHY_STUDIO_SCREENSHOT").is_some() {
+            if let Some(path) = std::env::var_os("BLESHY_REFERENCE") {
+                s.reference(Path::new(&path), ctx);
+                s.palette = true;
+            }
+            if let Some(path) = std::env::var_os("BLESHY_IMPORT") {
+                s.start(Action::Import(path.into()));
+                return s;
+            }
+        }
+        if std::env::var_os("BLESHY_EMPTY").is_none() {
+            if let Ok(prompt) = std::env::var("BLESHY_BRIEF") {
+                s.prompt = prompt;
+            }
+            s.generate();
+        }
         s
     }
     fn open(&mut self, path: &Path, ctx: &egui::Context) -> Result<()> {
@@ -192,14 +278,43 @@ impl Studio {
             return Err("Incomplete revision.".into());
         }
         let (image, _) = load_image(&path.join("render.png"), ctx)?;
+        let mut viewport = viewport::View::default();
+        viewport.load(&path.join("scene.bscene.json"), &rev)?;
+        let previous = self
+            .rev
+            .as_ref()
+            .and_then(|r| r.parts.get(self.selected))
+            .map(|p| p.id.clone());
+        self.selected = rev
+            .parts
+            .iter()
+            .position(|p| Some(&p.id) == previous.as_ref())
+            .unwrap_or(0);
+        viewport.picked = previous.is_some_and(|id| rev.parts[self.selected].id == id);
+        if viewport.picked {
+            viewport.inherit(&self.viewport);
+        }
+        if std::env::var_os("BLESHY_STUDIO_SCREENSHOT").is_some()
+            && let Some(path) = std::env::var_os("BLESHY_PROFILE")
+        {
+            let samples = viewport.benchmark(ctx);
+            fs::write(
+                path,
+                serde_json::to_vec(&json!({"triangles":rev.triangles,"cpu_redraw_ms":samples}))?,
+            )?;
+        }
+        self.viewport = viewport;
+        self.pending = None;
+        self.proposal = None;
+        self.second = 0;
         self.prompt = rev.label.clone();
         self.rev = Some(rev);
         self.preview = Some(image);
-        self.selected = 0;
+
         self.dir = Some(path.into());
         self.scale = 1.;
         self.shift = [0.; 3];
-        self.zoom = 1.;
+
         Ok(())
     }
     fn start(&mut self, action: Action) {
@@ -207,7 +322,11 @@ impl Studio {
             return;
         }
         self.status.clear();
-        let source = if matches!(action, Action::View | Action::Edit { .. }) {
+        self.proposal = None;
+        self.review = matches!(&action,Action::Command(v) if (v["op"]=="generate_asset" && self.concept)||self.pending.as_ref()==Some(v));
+        let source = if matches!(action, Action::View | Action::Edit { .. })
+            || matches!(&action,Action::Command(v) if v["op"]!="generate_asset" && v["op"]!="import_neural_draft")
+        {
             self.dir.clone()
         } else {
             None
@@ -226,11 +345,38 @@ impl Studio {
         }
     }
     fn generate(&mut self) {
-        if self.prompt.trim().is_empty() {
+        if self.prompt.trim().is_empty() && self.route != 2 {
             self.status = "Describe a subject first.".into();
             return;
         }
-        self.start(Action::Generate(self.prompt.trim().to_owned()))
+        let style = ["", "anime ", "winter ", "field "][self.style];
+        let color = if self.palette {
+            self.reference_paths
+                .iter()
+                .position(|p| *p == Path::new(&self.reference))
+                .map(|i| self.refs[i].2.clone())
+        } else {
+            None
+        };
+        if self.route == 2 {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("TripoSR GLB", &["glb"])
+                .pick_file()
+            {
+                self.start(Action::Command(json!({"op":"import_neural_draft","source_model":"stabilityai/TripoSR","path":path,"target_triangles_per_mesh":([25000,100000,250000][self.quality])})));
+            }
+            return;
+        }
+        if self.route == 1 && self.foundation.is_none() {
+            self.status = "Choose an editable bust first.".into();
+            return;
+        }
+        let portrait = if self.route == 1 {
+            self.foundation.clone()
+        } else {
+            None
+        };
+        self.start(Action::Command(json!({"op":"generate_asset","intent":format!("{style}{}",self.prompt.trim()),"portrait_path":portrait,"color":color,"max_triangles":([25000,100000,250000][self.quality])})))
     }
     fn poll(&mut self, ctx: &egui::Context) {
         let Some(t) = &mut self.task else { return };
@@ -253,12 +399,26 @@ impl Studio {
                 }
                 self.status = msg;
             }
-            Reply::Failed(msg) => self.status = msg,
+            Reply::Failed(msg) => {
+                self.status = if msg.contains("unknown subject") {
+                    "Try a camera, lamp, shelf, table, animal, person, vehicle, building, tree or radio.".into()
+                } else {
+                    msg
+                }
+            }
             Reply::Message(msg) => {
                 self.conversation.push(["assistant".into(), msg]);
                 let _ = fs::remove_dir(dir);
             }
+            Reply::Scene(_) if self.review => {
+                self.review = false;
+                match load_image(&dir.join("render.png"), ctx) {
+                    Ok((tex, _)) => self.proposal = Some((dir, tex)),
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
             Reply::Scene(_) => {
+                self.redo.clear();
                 let prev = self.dir.clone();
                 if let Err(e) = self
                     .open(&dir, ctx)
@@ -276,7 +436,9 @@ impl Studio {
             Ok((tex, color)) => {
                 if self.refs.len() >= 8 {
                     let _ = self.refs.remove(0);
+                    self.reference_paths.remove(0);
                 }
+                self.reference_paths.push(path.to_owned());
                 self.reference = path.to_string_lossy().into_owned();
                 self.refs.push((
                     path.file_name()
@@ -291,12 +453,54 @@ impl Studio {
             Err(e) => self.status = e.to_string(),
         }
     }
-    fn pane(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing = vec2(8., 11.);
-        ui.heading(PAGE[self.page]);
+    fn pane(&mut self, ui: &mut Ui, page: usize) {
+        ui.spacing_mut().item_spacing = vec2(6., 7.);
+        ui.label(Text::new(PAGE[page]).strong().size(16.));
         ui.add_space(8.);
-        match self.page {
+        match page {
             0 => {
+                egui::ComboBox::from_id_salt("route")
+                    .selected_text(
+                        [
+                            "Native construction",
+                            "Character with bust",
+                            "Import TripoSR draft",
+                        ][self.route],
+                    )
+                    .show_ui(ui, |ui| {
+                        for (i, label) in [
+                            "Native construction",
+                            "Character with bust",
+                            "Import TripoSR draft",
+                        ]
+                        .iter()
+                        .enumerate()
+                        {
+                            ui.selectable_value(&mut self.route, i, *label);
+                        }
+                    });
+                if self.route == 2 {
+                    ui.small(
+                        "Use a precomputed TripoSR mesh. This imports and cleans geometry locally.",
+                    );
+                    if primary(ui, "Choose draft GLB?") {
+                        self.generate();
+                    }
+                    return;
+                }
+                if self.route == 1 {
+                    ui.small("Use a compatible Bleshy portrait and describe a person.");
+                    if ui.button("Choose bust scene?").clicked()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .add_filter("Native scene", &["json"])
+                            .pick_file()
+                    {
+                        self.foundation = Some(path);
+                    }
+                    if let Some(path) = &self.foundation {
+                        ui.small(path.file_name().unwrap_or_default().to_string_lossy());
+                    }
+                }
                 ui.label("Describe your model");
                 ui.add(
                     egui::TextEdit::multiline(&mut self.prompt)
@@ -304,33 +508,38 @@ impl Studio {
                         .desired_rows(4)
                         .char_limit(500),
                 );
-                if primary(ui, "Generate model") {
-                    self.generate()
-                }
-                ui.separator();
-                ui.label("Try a starting point");
-                for text in [
-                    "Walnut reading chair",
-                    "Coral marsh bird",
-                    "Pine grove",
-                    "Blue courier with hood",
-                    "Yellow city bus",
-                ] {
-                    if ui.selectable_label(self.prompt == text, text).clicked() {
-                        self.prompt = text.into()
+                ui.horizontal_wrapped(|ui| {
+                    for (i, t) in ["Natural", "Anime", "Winter", "Field"].iter().enumerate() {
+                        ui.selectable_value(&mut self.style, i, *t);
                     }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    for (i, t) in ["25k", "100k", "250k"].iter().enumerate() {
+                        ui.selectable_value(&mut self.quality, i, *t);
+                    }
+                    ui.small("Triangle cap");
+                });
+                if !self.refs.is_empty() {
+                    ui.checkbox(&mut self.palette, "Use active reference palette");
                 }
+                ui.checkbox(&mut self.concept, "Review before replacing scene");
+                if primary(ui, "Generate locally") {
+                    self.generate();
+                }
+                ui.horizontal_wrapped(|ui| {
+                    for text in ["Mint camera", "Fox", "Desk lamp", "Oak bookshelf"] {
+                        if ui.small_button(text).clicked() {
+                            self.prompt = text.into();
+                        }
+                    }
+                });
                 ui.separator();
-                ui.label("Open an asset");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.import)
-                        .hint_text("GLB, OBJ or scene path"),
-                );
-                if ui.button("Open model").clicked() {
-                    self.start(Action::Import(self.import.trim().into()))
-                }
+                ui.collapsing("References", |ui| self.pane(ui, 3));
+                ui.collapsing("Provider chat", |ui| self.pane(ui, 4));
+                self.region(ui);
             }
             1 => {
+                self.model(ui);
                 if let Some(rev) = &self.rev {
                     let old = self.selected;
                     egui::ComboBox::from_id_salt("part")
@@ -342,6 +551,11 @@ impl Studio {
                             }
                         });
                     if old != self.selected {
+                        self.viewport.picked = true;
+                        self.viewport.dirty = true;
+                        self.viewport.face = 0;
+                        self.viewport.vertices.clear();
+                        self.pending = None;
                         self.shift = [0.; 3];
                         self.scale = 1.
                     }
@@ -391,22 +605,32 @@ impl Studio {
                     }
                 });
                 ui.checkbox(&mut self.cpu, "Use CPU renderer");
-                if let Some(dir) = &self.dir
-                    && ui.button("Copy render path").clicked()
-                {
-                    ui.ctx()
-                        .copy_text(dir.join("render.png").display().to_string());
-                    self.status = "Render path copied".into();
-                }
+                ui.horizontal_wrapped(|ui| {
+                    for (id, label) in [
+                        ("front", "Front"),
+                        ("left", "Left"),
+                        ("top", "Top"),
+                        ("back", "Rear"),
+                        ("three_quarter", "Studio"),
+                    ] {
+                        ui.selectable_value(&mut self.view, id.to_owned(), label);
+                    }
+                });
                 if primary(ui, "Render view") {
                     self.start(Action::View)
                 }
             }
             3 => {
                 ui.label("Drop a PNG or JPEG on the canvas to sample a finish.");
-                ui.text_edit_singleline(&mut self.reference);
-                if ui.button("Add reference").clicked() {
-                    self.reference(&PathBuf::from(self.reference.trim()), ui.ctx())
+
+                if ui.button("Add images").clicked()
+                    && let Some(paths) = rfd::FileDialog::new()
+                        .add_filter("Image", &["png", "jpg", "jpeg"])
+                        .pick_files()
+                {
+                    for p in paths {
+                        self.reference(&p, ui.ctx());
+                    }
                 }
                 ui.collapsing("Local analysis",|ui|{
                     ui.small("Choose a trusted Python 3.11+ executable and a qualified model directory in Models. Analysis uses the path above.");
@@ -423,7 +647,15 @@ impl Studio {
                 let mut remove = None;
                 for (i, (name, tex, color)) in self.refs.iter().enumerate() {
                     ui.separator();
-                    ui.label(name);
+                    if ui
+                        .selectable_label(
+                            Path::new(&self.reference) == self.reference_paths[i],
+                            name,
+                        )
+                        .clicked()
+                    {
+                        self.reference = self.reference_paths[i].display().to_string();
+                    }
                     ui.image((
                         tex.id(),
                         tex.resolution_vec2()
@@ -442,6 +674,11 @@ impl Studio {
                 }
                 if let Some(i) = remove {
                     let _ = self.refs.remove(i);
+                    self.reference_paths.remove(i);
+                    self.reference = self
+                        .reference_paths
+                        .last()
+                        .map_or_else(String::new, |p| p.display().to_string());
                 }
             }
             4 => {
@@ -478,9 +715,14 @@ impl Studio {
             }
             5 => {
                 ui.label("Local model files");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.pack_path).hint_text("Model directory"),
-                );
+                if ui.button("Choose model directory?").clicked()
+                    && let Some(path) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.pack_path = path.display().to_string();
+                }
+                if !self.pack_path.is_empty() {
+                    ui.small(&self.pack_path);
+                }
                 if ui.button("Scan directory").clicked() {
                     match fs::read_dir(self.pack_path.trim()) {
                         Ok(rows) => {
@@ -513,7 +755,14 @@ impl Studio {
                 }
                 ui.small("Scanning only lists files. To run DINOv2 Small or Depth Anything V2 Small, select its directory above and open References.");
                 ui.label("Trusted Python executable");
-                ui.text_edit_singleline(&mut self.python);
+                if ui.button("Choose interpreter?").clicked()
+                    && let Some(path) = rfd::FileDialog::new().pick_file()
+                {
+                    self.python = path.display().to_string();
+                }
+                if !self.python.is_empty() {
+                    ui.small(&self.python);
+                }
                 ui.separator();
                 ui.label("Research catalog");
                 for pack in bleshy_commands::neural_worker::audited_neural_candidates() {
@@ -532,6 +781,9 @@ impl Studio {
                 }
                 ui.label("Open saved .bscene.json files in Create to exchange scenes.");
             }
+            8 => self.material(ui),
+            9 => self.assets(ui),
+            10 => self.settings(ui),
             _ => {
                 ui.label("Bleshy DSL");
                 ui.add(
@@ -556,7 +808,7 @@ fn primary(ui: &mut Ui, label: &str) -> bool {
         [ui.available_width(), 38.],
         Button::new(Text::new(label).strong().color(RAIL))
             .fill(ACCENT)
-            .corner_radius(8),
+            .corner_radius(5),
     )
     .clicked()
 }
@@ -564,10 +816,30 @@ impl eframe::App for Studio {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
-        #[cfg(debug_assertions)]
-        if self.task.is_none()
+        if std::env::var_os("BLESHY_STUDIO_SCREENSHOT").is_some() {
+            if std::env::var_os("BLESHY_EDIT_PREVIEW").is_some()
+                && self.task.is_none()
+                && self.rev.is_some()
+                && self.proposal.is_none()
+                && !self.review
+            {
+                self.pending = Some(self.finish());
+                self.start(Action::Command(self.finish()));
+            }
+            if let Ok(n) = std::env::var("BLESHY_PAGE") {
+                self.page = n.parse::<usize>().unwrap_or(0).min(10);
+            }
+            if std::env::var_os("BLESHY_SELECT").is_some() && self.rev.is_some() {
+                self.viewport.picked = true;
+                self.viewport.mode = 3;
+                self.viewport.dirty = true;
+            }
+        }
+        if !self.capture_requested
+            && (self.task.is_none() || std::env::var_os("BLESHY_CAPTURE_BUSY").is_some())
             && let Some(path) = std::env::var_os("BLESHY_STUDIO_SCREENSHOT")
         {
+            self.capture_requested = true;
             let ctx2 = ctx.clone();
             ctx.request_screenshot(move |image| {
                 let bytes = image
@@ -595,7 +867,7 @@ impl eframe::App for Studio {
         let canvas = if light {
             C::from_rgb(230, 234, 240)
         } else {
-            C::from_rgb(24, 28, 35)
+            C::from_rgb(23, 25, 28)
         };
         for path in ctx.input(|i| {
             i.raw
@@ -615,222 +887,9 @@ impl eframe::App for Studio {
                 self.start(Action::Import(path));
             } else {
                 self.reference(&path, &ctx);
-                self.page = 3;
+                self.page = 0;
             }
         }
-        egui::Panel::left("rail")
-            .exact_size(82.)
-            .resizable(false)
-            .frame(Frame::NONE.fill(RAIL).inner_margin(7))
-            .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(7.);
-                    let (rect, _) = ui.allocate_exact_size(vec2(44., 44.), egui::Sense::hover());
-                    let p = ui.painter();
-                    let c = rect.center();
-                    p.rect_filled(rect, 14., ACCENT);
-                    let logo = [
-                        (-11., -8.),
-                        (0., -14.),
-                        (11., -8.),
-                        (11., 7.),
-                        (0., 14.),
-                        (-11., 7.),
-                        (-11., -8.),
-                        (0., -1.),
-                        (11., -8.),
-                    ];
-                    for pair in logo.windows(2) {
-                        p.line_segment(
-                            [
-                                c + vec2(pair[0].0, pair[0].1),
-                                c + vec2(pair[1].0, pair[1].1),
-                            ],
-                            egui::Stroke::new(2., RAIL),
-                        );
-                    }
-                    p.line_segment(
-                        [c - vec2(0., 1.), c + vec2(0., 14.)],
-                        egui::Stroke::new(2., RAIL),
-                    );
-                    ui.add_space(17.);
-                    for (i, name) in PAGE.iter().enumerate() {
-                        let active = self.page == i;
-                        let txt = Text::new(*name).size(12.).color(if active {
-                            ACCENT
-                        } else {
-                            C::from_gray(205)
-                        });
-                        let item = Button::new(txt)
-                            .fill(if active {
-                                C::from_rgb(38, 62, 61)
-                            } else {
-                                RAIL
-                            })
-                            .corner_radius(9);
-                        if ui.add_sized([76., 42.], item).clicked() {
-                            self.page = i;
-                            self.status.clear()
-                        }
-                        ui.add_space(3.);
-                    }
-                });
-            });
-        egui::Panel::top("title")
-            .exact_size(53.)
-            .frame(Frame::NONE.fill(sheet).inner_margin(13))
-            .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.label(Text::new("Bleshy").size(19.).strong());
-                    ui.separator();
-                    ui.label("Studio");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button(if light { "Dark theme" } else { "Light theme" })
-                            .clicked()
-                        {
-                            self.light = !light;
-                            ctx.set_visuals(if self.light {
-                                egui::Visuals::light()
-                            } else {
-                                egui::Visuals::dark()
-                            });
-                        }
-                        if let Some(dir) = &self.dir {
-                            if ui.button("Copy GLB path").clicked() {
-                                ctx.copy_text(dir.join("model.glb").display().to_string());
-                                self.status = "GLB path copied".into();
-                            }
-                            if ui.button("Copy scene path").clicked() {
-                                ctx.copy_text(dir.join("scene.bscene.json").display().to_string());
-                                self.status = "Scene path copied".into();
-                            }
-                        }
-                        if !self.history.is_empty()
-                            && self.task.is_none()
-                            && ui.button("Previous").clicked()
-                        {
-                            let dir = self.history.pop().unwrap();
-                            if let Err(e) = self.open(&dir, &ctx) {
-                                self.status = e.to_string()
-                            }
-                        }
-                    });
-                });
-            });
-        let w = (ui.available_width() * 0.28).clamp(255., 328.);
-        egui::Panel::right("tools")
-            .exact_size(w)
-            .resizable(false)
-            .frame(Frame::NONE.fill(sheet).inner_margin(18))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.set_min_width((ui.available_width() - 6.).max(120.));
-                    ui.add_enabled_ui(self.task.is_none(), |ui| self.pane(ui));
-                    if self.task.is_some() {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Working");
-                            if ui.button("Cancel").clicked() {
-                                self.task = None;
-                                self.status = "Cancelled".into();
-                            }
-                        });
-                    } else if !self.status.is_empty() {
-                        ui.separator();
-                        ui.label(&self.status);
-                    }
-                });
-            });
-        egui::CentralPanel::default()
-            .frame(Frame::NONE.fill(canvas).inner_margin(16))
-            .show(ui, |ui| {
-                let title = self.rev.as_ref().map_or("Workspace", |r| r.label.as_str());
-                ui.label(
-                    Text::new(title.chars().take(70).collect::<String>())
-                        .strong()
-                        .size(17.),
-                );
-                ui.add_space(8.);
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_enabled_ui(self.rev.is_some() && self.task.is_none(), |ui| {
-                        for (id, name) in [
-                            ("three_quarter", "Studio"),
-                            ("front", "Front"),
-                            ("left", "Side"),
-                            ("back", "Back"),
-                            ("top", "Top"),
-                        ] {
-                            if ui.selectable_label(self.view == id, name).clicked() {
-                                self.view = id.to_owned();
-                                self.start(Action::View)
-                            }
-                        }
-                    });
-                });
-                let size = vec2(
-                    ui.available_width(),
-                    (ui.available_height() - 36.).max(120.),
-                );
-                let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
-                let paint = ui.painter_at(rect);
-                for x in 0..(rect.width() / 28.) as usize {
-                    for y in 0..(rect.height() / 28.) as usize {
-                        paint.circle_filled(
-                            rect.left_top() + vec2(12. + x as f32 * 28., 12. + y as f32 * 28.),
-                            0.8,
-                            if light {
-                                C::from_gray(204)
-                            } else {
-                                C::from_gray(52)
-                            },
-                        );
-                    }
-                }
-                if resp.hovered() {
-                    self.zoom = (self.zoom
-                        * ctx.input(|i| (i.smooth_scroll_delta.y * 0.002).exp()))
-                    .clamp(0.5, 3.);
-                }
-                if let Some(tex) = &self.preview {
-                    let area = egui::Rect::from_center_size(
-                        rect.center(),
-                        egui::Vec2::splat(size.min_elem() * self.zoom),
-                    );
-                    paint.image(
-                        tex.id(),
-                        area,
-                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                        C::WHITE,
-                    );
-                } else {
-                    paint.text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        if self.task.is_some() {
-                            "Building preview…"
-                        } else {
-                            "Generate or drop a model here"
-                        },
-                        egui::FontId::proportional(18.),
-                        ui.visuals().text_color(),
-                    );
-                }
-                ui.horizontal(|ui| {
-                    if let Some(rev) = &self.rev {
-                        ui.small(format!(
-                            "{} parts   /   {} triangles",
-                            rev.parts.len(),
-                            rev.triangles
-                        ));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Fit").clicked() {
-                            self.zoom = 1.
-                        }
-                        ui.add(egui::Slider::new(&mut self.zoom, 0.5..=3.).show_value(false));
-                    });
-                });
-            });
+        self.shell(ui, sheet, canvas);
     }
 }

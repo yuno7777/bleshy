@@ -10,6 +10,7 @@ pub mod generation;
 pub mod mcp;
 pub mod neural_worker;
 pub mod quality_engine;
+mod region;
 pub mod research;
 pub mod skills;
 pub mod workflow;
@@ -73,6 +74,26 @@ pub enum Command {
         path: PathBuf,
         source_model: String,
         target_triangles_per_mesh: usize,
+    },
+    FinishPart {
+        object_id: ObjectId,
+        color: String,
+        metallic: f32,
+        roughness: f32,
+        opacity: f32,
+        emission: f32,
+        albedo: Option<PathBuf>,
+        normal: Option<PathBuf>,
+    },
+    EditRegion {
+        object_id: ObjectId,
+        action: String,
+        #[serde(default)]
+        face: usize,
+        #[serde(default)]
+        amount: f32,
+        #[serde(default)]
+        vertices: Vec<u32>,
     },
     GenerateAsset {
         #[serde(flatten)]
@@ -707,6 +728,39 @@ impl CommandEngine {
         &mut self,
         cmd: Command,
     ) -> BleshyResult<(String, Value, Vec<String>, Option<usize>)> {
+        match &cmd {
+            Command::TransformObject { object_id, .. }
+            | Command::SetParent { object_id, .. }
+            | Command::SetInstances { object_id, .. }
+            | Command::DeleteObject { object_id, .. }
+            | Command::AddModifier { object_id, .. }
+            | Command::ApplyModifiers { object_id, .. }
+            | Command::Subdivide { object_id, .. }
+            | Command::Smooth { object_id, .. }
+            | Command::Decimate { object_id, .. }
+            | Command::GenerateUvs { object_id, .. }
+            | Command::PackUvs { object_id, .. }
+            | Command::RepairMesh { object_id, .. }
+            | Command::AssignMaterial { object_id, .. }
+            | Command::DefineAndAssignMaterial { object_id, .. }
+            | Command::SculptMesh { object_id, .. }
+            | Command::DeformLattice { object_id, .. }
+            | Command::AdaptiveSubdivide { object_id, .. }
+            | Command::RetopologizeQuad { object_id, .. }
+            | Command::UnwrapLscm { object_id, .. }
+                if self
+                    .scene
+                    .objects
+                    .get(object_id)
+                    .is_some_and(|o| o.metadata.contains_key("locked")) =>
+            {
+                return Err(BleshyError::invalid_param(
+                    "object_id",
+                    "Unlock this region before editing",
+                ));
+            }
+            _ => {}
+        }
         match cmd {
             Command::CreateScene { name } => {
                 self.history.record_snapshot("create_scene", &self.scene);
@@ -752,6 +806,86 @@ impl CommandEngine {
                     vec![],
                     Some(report.refined_triangles),
                 ))
+            }
+            Command::FinishPart {
+                object_id,
+                color,
+                metallic,
+                roughness,
+                opacity,
+                emission,
+                albedo,
+                normal,
+            } => {
+                use bleshy_core::TextureRole;
+                if self
+                    .scene
+                    .objects
+                    .get(&object_id)
+                    .is_none_or(|o| o.metadata.contains_key("locked") || o.mesh.is_none())
+                    || [metallic, roughness, opacity]
+                        .iter()
+                        .any(|v| !(0.0..=1.).contains(v))
+                    || !(0.0..=20.).contains(&emission)
+                {
+                    return Err(BleshyError::invalid_param(
+                        "finish",
+                        "Check unlocked mesh and material channels",
+                    ));
+                }
+                let mut next = self.scene.clone();
+                let mut m = MaterialDefinition::new("Studio finish");
+                m.base_color = LinearColor::from_hex(&color)?;
+                m.metallic = metallic;
+                m.roughness = roughness.max(0.02);
+                m.opacity = opacity;
+                if opacity < 1. {
+                    m.alpha_mode = bleshy_material::AlphaMode::Blend;
+                }
+                m.emissive = m.base_color;
+                m.emissive_strength = emission;
+                for (path, role, slot) in [
+                    (albedo, TextureRole::BaseColor, &mut m.textures.base_color),
+                    (normal, TextureRole::Normal, &mut m.textures.normal),
+                ] {
+                    if let Some(path) = path {
+                        bleshy_io::validate_safe_path(&path)?;
+                        let tex = bleshy_texture::Texture::load_file(&path, role, &self.budgets)?;
+                        *slot = Some(next.add_texture_checked(tex, &self.budgets)?);
+                    }
+                }
+                let mid = next.materials.insert_definition(m);
+                next.assign_material(object_id, 0, mid)?;
+                self.history
+                    .record_snapshot("finish_part".to_owned(), &self.scene);
+                self.scene = next;
+                Ok((
+                    "Applied finish".into(),
+                    json!({"material_id":mid}),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::EditRegion {
+                object_id,
+                action,
+                face,
+                amount,
+                vertices,
+            } => {
+                let mut next = self.scene.clone();
+                let data = region::edit(
+                    &mut next,
+                    object_id,
+                    &action,
+                    face,
+                    amount,
+                    &vertices,
+                    &self.budgets,
+                )?;
+                self.history.record_snapshot(action.clone(), &self.scene);
+                self.scene = next;
+                Ok((action, data, vec![], None))
             }
             Command::GenerateAsset { request } => {
                 let mut next = self.scene.clone();

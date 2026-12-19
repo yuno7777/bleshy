@@ -1,0 +1,66 @@
+﻿# Bleshy Studio · Milestone VII preview
+
+Open **bleshy-desktop.exe**. The graphical application owns its hidden workers. No browser, local server or manually started service is involved. Core generation works offline. The project remains Apache-2.0. Model weights and downloaded human assets are excluded from the portable build.
+
+## Getting started
+
+1. Select Create and describe one subject. Try “mint camera”, “copper desk lamp”, “oak bookshelf”, “fox” or “silver anime explorer with twin buns and glasses”. The triangle cap is a hard ceiling. Style words are character cues. Unsupported details may be ignored.
+2. Add PNG or JPEG references under References. Select a filename to make it active and enable the reference palette to sample a color. Drop a scene or model to open it. Saving a copy uses Ctrl+S. Opening uses Ctrl+O.
+3. Drag to orbit, Shift-drag or right-drag to pan and scroll to zoom. Click a part or choose it in the object list. The viewport uses a cached CPU raster with an object and face ID buffer. Native window presentation uses eframe, winit and wgpu. The Render workspace invokes the existing engine for final passes.
+4. Drag a colored handle after selecting Move, Rotate or Scale. Snapping uses 0.05 translation or scale increments and 15-degree rotation. The scale operates on local scale components. Translation and rotation use parent axes or object axes. Nonidentity ancestors are not compensated for world-space manipulation.
+5. Choose Model, choose a component mode, then click the component. Move the selection along an axis, inset or extrude one face, or merge one edge. Apply the modifier stack before component editing. Edit operations are committed on worker completion. Ctrl+Z and Ctrl+Shift+Z travel through saved revisions.
+6. Choose Materials to apply a finish to the selected mesh. The live viewport shows the base tint. Inspect maps and lighting in Render. Export GLB saves a copy of the latest completed revision.
+7. For a local proposal, select one mesh, type “brushed brass”, “thicker”, “bevel” or “rebuild supports”, then use Review change and Preview. Accept publishes the rendered revision. Reject keeps the source. Bevel applies to the complete selected object. Use support repair only on an upright single mesh that should stand on four corner supports.
+
+## Capability matrix
+
+| Area | Available | Limits |
+|---|---|---|
+| Scene | Open, drag and drop, new, autosaved revisions, recent thumbnails, save a copy, export, undo and redo | History spans local sessions. Ready markers exclude incomplete jobs. No project database or revision pruning |
+| Viewport | Perspective and orthographic, preset views, frame, orbit, pan, zoom, picking, hover and selection contours, orientation axes, display grid, gizmos, lighting, timing | Screen-aligned grid, approximate wire display and fan triangulation. Large concave polygons may display differently in final renders. Camera changes redraw a bounded image. No GPU geometry cache |
+| Outliner | Search, visibility, isolate, reveal, selection, context menu, duplicate, lock, parent and detach | Flat mesh list. Visibility is viewport-only. Duplication shares geometry until mesh changes. No nested collections or drag reparenting |
+| Mesh | Single vertex, edge, face and object selection, positive component offsets, face extrusion and inset, edge merge, normals, subdivision, mirror, array, bevel stack and pairwise booleans | No box or multi-selection, vertex snap, dissolve, loop cuts, per-edge bevel, modifier reordering, constraint or rig inspector |
+| Materials | Base, metal, roughness, emission, opacity, albedo and normal image slots, presets, rendered preview | Slot zero replacement. UVs required. No shader graph |
+| AI | Local parsing and scoped edits with approval, optional provider chat, image palette and optional local similarity or depth | No URL ingestion, streaming chat, general agent tool loop or automatic anatomy repair. Locks protect direct mesh and object commands, not every indirect change through parents, materials, scene replacements or scripts |
+| Models | Scan, select trusted interpreter, run pinned DINOv2 or Depth Anything on CPU, import existing TripoSR GLB | No bundled packs, unrestricted model loading, automatic remote requests, GPU qualification or in-app TripoSR inference |
+| Library | Recent saved revisions, search, thumbnail cache and import | No licensing database, category management or automatic clearance |
+| Distribution | Windows desktop, CLI and stdio MCP | Unsigned preview. Linux and macOS unverified. Window presentation requires a compatible hardware or software adapter |
+
+## Generative intelligence
+
+The native builder adds optics, lighting, casework and quadruped families. Parts are editable. Structural details are assembled explicitly, including a nested lens barrel, articulated lamp arms, shelving and fittings. Character prompts now control hair length and color, twin buns, and spectacle rims, temples and bridge. The bounded joint-ratio presets remain based on the [local human survey](../milestone6/README.md). Existing facial topology remains a limitation. These are procedural designs with constrained vocabulary.
+
+| Route | How to use |
+|---|---|
+| Native | Create or send generate_asset through bleshy_exec |
+| Asset-informed | Choose Character with bust for the compatible portrait adapter. For arbitrary named parts use portrait_path and head_fit through MCP |
+| Pretrained | Run the [offline probe](../milestone6/tripo_probe.py) separately and select Import TripoSR draft for the GLB |
+| Hybrid | Run [reference_trial.py](../milestone6/reference_trial.py) with --engine pointing to bleshy.exe for DINOv2 candidate ranking and localized material replacement |
+
+### Structural qualification
+
+The retained TripoSR reconstruction is a single watertight component. Watertightness did not ensure complete supports. The lower surface is uneven, so the tool bins local Y coordinates, identifies a dense elevated section and probes four inset footprint zones. A missing low contact with nearby upper geometry produces an independently editable support. The method never checks a particular filename, object name or prompt ID. It assumes a Y-up local frame and a rectangular support layout. It cannot infer correct design intent from a silhouette alone. Added posts are plain and may overlap or miss uneven surfaces. Do not apply repeatedly to the same source mesh. This is a structural hypothesis, not recovered hidden detail.
+
+![Native samples and support comparison](gallery.png)
+
+The [trial](trial.py) uses frozen engine copies, neutral studio lighting, three views and a common 100,000-triangle ceiling. The before comparison uses the Milestone VI candidate. A common ceiling does not equalize exact triangle counts. The gallery is a developer smoke test with known prompts. The chair example uses the earlier real inference output. No new TripoSR inference or model quality score is implied. The separate [Milestone VI lab report](../milestone6/README.md) describes pinned models and measured resource use.
+
+## Interface system
+
+The 52-point rail uses 36-point vector targets with text tooltips. The workspace pairs a flexible center with a resizable inspector and an object list that yields space on smaller windows. Colors use graphite #17191C, inspector #222428, rail #12151B and mint #84D3B9. The light palette uses a cool white inspector, light gray canvas and dark type. The common button spacing is 7 by 4 points and the form rhythm is 6 to 7 points. Panel headings use 16-point emphasis. Error feedback appears on submission. Theme choice persists. High DPI follows egui logical units.
+
+## Commands and verification
+
+Run bleshy.exe mcp or bleshy-desktop.exe --mcp. Send these examples individually through bleshy_exec with an ID from the active scene.
+
+```json
+{"op":"generate_asset","intent":"mint camera","max_triangles":100000}
+{"op":"edit_region","object_id":"<id>","action":"extrude","face":0,"amount":0.02}
+{"op":"edit_region","object_id":"<id>","action":"supports"}
+{"op":"finish_part","object_id":"<id>","color":"#CD994E","metallic":0.9,"roughness":0.35,"opacity":1,"emission":0}
+```
+
+Other edit_region actions include move_x, move_y, move_z, merge, inset, duplicate, normals, lock and unlock. Supply vertices as an array of editable vertex indices. The finish command accepts optional albedo and normal paths. Use the same engine commands for booleans, modifiers and transforms. The desktop publishes successful worker results using revision directories. MCP clients own independent in-memory sessions.
+
+Build with Cargo and Rust 1.95 or newer. Run cargo test -p bleshy-commands -p bleshy-desktop. For optional inference setup see the [worker guide](../desktop.md). For UI verification use windows_qa.py with an executable path after trial.py has produced fixtures. Test data and model weights stay outside Git.
+

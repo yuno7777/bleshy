@@ -71,3 +71,31 @@ fn cpu_revisions_are_editable_and_failed_jobs_preserve_source() {
     assert!(result["Failed"].is_string());
     assert_eq!(data, fs::read(src.join("scene.bscene.json")).unwrap());
 }
+
+#[test]
+fn reviewed_revision_is_separate_until_published() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path();
+    let r = worker(
+        src,
+        json!({"Command":{"op":"generate_asset","intent":"mint camera"}}),
+        None,
+    );
+    let id = r["Scene"]["parts"][0]["id"].clone();
+    assert!(id.is_string());
+    let original = fs::read(src.join("scene.bscene.json")).unwrap();
+    let proposal = tempfile::tempdir().unwrap();
+    let reply = worker(
+        proposal.path(),
+        json!({"Command":{"op":"finish_part","object_id":id,"color":"#EAAB71","roughness":0.5,"metallic":0.7,"emission":0.1,"opacity":1.0}}),
+        Some(src),
+    );
+    assert!(reply["Scene"].is_object(), "{reply}");
+    assert!(proposal.path().join("render.png").is_file());
+    assert!(!proposal.path().join("ready").exists());
+    assert_eq!(original, fs::read(src.join("scene.bscene.json")).unwrap());
+    assert_ne!(
+        original,
+        fs::read(proposal.path().join("scene.bscene.json")).unwrap()
+    );
+}

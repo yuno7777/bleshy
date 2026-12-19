@@ -1,0 +1,159 @@
+{
+  "hashes": [
+    "fd77b2747a8a848d489045d044a258792fa9388a6bb946bdd8011f204dfc4860",
+    "423a23cdbd279031ca02c5d1d3f6c88065baf4ff68f95fea313655fc7581cced"
+  ],
+  "rows": [
+    [
+      "silver long hair winter explorer",
+      0,
+      37.46,
+      {
+        "family": "humanoid",
+        "mode": "native",
+        "part_count": 45,
+        "root_id": "obj_25909ca1-c63b-469c-866f-f10c6c9e3541",
+        "total_triangles": 25336
+      }
+    ],
+    [
+      "silver long hair winter explorer",
+      1,
+      42.36,
+      {
+        "family": "humanoid",
+        "mode": "native",
+        "part_count": 45,
+        "root_id": "obj_2ca9fbd9-ed65-4676-b070-6af39cd77c49",
+        "total_triangles": 25336
+      }
+    ],
+    [
+      "autumn orchard",
+      0,
+      103.74,
+      {
+        "family": "landscape",
+        "mode": "native",
+        "part_count": 149,
+        "root_id": "obj_0e443dbe-eed5-4d95-88dc-8e275a5b77cb",
+        "total_triangles": 72704
+      }
+    ],
+    [
+      "autumn orchard",
+      1,
+      68.67,
+      {
+        "family": "landscape",
+        "mode": "native",
+        "part_count": 149,
+        "root_id": "obj_b7917515-8853-4410-b28d-b4cdd80b562d",
+        "total_triangles": 72704
+      }
+    ],
+    [
+      "mint camera",
+      0,
+      "{'code': 'INVALID_PARAMETER', 'field': 'intent', 'message': 'unknown subject. Try a person, bird, vehicle, gate, tree, chair, arm or speaker'}"
+    ],
+    [
+      "mint camera",
+      1,
+      26.47,
+      {
+        "family": "optics",
+        "mode": "native",
+        "part_count": 24,
+        "root_id": "obj_76f40cdb-f6f6-46d8-b8cf-4c8ef9d316b1",
+        "total_triangles": 7640
+      }
+    ],
+    [
+      "fox",
+      0,
+      "{'code': 'INVALID_PARAMETER', 'field': 'intent', 'message': 'unknown subject. Try a person, bird, vehicle, gate, tree, chair, arm or speaker'}"
+    ],
+    [
+      "fox",
+      1,
+      35.35,
+      {
+        "family": "quadruped",
+        "mode": "native",
+        "part_count": 18,
+        "root_id": "obj_24055251-155b-4389-8932-d921b3fdd931",
+        "total_triangles": 10112
+      }
+    ],
+    [
+      "copper desk lamp",
+      0,
+      "{'code': 'INVALID_PARAMETER', 'field': 'intent', 'message': 'unknown subject. Try a person, bird, vehicle, gate, tree, chair, arm or speaker'}"
+    ],
+    [
+      "copper desk lamp",
+      1,
+      13.86,
+      {
+        "family": "lighting",
+        "mode": "native",
+        "part_count": 15,
+        "root_id": "obj_149becd1-0dca-4726-9c45-2b88f2ec020a",
+        "total_triangles": 1680
+      }
+    ],
+    [
+      "oak bookshelf",
+      0,
+      "{'code': 'INVALID_PARAMETER', 'field': 'intent', 'message': 'unknown subject. Try a person, bird, vehicle, gate, tree, chair, arm or speaker'}"
+    ],
+    [
+      "oak bookshelf",
+      1,
+      22.65,
+      {
+        "family": "casework",
+        "mode": "native",
+        "part_count": 31,
+        "root_id": "obj_44c47a87-7b21-4640-8a02-85dbd87823ac",
+        "total_triangles": 7564
+      }
+    ],
+    [
+      "red lighthouse",
+      0,
+      "{'code': 'INVALID_PARAMETER', 'field': 'intent', 'message': 'unknown subject. Try a person, bird, vehicle, gate, tree, chair, arm or speaker'}"
+    ],
+    [
+      "red lighthouse",
+      1,
+      18.95,
+      {
+        "family": "lighting",
+        "mode": "native",
+        "part_count": 28,
+        "root_id": "obj_4f5c686e-d440-4321-8432-b87397be9800",
+        "total_triangles": 3532
+      }
+    ],
+    [
+      "supports",
+      0,
+      535.74,
+      {}
+    ],
+    [
+      "supports",
+      1,
+      444.49,
+      {
+        "inferred": [
+          "obj_e3bc105e-9008-48de-b3e8-15d7b663cb83",
+          "obj_ec6a9b09-1c8b-4771-9575-9c9629d683da"
+        ],
+        "prior": "four corner contacts"
+      }
+    ]
+  ]
+}

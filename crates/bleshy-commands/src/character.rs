@@ -462,6 +462,8 @@ pub struct CharacterSpec {
     pub head_fit: Option<Box<HeadFit>>,
     pub stylization: f32,
     pub hair_length: f32,
+    pub twin_buns: bool,
+    pub glasses: bool,
     pub hair: String,
     pub coat: String,
     pub skin: String,
@@ -476,6 +478,8 @@ impl Default for CharacterSpec {
             head_fit: None,
             stylization: 0.7,
             hair_length: 0.23,
+            twin_buns: false,
+            glasses: false,
             hair: "#57313D".into(),
             coat: "#23546C".into(),
             skin: "#ECBA9B".into(),
@@ -676,6 +680,93 @@ pub(crate) fn build(
             }
             bleshy_geometry::sculpt::recompute_normals(&mut p.mesh);
             parts.push((p.name, p.mesh, mat));
+        }
+        let frame = palette.frame;
+        for side in [-1., 1.] {
+            let point = |x, y, z| Vec3::new(side * x * h, chin + y * h, z * h);
+            if spec.twin_buns {
+                for (label, y, r, mat) in [
+                    ("hair_tie", 0.86, 0.175, palette.gold),
+                    ("coiled_bun", 0.97, 0.205, hair),
+                ] {
+                    let mesh = build_outward_ellipsoid(
+                        point(0.42, y, -0.12),
+                        Vec3::new(r, r * 0.91, r) * h,
+                        24,
+                        14,
+                        label,
+                        [1.; 4],
+                    );
+                    parts.push((label.into(), mesh, mat));
+                }
+            }
+            if spec.glasses {
+                let x = 0.14 + 0.03 * spec.stylization;
+                let points = (0..32)
+                    .map(|i| {
+                        let a = TAU * i as f32 / 32.;
+                        point(
+                            x + 0.14 * a.cos(),
+                            0.51 + 0.117 * a.sin(),
+                            0.525 - 0.036 * a.cos(),
+                        )
+                    })
+                    .collect();
+                let mesh = tube_along_curve(
+                    &Curve3D::Polyline {
+                        points,
+                        closed: true,
+                    },
+                    0.003,
+                    8,
+                    0.001,
+                    true,
+                    b,
+                )?;
+                parts.push(("eyewire".into(), mesh, frame));
+                let points = vec![
+                    point(x + 0.14, 0.51, 0.489),
+                    point(0.406, 0.53, 0.29),
+                    point(0.435, 0.51, 0.),
+                ];
+                parts.push((
+                    "temple".into(),
+                    tube_along_curve(
+                        &Curve3D::Polyline {
+                            points,
+                            closed: false,
+                        },
+                        0.003,
+                        8,
+                        0.001,
+                        true,
+                        b,
+                    )?,
+                    frame,
+                ));
+            }
+        }
+        if spec.glasses {
+            let points = vec![
+                Vec3::new(-0.033 * h, chin + 0.51 * h, 0.56 * h),
+                Vec3::new(0., chin + 0.53 * h, 0.57 * h),
+                Vec3::new(0.033 * h, chin + 0.51 * h, 0.56 * h),
+            ];
+            parts.push((
+                "bridge".into(),
+                tube_along_curve(
+                    &Curve3D::Polyline {
+                        points,
+                        closed: false,
+                    },
+                    0.003,
+                    8,
+                    0.001,
+                    true,
+                    b,
+                )?,
+                frame,
+            ));
         }
         parts.push(("swept_hair".into(), swept_hair(chin, h, spec, b)?, hair));
     }

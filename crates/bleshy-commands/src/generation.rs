@@ -210,6 +210,9 @@ pub(crate) fn build(
         ..Transform::IDENTITY
     };
     let palette = [
+        ("mint", "#70C7AC"),
+        ("copper", "#BA6545"),
+        ("oak", "#AC7549"),
         ("green emerald sage", "#33785F"),
         ("teal turquoise", "#167D82"),
         ("red scarlet", RED),
@@ -233,6 +236,25 @@ pub(crate) fn build(
     {
         let mut spec = crate::character::CharacterSpec {
             transform: tf,
+            twin_buns: has("buns odango"),
+            glasses: has("glasses spectacles eyewear"),
+            hair: if has("blonde blond") {
+                "#CF9659"
+            } else if has("silver") {
+                "#BFC7D4"
+            } else if has("ginger") {
+                "#983E25"
+            } else {
+                "#322432"
+            }
+            .into(),
+            hair_length: if has("short cropped buns odango") {
+                0.11
+            } else if has("long") {
+                0.39
+            } else {
+                0.23
+            },
             coat: color.unwrap_or("#355C58").into(),
             portrait_path: q.portrait_path.clone(),
             head_fit: q.head_fit.clone(),
@@ -284,7 +306,23 @@ pub(crate) fn build(
         labels: BTreeMap::new(),
         mats: BTreeMap::new(),
     };
-    let family = if has("seating sofa couch bench chair stool armchair") {
+    let family = if has("lamp light lantern lighthouse beacon") {
+        g.luminaire(has("lighthouse beacon"), color.unwrap_or("#34777B"))?;
+        "lighting"
+    } else if has("camera rangefinder") {
+        g.camera(color.unwrap_or("#37434B"))?;
+        "optics"
+    } else if has("bookcase bookshelf shelf shelving desk table nightstand") {
+        g.casework(
+            has("bookcase bookshelf shelf shelving"),
+            has("round circular"),
+            color.unwrap_or(WOOD),
+        )?;
+        "casework"
+    } else if has("fox cat kitten wolf dog") {
+        g.pet(has("cat kitten"), color.unwrap_or("#CB5C2E"))?;
+        "quadruped"
+    } else if has("seating sofa couch bench chair stool armchair") {
         g.seating(
             if has("three 3") {
                 3
@@ -754,7 +792,7 @@ impl Builder<'_> {
                 let t = j as f32;
                 let angle = t * 2.33 + a;
                 let col = c.unwrap_or(if fall {
-                    [RED, "#EC9131", "#A2341D", GOLD][j]
+                    [RED, "#EC9131", "#A2341D", "#DAA444"][j]
                 } else {
                     ["#1F5546", "#296B52", "#488350", "#76A456"][j]
                 });
@@ -781,7 +819,7 @@ impl Builder<'_> {
                             "fruit",
                             [p[0] + 0.38 * u.sin(), p[1] - 0.19, p[2] + 0.38 * u.cos()],
                             [0.056, 0.064, 0.056],
-                            if fall { GOLD } else { RED },
+                            if fall { "#E7B349" } else { RED },
                         )?;
                     }
                 }
@@ -851,5 +889,169 @@ impl Builder<'_> {
             )?;
         }
         Ok(())
+    }
+}
+
+impl Builder<'_> {
+    fn camera(&mut self, c: &str) -> BleshyResult<()> {
+        self.panel("leather", [0., 0.49, 0.], [1.58, 0.78, 0.46], c)?;
+        for y in [0.08, 0.91] {
+            self.panel("alloy", [0., y, 0.], [1.6, 0.14, 0.48], PALE)?;
+        }
+        self.panel("grip", [-0.63, 0.5, 0.225], [0.28, 0.75, 0.14], INK)?;
+        for (r, z, t, col) in [
+            (0.38, 0.27, 0.09, GOLD),
+            (0.355, 0.4, 0.24, INK),
+            (0.31, 0.54, 0.08, "#48515E"),
+            (0.26, 0.59, 0.04, INK),
+            (0.2, 0.62, 0.02, "#14344D"),
+        ] {
+            self.disc("objective", [0.09, 0.49, z], r, t, col)?;
+        }
+        for z in [0.32, 0.35, 0.38, 0.46, 0.49, 0.57, 0.615] {
+            self.ring(
+                "focus",
+                [0.09, 0.49, z],
+                if z > 0.6 {
+                    0.22
+                } else if z > 0.5 {
+                    0.31
+                } else {
+                    0.356
+                },
+                0.009,
+                if z > 0.55 { GOLD } else { "#677381" },
+            )?;
+        }
+        self.oval(
+            "reflection",
+            [0.03, 0.57, 0.638],
+            [0.043, 0.026, 0.006],
+            PALE,
+        )?;
+        self.panel("finder", [0.55, 0.79, 0.25], [0.25, 0.15, 0.05], INK)?;
+        self.panel("glass", [0.55, 0.79, 0.28], [0.18, 0.09, 0.02], BLUE)?;
+        for x in [-0.56, 0.54] {
+            self.taper("dial", [x, 1.03, 0.], 0.135, 0.135, 0.11, INK)?;
+            self.taper("cap", [x, 1.09, 0.], 0.11, 0.11, 0.02, GOLD)?;
+        }
+        self.disc("timer", [-0.36, 0.73, 0.25], 0.045, 0.04, RED)
+    }
+    fn luminaire(&mut self, tower: bool, c: &str) -> BleshyResult<()> {
+        self.taper("plinth", [0., 0.065, 0.], 0.46, 0.4, 0.13, INK)?;
+        self.taper("reveal", [0., 0.14, 0.], 0.38, 0.38, 0.025, GOLD)?;
+        if tower {
+            for i in 0..5 {
+                let y = i as f32;
+                self.taper(
+                    "masonry",
+                    [0., 0.3 + y * 0.3, 0.],
+                    0.38 - y * 0.03,
+                    0.35 - y * 0.03,
+                    0.3,
+                    if i % 2 == 0 { PALE } else { c },
+                )?;
+                self.panel(
+                    "porthole",
+                    [0., 0.3 + y * 0.3, 0.36 - y * 0.03],
+                    [0.09, 0.15, 0.04],
+                    INK,
+                )?;
+            }
+            self.taper("gallery", [0., 1.69, 0.], 0.39, 0.39, 0.08, INK)?;
+            for i in 0..12 {
+                let a = i as f32 * TAU / 12.;
+                self.taper(
+                    "rail",
+                    [0.36 * a.sin(), 1.82, 0.36 * a.cos()],
+                    0.012,
+                    0.012,
+                    0.2,
+                    INK,
+                )?;
+            }
+            self.taper("lantern", [0., 1.92, 0.], 0.22, 0.22, 0.39, "#FFD996")?;
+            self.taper("roof", [0., 2.22, 0.], 0.34, 0.03, 0.24, c)?;
+            self.oval("finial", [0., 2.38, 0.], [0.055; 3], GOLD)
+        } else {
+            for x in [-0.055, 0.055] {
+                self.span("lower arm", [x, 0.15, 0.], [x - 0.44, 1., 0.], 0.032, c)?;
+                self.span(
+                    "upper arm",
+                    [x - 0.44, 1., 0.],
+                    [x + 0.36, 1.54, 0.],
+                    0.032,
+                    c,
+                )?;
+            }
+            for (x, y) in [(0., 0.22), (-0.44, 1.), (0.36, 1.54)] {
+                self.disc("hinge", [x, y, 0.], 0.1, 0.12, INK)?;
+                self.disc("pin", [x, y, 0.07], 0.052, 0.025, GOLD)?;
+            }
+            self.taper("shade", [0.36, 1.32, 0.], 0.39, 0.135, 0.39, c)?;
+            self.taper("hem", [0.36, 1.13, 0.], 0.4, 0.4, 0.036, GOLD)?;
+            self.oval("bulb", [0.36, 1.11, 0.], [0.14, 0.13, 0.14], PALE)
+        }
+    }
+    fn casework(&mut self, shelf: bool, round: bool, c: &str) -> BleshyResult<()> {
+        for x in [-0.69, 0.69] {
+            for z in [-0.32, 0.32] {
+                let x = if round { x * 0.72 } else { x };
+                self.span("leg", [x, 0., z], [x * 0.88, 0.82, z * 0.88], 0.055, c)?;
+                self.taper("foot", [x, 0.045, z], 0.061, 0.061, 0.09, GOLD)?;
+            }
+        }
+        if round {
+            return self.taper("top", [0., 0.84, 0.], 0.9, 0.9, 0.1, c);
+        }
+        self.panel("top", [0., 0.84, 0.], [1.6, 0.1, 0.91], c)?;
+        if shelf {
+            for x in [-0.75, 0.75] {
+                self.panel("upright", [x, 1.47, 0.], [0.09, 1.26, 0.86], c)?;
+            }
+            for y in [1.45, 2.07] {
+                self.panel("shelf", [0., y, 0.], [1.6, 0.08, 0.87], c)?;
+            }
+            for i in 0..8 {
+                let x = -0.62 + i as f32 * 0.115;
+                let h = 0.34 + 0.05 * (i % 4) as f32;
+                self.panel(
+                    "book",
+                    [x, 0.89 + h * 0.5, 0.12],
+                    [0.105, h, 0.44],
+                    [BLUE, RED, INK, PALE][i % 4],
+                )?;
+                self.panel("spine", [x, 0.98, 0.346], [0.098, 0.015, 0.01], GOLD)?;
+            }
+            self.oval("vase", [0.42, 1.71, 0.1], [0.17, 0.22, 0.17], BLUE)?;
+            self.taper("lip", [0.42, 1.94, 0.1], 0.07, 0.1, 0.13, BLUE)?;
+        }
+        Ok(())
+    }
+    fn pet(&mut self, cat: bool, c: &str) -> BleshyResult<()> {
+        self.oval("body", [0., 0.51, -0.1], [0.35, 0.48, 0.45], c)?;
+        self.oval("bib", [0., 0.48, 0.22], [0.22, 0.33, 0.13], PALE)?;
+        self.oval("head", [0., 1.04, 0.14], [0.47, 0.41, 0.4], c)?;
+        for s in [-1., 1.] {
+            self.taper("ear", [s * 0.3, 1.43, 0.105], 0.18, 0.01, 0.4, c)?;
+            self.oval(
+                "ear lining",
+                [s * 0.3, 1.425, 0.19],
+                [0.07, 0.115, 0.027],
+                "#C57662",
+            )?;
+            self.oval("eye", [s * 0.185, 1.09, 0.506], [0.054, 0.073, 0.032], INK)?;
+            self.oval("glint", [s * 0.185 - 0.015, 1.115, 0.535], [0.015; 3], PALE)?;
+            self.oval("cheek", [s * 0.1, 0.94, 0.5], [0.14, 0.112, 0.095], PALE)?;
+            self.oval("paw", [0.19 * s, 0.105, 0.18], [0.135, 0.12, 0.21], PALE)?;
+        }
+        self.oval("nose", [0., 0.99, 0.599], [0.061, 0.041, 0.038], INK)?;
+        self.oval(
+            "tail",
+            [0.42, 0.35, -0.33],
+            [if cat { 0.11 } else { 0.19 }, 0.35, 0.19],
+            c,
+        )?;
+        self.oval("tip", [0.44, 0.64, -0.33], [0.11, 0.15, 0.12], PALE)
     }
 }

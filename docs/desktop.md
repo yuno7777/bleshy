@@ -1,4 +1,6 @@
-# Bleshy Studio
+# Bleshy Studio ? Milestone VI archive
+
+For the current interface and controls see the [Milestone VII guide](milestone7/README.md).
 
 Build the desktop app with Rust 1.95 or newer. Run these commands from the workspace root.
 

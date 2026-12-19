@@ -25,6 +25,7 @@ pub fn limits() -> ResourceBudgets {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Action {
     Generate(String),
+    Command(Value),
     Workflow(String),
     Import(PathBuf),
     Edit { part: Part, hex: Option<String> },
@@ -125,6 +126,23 @@ fn run(dir: &Path, job: Request) -> Result<Reply> {
         )?;
     }
     match job.action {
+        Action::Command(value) => {
+            if let Some(id) = value["object_id"].as_str() {
+                let obj = e
+                    .scene
+                    .objects
+                    .values()
+                    .find(|o| json!(o.id) == id)
+                    .ok_or("Missing selection")?;
+                if obj.metadata.contains_key("locked") && value["action"] != "unlock" {
+                    return Err("Unlock this region before editing.".into());
+                }
+            }
+            if value["op"] == "generate_asset" {
+                label = value["intent"].as_str().unwrap_or("Study").to_owned();
+            }
+            exec(&mut e, value)?;
+        }
         Action::Chat(messages) => return Ok(Reply::Message(chat(messages)?)),
         Action::Generate(text) => {
             label = text;

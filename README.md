@@ -5,6 +5,12 @@
   No Blender, no Python, no C/C++ build dependencies, no cloud lock-in.
 </p>
 
+## Milestone VII ? Bleshy Studio
+
+Build the native Windows application with Rust 1.95 or newer using `cargo build --release -p bleshy-desktop`. Open `target/release/bleshy-desktop.exe`. For a standalone headless build use `cargo build --release -p bleshy-cli`. Optional local inference uses a separate Python environment. No model downloads are required to design or edit a scene.
+
+[Studio guide and capability matrix](docs/milestone7/README.md) ? [Generation trials](docs/milestone7/results.json) ? [Prior qualification](docs/milestone6/README.md)
+
 ## Milestone V preview
 
 The Windows release run passed mesh checks on 20 of 20 original scenes, up from 16 of 20 at 7f540e8. Reported degenerate triangles dropped from 700 to zero. Twenty additional assembly studies also passed. These checks exclude collisions and artistic quality.
