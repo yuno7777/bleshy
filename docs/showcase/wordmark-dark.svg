@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="168" height="40" viewBox="0 0 168 40" role="img" aria-label="Bleshy">
+<g transform="scale(.625)">
+<defs><linearGradient id="tile" x2=".85" y2="1"><stop stop-color="#292931"/><stop offset="1" stop-color="#0b0b0e"/></linearGradient><linearGradient id="edge" x2=".5" y2="1"><stop stop-color="#d1d1da"/><stop offset="1" stop-color="#83838f"/></linearGradient></defs>
+<rect x="1" y="1" width="62" height="62" rx="16" fill="url(#tile)" stroke="#45454f" stroke-width="1.3"/>
+<path fill="#fafafd" d="M13 20 31 10Q32 9.4 33 10L50 19 31 29Z"/>
+<path fill="url(#edge)" d="M13 23 29 31V54L15 46Q13 45 13 43Z"/>
+<path fill="#e5e5ee" fill-rule="evenodd" d="M32 31 51 21V29Q51 32 47 35Q52 34 52 39V41Q52 44 48 46L32 54ZM37 32V36L45 32V28ZM37 41V46L46 41.5V36.5Z"/>
+</g>
+<text x="50" y="29" font-family="Segoe UI, Arial, sans-serif" font-size="32" font-weight="600" fill="#f0f6fc">Bleshy</text>
+</svg>

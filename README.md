@@ -1,4 +1,4 @@
-# <img src="crates/bleshy-desktop/assets/bleshy.svg" width="40" alt=""> Bleshy
+# <picture><source media="(prefers-color-scheme: dark)" srcset="docs/showcase/wordmark-dark.svg"><img src="docs/showcase/wordmark-light.svg" alt="Bleshy" width="168" height="40"></picture>
 
 A Rust-native 3D generation and editing engine for people and AI agents. Describe an object or environment, edit its parts in Bleshy Studio, and export a GLB. Native generation runs locally without an account, a model download or a cloud service.
 
