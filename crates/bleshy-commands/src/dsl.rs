@@ -15,7 +15,9 @@
 
 use crate::{Command, CommandEngine, CommandResponse};
 use bleshy_core::{BleshyError, BleshyResult, ErrorCode, QualityPreset};
-use bleshy_geometry::{Modifier, PrimitiveSpec, RecipeSpec};
+use bleshy_geometry::{
+    ContactRelation, FlushAlignment, Modifier, PrimitiveSpec, RecipeSpec, SurfaceSide,
+};
 use bleshy_material::MaterialPresetKind;
 use bleshy_math::{Transform, Vec3};
 use bleshy_render::{RenderBackend, RenderPassKind};
@@ -85,6 +87,16 @@ pub enum DslOp {
         color_hex: Option<String>,
         metallic: Option<f32>,
         roughness: Option<f32>,
+    },
+    /// Attach a semantic surface-contact constraint (`rests_on` or `flush_to`) to `alias`.
+    AddContactBound {
+        alias: String,
+        target_alias: Option<String>,
+        ground_y: Option<f32>,
+        relation: ContactRelation,
+        side: Option<SurfaceSide>,
+        alignment: FlushAlignment,
+        offset: f32,
     },
 }
 
@@ -201,6 +213,14 @@ pub fn compile_dsl(source: &str) -> Result<CompiledDsl, DslDiagnostic> {
                     hint: "example: switch variant_a".into(),
                 })?;
                 ops.push(DslOp::Direct(Command::SwitchBranch { name }));
+            }
+            "solve_contacts" => {
+                let tol = head_tokens.get(1).and_then(|s| s.parse::<f32>().ok());
+                ops.push(DslOp::Direct(Command::SolveContactConstraints {
+                    tolerance: tol,
+                    max_iterations: None,
+                    fail_on_conflict: false,
+                }));
             }
             "render" => {
                 let path = head_tokens.get(1).ok_or_else(|| DslDiagnostic {
@@ -579,12 +599,76 @@ pub fn compile_dsl(source: &str) -> Result<CompiledDsl, DslDiagnostic> {
                         roughness,
                     });
                 }
+                "rests_on" => {
+                    let target_tok = toks.get(1).ok_or_else(|| DslDiagnostic {
+                        line: line_no,
+                        column: 1,
+                        message: "rests_on requires a target alias or 'ground'".into(),
+                        hint: "example: | rests_on desk  or  | rests_on ground 0.0".into(),
+                    })?;
+                    let (target_alias, ground_y, offset) =
+                        if target_tok.eq_ignore_ascii_case("ground") {
+                            let y = parse_f32(&toks, 2, 0.0, line_no)?;
+                            let off = parse_f32(&toks, 3, 0.0, line_no)?;
+                            (None, Some(y), off)
+                        } else if let Ok(y) = target_tok.parse::<f32>() {
+                            let off = parse_f32(&toks, 2, 0.0, line_no)?;
+                            (None, Some(y), off)
+                        } else {
+                            let off = parse_f32(&toks, 2, 0.0, line_no)?;
+                            (Some(target_tok.clone()), None, off)
+                        };
+                    ops.push(DslOp::AddContactBound {
+                        alias: alias.clone(),
+                        target_alias,
+                        ground_y,
+                        relation: ContactRelation::RestsOn,
+                        side: None,
+                        alignment: FlushAlignment::Against,
+                        offset,
+                    });
+                }
+                "flush_to" => {
+                    let target_tok = toks.get(1).ok_or_else(|| DslDiagnostic {
+                        line: line_no,
+                        column: 1,
+                        message: "flush_to requires a target alias and surface side".into(),
+                        hint: "example: | flush_to wall front [against|coplanar] [offset]".into(),
+                    })?;
+                    let side_tok = toks.get(2).ok_or_else(|| DslDiagnostic {
+                        line: line_no,
+                        column: 2,
+                        message: "flush_to requires a surface side (front/back/left/right/top/bottom or pos_x/neg_x/pos_y/neg_y/pos_z/neg_z)".into(),
+                        hint: "example: | flush_to wall front".into(),
+                    })?;
+                    let side = SurfaceSide::parse(side_tok).ok_or_else(|| DslDiagnostic {
+                        line: line_no,
+                        column: 3,
+                        message: format!("unknown surface side '{side_tok}'"),
+                        hint: "use front, back, left, right, top, bottom, pos_x, neg_x, pos_y, neg_y, pos_z, or neg_z".into(),
+                    })?;
+                    let (alignment, offset_idx) = match toks.get(3).map(String::as_str) {
+                        Some("coplanar") => (FlushAlignment::Coplanar, 4),
+                        Some("against") => (FlushAlignment::Against, 4),
+                        _ => (FlushAlignment::Against, 3),
+                    };
+                    let offset = parse_f32(&toks, offset_idx, 0.0, line_no)?;
+                    ops.push(DslOp::AddContactBound {
+                        alias: alias.clone(),
+                        target_alias: Some(target_tok.clone()),
+                        ground_y: None,
+                        relation: ContactRelation::FlushTo,
+                        side: Some(side),
+                        alignment,
+                        offset,
+                    });
+                }
                 _ => {
                     return Err(DslDiagnostic {
                         line: line_no,
                         column: 1,
                         message: format!("unknown pipe stage '{skw}'"),
-                        hint: "supported stages: move, scale, bevel, mirror, subdivide, smooth, decimate, uv, validate, material, color".into(),
+                        hint: "supported stages: move, scale, bevel, mirror, subdivide, smooth, decimate, uv, validate, material, color, rests_on, flush_to".into(),
                     });
                 }
             }
@@ -796,6 +880,50 @@ pub fn execute_dsl(
                     metallic,
                     roughness,
                 }));
+            }
+            DslOp::AddContactBound {
+                alias,
+                target_alias,
+                ground_y,
+                relation,
+                side,
+                alignment,
+                offset,
+            } => {
+                let oid = *bindings
+                    .get(&alias)
+                    .ok_or_else(|| BleshyError::not_found("dsl alias", &alias))?;
+                let target = match target_alias {
+                    Some(t) => Some(
+                        bindings
+                            .get(&t)
+                            .copied()
+                            .or_else(|| engine.scene.find_object_by_name(&t))
+                            .ok_or_else(|| BleshyError::not_found("dsl target alias", &t))?,
+                    ),
+                    None => None,
+                };
+                let resp = engine.execute(Command::AddContactConstraint {
+                    id: None,
+                    subject: oid,
+                    target,
+                    ground_y,
+                    relation,
+                    side,
+                    alignment,
+                    frame: None,
+                    offset,
+                    tolerance: None,
+                    resolve: true,
+                });
+                let failed = !resp.ok;
+                let err = resp.error.clone();
+                responses.push(resp);
+                if failed {
+                    return Err(err.unwrap_or_else(|| {
+                        BleshyError::new(ErrorCode::InternalError, "DSL contact constraint failed")
+                    }));
+                }
             }
         }
     }

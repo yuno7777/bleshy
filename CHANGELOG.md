@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add lightweight deterministic surface-contact constraints (`rests_on` and `flush_to`) with automatic contact preservation across resizing, transforms, mesh edits and `replace_component`, configurable tolerances, conflict detection, `.bscene.json` persistence, and shared Rust, DSL, CLI and MCP support.
+
 - Export static props for Godot from Studio's Game workspace, MCP or CLI batches. Choose a single collision box or per-part boxes, with a ground-level pivot and selection-only materials.
 
 - Studio's Create panel now offers six creative presets and workspaces for game assets, cinematic stills and seeded environments. CLI, MCP and JSON workflows share the same generation defaults. Studio preserves scene lights during edits and can render 16:9 PNGs.

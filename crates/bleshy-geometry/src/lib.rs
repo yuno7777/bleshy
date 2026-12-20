@@ -55,9 +55,12 @@ pub use sdf::{
 };
 pub use selectors::{SelectionResult, SemanticSelector, evaluate_selector};
 pub use semantic_compiler::{
-    AssetCategory, CompiledSemanticAsset, ConstraintDiagnostic, ConstructionKnowledgeEntry,
-    DetailQualityTier, SemanticAssetSpec, SemanticPartSpec, SpatialConstraint, StyleProfile,
-    compile_semantic_asset, construction_knowledge_library, solve_spatial_constraints,
+    AssetCategory, CompiledSemanticAsset, ConflictPolicy, ConstraintDiagnostic,
+    ConstructionKnowledgeEntry, ContactFrame, ContactRelation, ContactSolverConfig,
+    DetailQualityTier, FlushAlignment, SemanticAssetSpec, SemanticPartSpec, SpatialConstraint,
+    StyleProfile, SurfaceSide, compile_semantic_asset, construction_knowledge_library,
+    contact_displacement, solve_spatial_constraints, support_extents, validate_contact_offset,
+    validate_contact_tolerance,
 };
 pub use spatial_reasoning::{
     CraftsmanshipReport, CrossSectionSlice, OrientedBoundingBox, PartContactEdge,

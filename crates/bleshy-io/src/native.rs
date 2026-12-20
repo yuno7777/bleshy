@@ -92,6 +92,7 @@ pub fn load_native_scene_from_bytes(
         }
     }
     scene.validate_hierarchy(budgets)?;
+    bleshy_scene::validate_scene_contact_constraints(&scene)?;
     scene.update_world_transforms();
     Ok(scene)
 }

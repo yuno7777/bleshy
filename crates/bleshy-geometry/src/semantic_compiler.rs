@@ -12,9 +12,232 @@ use crate::organic::{
 use crate::primitives::{PrimitiveOptions, PrimitiveSpec, generate_primitive};
 use crate::recipes::{RecipePart, RecipeSpec, generate_recipe};
 use bleshy_core::{BleshyError, BleshyResult, ResourceBudgets};
-use bleshy_math::{Aabb, Quat, Transform, Vec3};
+use bleshy_math::{Aabb, Mat4, Quat, Transform, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Cardinal surface face used by semantic contact constraints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceSide {
+    #[serde(alias = "right", alias = "+x")]
+    PosX,
+    #[serde(alias = "left", alias = "-x")]
+    NegX,
+    #[serde(alias = "top", alias = "+y")]
+    PosY,
+    #[serde(alias = "bottom", alias = "-y")]
+    NegY,
+    #[serde(alias = "front", alias = "+z")]
+    PosZ,
+    #[serde(alias = "back", alias = "-z")]
+    NegZ,
+}
+
+impl SurfaceSide {
+    /// Outward unit normal in the reference frame.
+    #[must_use]
+    pub const fn normal(self) -> Vec3 {
+        match self {
+            Self::PosX => Vec3::X,
+            Self::NegX => Vec3::NEG_X,
+            Self::PosY => Vec3::Y,
+            Self::NegY => Vec3::NEG_Y,
+            Self::PosZ => Vec3::Z,
+            Self::NegZ => Vec3::NEG_Z,
+        }
+    }
+
+    /// Opposite surface side.
+    #[must_use]
+    pub const fn opposite(self) -> Self {
+        match self {
+            Self::PosX => Self::NegX,
+            Self::NegX => Self::PosX,
+            Self::PosY => Self::NegY,
+            Self::NegY => Self::PosY,
+            Self::PosZ => Self::NegZ,
+            Self::NegZ => Self::PosZ,
+        }
+    }
+
+    /// Parse a human/DSL surface side keyword (`pos_z`, `front`, `+z`, etc.).
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "pos_x" | "right" | "+x" => Some(Self::PosX),
+            "neg_x" | "left" | "-x" => Some(Self::NegX),
+            "pos_y" | "top" | "+y" => Some(Self::PosY),
+            "neg_y" | "bottom" | "-y" => Some(Self::NegY),
+            "pos_z" | "front" | "+z" => Some(Self::PosZ),
+            "neg_z" | "back" | "-z" => Some(Self::NegZ),
+            _ => None,
+        }
+    }
+}
+
+/// Alignment mode for `flush_to` surface-contact constraints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlushAlignment {
+    /// Subject's opposing face abuts target's face (adjacent without clipping).
+    #[default]
+    Against,
+    /// Subject's matching face aligns coplanar with target's face.
+    Coplanar,
+}
+
+/// Reference coordinate frame for evaluating surface normals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactFrame {
+    #[default]
+    World,
+    TargetLocal,
+}
+
+/// Semantic contact relation kind exposed through shared commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactRelation {
+    RestsOn,
+    FlushTo,
+}
+
+/// Policy controlling how the contact solver handles detected conflicts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictPolicy {
+    /// Solve valid non-conflicting components and roll back conflicting objects while reporting diagnostics.
+    #[default]
+    PreserveConflicting,
+    /// Reject the entire solve or triggering edit atomically if any conflict is detected.
+    Reject,
+}
+
+/// Configurable tolerance, iteration ceiling, auto-resolve toggle, and conflict policy
+/// shared by scene-graph contact constraint resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ContactSolverConfig {
+    #[serde(default = "default_contact_tolerance")]
+    pub tolerance: f32,
+    #[serde(default = "default_contact_max_iterations")]
+    pub max_iterations: usize,
+    #[serde(default = "d_true")]
+    pub auto_resolve: bool,
+    #[serde(default)]
+    pub conflict_policy: ConflictPolicy,
+}
+
+const fn default_contact_tolerance() -> f32 {
+    1e-3
+}
+
+const fn default_contact_max_iterations() -> usize {
+    32
+}
+
+impl Default for ContactSolverConfig {
+    fn default() -> Self {
+        Self {
+            tolerance: default_contact_tolerance(),
+            max_iterations: default_contact_max_iterations(),
+            auto_resolve: true,
+            conflict_policy: ConflictPolicy::PreserveConflicting,
+        }
+    }
+}
+
+impl ContactSolverConfig {
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn validate(&self) -> BleshyResult<()> {
+        validate_contact_tolerance(self.tolerance)?;
+        if !(1..=128).contains(&self.max_iterations) {
+            return Err(BleshyError::invalid_param(
+                "max_iterations",
+                "contact solver max_iterations must be in 1..=128",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Validate a surface-contact residual tolerance in meters (`1e-6..=1.0`).
+pub fn validate_contact_tolerance(tolerance: f32) -> BleshyResult<()> {
+    if !tolerance.is_finite() || !(1e-6..=1.0).contains(&tolerance) {
+        return Err(BleshyError::invalid_param(
+            "tolerance",
+            "contact tolerance must be finite and in 1e-6..=1.0 meters",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate a signed surface-contact offset in meters (`-100.0..=100.0`).
+pub fn validate_contact_offset(offset: f32) -> BleshyResult<()> {
+    if !offset.is_finite() || !(-100.0..=100.0).contains(&offset) {
+        return Err(BleshyError::invalid_param(
+            "offset",
+            "contact offset must be finite and in -100.0..=100.0 meters",
+        ));
+    }
+    Ok(())
+}
+
+/// Compute exact `(min_proj, max_proj)` of transformed vertex positions along `unit_axis`.
+/// Uses affine linearity `(M * v) · n = v · (M_3x3^T * n) + t · n` so rotated cylinders,
+/// spheres, and non-uniformly scaled meshes yield exact surface extents with one dot product per vertex.
+#[must_use]
+pub fn support_extents(
+    positions: &[Vec3],
+    world_matrix: Mat4,
+    unit_axis: Vec3,
+) -> Option<(f32, f32)> {
+    if positions.is_empty() || unit_axis.length_squared() < 1e-12 {
+        return None;
+    }
+    let local_axis = Vec3::new(
+        world_matrix.x_axis.truncate().dot(unit_axis),
+        world_matrix.y_axis.truncate().dot(unit_axis),
+        world_matrix.z_axis.truncate().dot(unit_axis),
+    );
+    let t_proj = world_matrix.w_axis.truncate().dot(unit_axis);
+    let mut min_p = f32::INFINITY;
+    let mut max_p = f32::NEG_INFINITY;
+    for &v in positions {
+        let p = v.dot(local_axis) + t_proj;
+        if p.is_finite() {
+            min_p = min_p.min(p);
+            max_p = max_p.max(p);
+        }
+    }
+    if min_p.is_finite() && max_p.is_finite() {
+        Some((min_p, max_p))
+    } else {
+        None
+    }
+}
+
+/// Compute signed displacement along a unit outward normal to satisfy a surface-contact relation.
+#[inline]
+#[must_use]
+pub fn contact_displacement(
+    target_max: f32,
+    subject_min: f32,
+    subject_max: f32,
+    alignment: FlushAlignment,
+    offset: f32,
+) -> f32 {
+    let desired = target_max + offset;
+    match alignment {
+        FlushAlignment::Against => desired - subject_min,
+        FlushAlignment::Coplanar => desired - subject_max,
+    }
+}
 
 /// High-level asset category guiding construction rules and defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +340,31 @@ pub enum SpatialConstraint {
         part: String,
         target_w_over_h: f32,
         tolerance: f32,
+    },
+    /// Maintain vertical resting contact of `part`'s bottom surface onto `support`'s top surface.
+    RestsOn {
+        part: String,
+        support: String,
+        #[serde(default)]
+        offset: f32,
+        #[serde(default)]
+        tolerance: Option<f32>,
+        #[serde(default = "d_true")]
+        hard: bool,
+    },
+    /// Maintain flush alignment of `part` against or coplanar with `target`'s specified `side`.
+    FlushTo {
+        part: String,
+        target: String,
+        side: SurfaceSide,
+        #[serde(default)]
+        alignment: FlushAlignment,
+        #[serde(default)]
+        offset: f32,
+        #[serde(default)]
+        tolerance: Option<f32>,
+        #[serde(default = "d_true")]
+        hard: bool,
     },
 }
 
@@ -696,6 +944,66 @@ pub fn solve_spatial_constraints(
                         }
                     }
                 }
+                SpatialConstraint::RestsOn {
+                    part,
+                    support,
+                    offset,
+                    tolerance,
+                    ..
+                } => {
+                    if let (Some(si), Some(ti)) = (find_idx(parts, part), find_idx(parts, support))
+                        && si != ti
+                    {
+                        let s_ext = part_support_extents(&parts[si], Vec3::Y);
+                        let t_ext = part_support_extents(&parts[ti], Vec3::Y);
+                        if let (Some((s_min, s_max)), Some((_, t_max))) = (s_ext, t_ext) {
+                            let disp = contact_displacement(
+                                t_max,
+                                s_min,
+                                s_max,
+                                FlushAlignment::Against,
+                                *offset,
+                            );
+                            let ctol = tolerance.unwrap_or(tol);
+                            if disp.abs() > ctol {
+                                max_res = max_res.max(disp.abs());
+                                parts[si].transform.translation.y += disp;
+                            }
+                        }
+                    }
+                }
+                SpatialConstraint::FlushTo {
+                    part,
+                    target,
+                    side,
+                    alignment,
+                    offset,
+                    tolerance,
+                    ..
+                } => {
+                    if let (Some(si), Some(ti)) = (find_idx(parts, part), find_idx(parts, target))
+                        && si != ti
+                    {
+                        let normal = (parts[ti].transform.rotation.normalize() * side.normal())
+                            .normalize_or_zero();
+                        let normal = if normal.length_squared() < 1e-6 {
+                            side.normal()
+                        } else {
+                            normal
+                        };
+                        let s_ext = part_support_extents(&parts[si], normal);
+                        let t_ext = part_support_extents(&parts[ti], normal);
+                        if let (Some((s_min, s_max)), Some((_, t_max))) = (s_ext, t_ext) {
+                            let disp =
+                                contact_displacement(t_max, s_min, s_max, *alignment, *offset);
+                            let ctol = tolerance.unwrap_or(tol);
+                            if disp.abs() > ctol {
+                                max_res = max_res.max(disp.abs());
+                                parts[si].transform.translation += normal * disp;
+                            }
+                        }
+                    }
+                }
             }
         }
         if max_res <= tol {
@@ -832,11 +1140,129 @@ pub fn solve_spatial_constraints(
                     (false, 1.0, format!("AspectRatio: missing '{part}'"), None)
                 }
             }
+            SpatialConstraint::RestsOn {
+                part,
+                support,
+                offset,
+                tolerance,
+                hard,
+            } => {
+                let ctol = tolerance.unwrap_or(tol);
+                if let (Some(si), Some(ti)) = (find_idx(parts, part), find_idx(parts, support)) {
+                    if si == ti {
+                        (
+                            *hard,
+                            1.0,
+                            format!("RestsOn('{part}'): self-referential support"),
+                            Some("choose a distinct supporting part".into()),
+                        )
+                    } else if let (Some((s_min, s_max)), Some((_, t_max))) = (
+                        part_support_extents(&parts[si], Vec3::Y),
+                        part_support_extents(&parts[ti], Vec3::Y),
+                    ) {
+                        let res = contact_displacement(
+                            t_max,
+                            s_min,
+                            s_max,
+                            FlushAlignment::Against,
+                            *offset,
+                        )
+                        .abs();
+                        (
+                            *hard,
+                            res,
+                            format!("RestsOn('{part}' -> '{support}'): residual={res:.4}m"),
+                            (res > ctol).then(|| {
+                                format!("check conflicting vertical constraints on '{part}'")
+                            }),
+                        )
+                    } else {
+                        (
+                            *hard,
+                            1.0,
+                            format!("RestsOn('{part}' -> '{support}'): empty geometry"),
+                            None,
+                        )
+                    }
+                } else {
+                    (
+                        *hard,
+                        1.0,
+                        format!("RestsOn: missing '{part}' or '{support}'"),
+                        Some("verify semantic part names".into()),
+                    )
+                }
+            }
+            SpatialConstraint::FlushTo {
+                part,
+                target,
+                side,
+                alignment,
+                offset,
+                tolerance,
+                hard,
+            } => {
+                let ctol = tolerance.unwrap_or(tol);
+                if let (Some(si), Some(ti)) = (find_idx(parts, part), find_idx(parts, target)) {
+                    if si == ti {
+                        (
+                            *hard,
+                            1.0,
+                            format!("FlushTo('{part}'): self-referential target"),
+                            Some("choose a distinct target part".into()),
+                        )
+                    } else {
+                        let normal = (parts[ti].transform.rotation.normalize() * side.normal())
+                            .normalize_or_zero();
+                        let normal = if normal.length_squared() < 1e-6 {
+                            side.normal()
+                        } else {
+                            normal
+                        };
+                        if let (Some((s_min, s_max)), Some((_, t_max))) = (
+                            part_support_extents(&parts[si], normal),
+                            part_support_extents(&parts[ti], normal),
+                        ) {
+                            let res =
+                                contact_displacement(t_max, s_min, s_max, *alignment, *offset)
+                                    .abs();
+                            (
+                                *hard,
+                                res,
+                                format!(
+                                    "FlushTo('{part}' -> '{target}' {side:?}): residual={res:.4}m"
+                                ),
+                                (res > ctol)
+                                    .then(|| format!("check conflicting constraints on '{part}'")),
+                            )
+                        } else {
+                            (
+                                *hard,
+                                1.0,
+                                format!("FlushTo('{part}' -> '{target}'): empty geometry"),
+                                None,
+                            )
+                        }
+                    }
+                } else {
+                    (
+                        *hard,
+                        1.0,
+                        format!("FlushTo: missing '{part}' or '{target}'"),
+                        Some("verify semantic part names".into()),
+                    )
+                }
+            }
+        };
+        let eff_tol = match c {
+            SpatialConstraint::RestsOn { tolerance, .. }
+            | SpatialConstraint::FlushTo { tolerance, .. } => tolerance.unwrap_or(tol),
+            _ => tol,
         };
         diagnostics.push(ConstraintDiagnostic {
             constraint_index: idx,
             hard,
-            satisfied: residual <= tol,
+            satisfied: residual <= eff_tol,
             residual,
             message: msg,
             suggested_fix: fix,
@@ -845,6 +1271,30 @@ pub fn solve_spatial_constraints(
 
     let converged = diagnostics.iter().filter(|d| d.hard).all(|d| d.satisfied);
     (iters, converged, max_res, diagnostics)
+}
+
+fn part_support_extents(part: &RecipePart, unit_axis: Vec3) -> Option<(f32, f32)> {
+    let m = part.transform.to_matrix();
+    let local_axis = Vec3::new(
+        m.x_axis.truncate().dot(unit_axis),
+        m.y_axis.truncate().dot(unit_axis),
+        m.z_axis.truncate().dot(unit_axis),
+    );
+    let t_proj = m.w_axis.truncate().dot(unit_axis);
+    let mut min_p = f32::INFINITY;
+    let mut max_p = f32::NEG_INFINITY;
+    for v in &part.mesh.vertices {
+        let p = v.position.dot(local_axis) + t_proj;
+        if p.is_finite() {
+            min_p = min_p.min(p);
+            max_p = max_p.max(p);
+        }
+    }
+    if min_p.is_finite() && max_p.is_finite() {
+        Some((min_p, max_p))
+    } else {
+        None
+    }
 }
 
 /// Helper to create a clean transform with rotation.

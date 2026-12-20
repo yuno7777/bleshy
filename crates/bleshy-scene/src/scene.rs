@@ -2,12 +2,16 @@
 //! propagation, hierarchy cycle & depth validation, and instanced object support.
 
 use crate::camera::Camera;
+use crate::constraints::{
+    ContactSolveReport, ContactTarget, MAX_SCENE_CONTACT_CONSTRAINTS, SurfaceContactConstraint,
+    evaluate_scene_contact_constraints, solve_scene_contact_constraints,
+};
 use crate::light::{EnvironmentLight, Light, LightingPreset, build_lighting_preset};
 use bleshy_core::{
     BleshyError, BleshyResult, ErrorCode, FORMAT_VERSION, MaterialId, MeshId, ObjectId,
     ResourceBudgets, RevisionId, SceneId, TextureId,
 };
-use bleshy_geometry::ModifierStack;
+use bleshy_geometry::{ContactSolverConfig, ModifierStack};
 use bleshy_material::MaterialLibrary;
 use bleshy_math::{Aabb, Mat4, Transform};
 use bleshy_mesh::{EditableMesh, RenderMesh};
@@ -114,6 +118,10 @@ pub struct Scene {
     pub skins: BTreeMap<ObjectId, (usize, crate::rig::SkinBinding)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub animations: Vec<crate::rig::AnimationClip>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contact_constraints: Vec<SurfaceContactConstraint>,
+    #[serde(default, skip_serializing_if = "ContactSolverConfig::is_default")]
+    pub contact_solver: ContactSolverConfig,
 }
 
 impl Default for Scene {
@@ -147,6 +155,8 @@ impl Scene {
             skeletons: Vec::new(),
             skins: BTreeMap::new(),
             animations: Vec::new(),
+            contact_constraints: Vec::new(),
+            contact_solver: ContactSolverConfig::default(),
         }
     }
 
@@ -326,8 +336,83 @@ impl Scene {
         for members in self.groups.values_mut() {
             members.retain(|&m| m != id);
         }
+        self.contact_constraints.retain(|c| {
+            c.subject != id
+                && !matches!(c.target, ContactTarget::Object { object_id } if object_id == id)
+        });
         self.revision = self.revision.next();
         Ok(())
+    }
+
+    /// Register a new surface-contact constraint after validating parameters, uniqueness, and object existence.
+    pub fn add_contact_constraint(
+        &mut self,
+        constraint: SurfaceContactConstraint,
+    ) -> BleshyResult<String> {
+        constraint.validate_parameters()?;
+        if self.contact_constraints.len() >= MAX_SCENE_CONTACT_CONSTRAINTS {
+            return Err(BleshyError::budget_exceeded(
+                format!("scene already has {MAX_SCENE_CONTACT_CONSTRAINTS} contact constraints"),
+                "remove unused contact constraints before adding more",
+            ));
+        }
+        if self
+            .contact_constraints
+            .iter()
+            .any(|c| c.id == constraint.id)
+        {
+            return Err(BleshyError::new(
+                ErrorCode::AlreadyExists,
+                format!("contact constraint '{}' already exists", constraint.id),
+            )
+            .with_field("id"));
+        }
+        if !self.objects.contains_key(&constraint.subject) {
+            return Err(BleshyError::not_found("subject object", constraint.subject));
+        }
+        if let ContactTarget::Object { object_id } = constraint.target
+            && !self.objects.contains_key(&object_id)
+        {
+            return Err(BleshyError::not_found("target object", object_id));
+        }
+        let id = constraint.id.clone();
+        self.contact_constraints.push(constraint);
+        self.revision = self.revision.next();
+        Ok(id)
+    }
+
+    /// Remove a surface-contact constraint by ID.
+    pub fn remove_contact_constraint(
+        &mut self,
+        constraint_id: &str,
+    ) -> BleshyResult<SurfaceContactConstraint> {
+        let pos = self
+            .contact_constraints
+            .iter()
+            .position(|c| c.id == constraint_id)
+            .ok_or_else(|| BleshyError::not_found("contact constraint", constraint_id))?;
+        let removed = self.contact_constraints.remove(pos);
+        self.revision = self.revision.next();
+        Ok(removed)
+    }
+
+    /// Evaluate active surface-contact constraints read-only without moving objects.
+    pub fn evaluate_contact_constraints(
+        &mut self,
+        budgets: &ResourceBudgets,
+        tolerance_override: Option<f32>,
+    ) -> BleshyResult<ContactSolveReport> {
+        evaluate_scene_contact_constraints(self, budgets, tolerance_override)
+    }
+
+    /// Solve active surface-contact constraints deterministically across the scene hierarchy.
+    pub fn solve_contact_constraints(
+        &mut self,
+        budgets: &ResourceBudgets,
+        tolerance_override: Option<f32>,
+        max_iterations_override: Option<usize>,
+    ) -> BleshyResult<ContactSolveReport> {
+        solve_scene_contact_constraints(self, budgets, tolerance_override, max_iterations_override)
     }
 
     pub fn set_transform(&mut self, id: ObjectId, transform: Transform) -> BleshyResult<()> {

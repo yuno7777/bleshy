@@ -1,0 +1,9 @@
+[
+  {
+    "op": "execute_dsl",
+    "source": "scene \"workstation\"\nbox 3.0 0.2 2.4 as floor | move 0 -0.1 0 | material concrete\nbox 3.0 2.6 0.2 as back_wall | move 0 1.3 -1.1 | material painted_metal\nbox 1.4 0.74 0.72 as desk | move 0 1.2 0 | material wood | rests_on floor | flush_to back_wall front\nbox 0.56 0.36 0.16 as monitor | move 0 2.0 -0.64 | material brushed_steel | rests_on desk | flush_to back_wall front 0.12"
+  },
+  {
+    "op": "list_contact_constraints"
+  }
+]

@@ -195,6 +195,7 @@ fn run(cli: Cli) -> bleshy_core::BleshyResult<Value> {
                 "objects": scene.objects.len(),
                 "meshes": mesh_stats,
                 "materials": scene.materials.definitions.len(),
+                "contact_constraints": scene.contact_constraints.len(),
             }))
         }
         CliCmd::Validate {
