@@ -393,6 +393,7 @@ impl Studio {
             cpu: self.cpu,
             pass: self.pass.clone(),
             size: self.size,
+            widescreen: self.prefs.widescreen,
         };
         match Task::start(&self.root, &req) {
             Ok(task) => self.task = Some(task),
@@ -432,7 +433,13 @@ impl Studio {
             None
         };
         let p = &self.prefs;
-        self.start(Action::Command(json!({"op":"generate_asset","intent":self.prompt.trim(),"quality":p.quality,"style":p.style,"purpose":p.purpose,"optimization":p.optimization,"detail_allocation":p.detail_allocation,"portrait_path":portrait,"color":color,"max_triangles":(p.cap>0).then_some(p.cap)})))
+        self.start(Action::Command(json!({
+            "op":"generate_asset", "intent":self.prompt.trim(),
+            "seed":p.seed, "density":(p.density > 0).then_some(p.density.min(4)),
+            "quality":p.quality, "style":p.style, "purpose":p.purpose,
+            "optimization":p.optimization, "detail_allocation":p.detail_allocation,
+            "portrait_path":portrait, "color":color, "max_triangles":(p.cap > 0).then_some(p.cap)
+        })))
     }
     fn poll(&mut self, ctx: &egui::Context) {
         let Some(t) = &mut self.task else { return };
@@ -514,8 +521,12 @@ impl Studio {
     }
     fn pane(&mut self, ui: &mut Ui, page: usize) {
         ui.spacing_mut().item_spacing = vec2(6., 7.);
-        ui.label(Text::new(PAGE[page]).strong().size(19.));
-        ui.add_space(8.);
+        if page == 0 {
+            self.creative_controls(ui);
+        } else {
+            ui.label(Text::new(PAGE[page]).strong().size(19.));
+            ui.add_space(8.);
+        }
         match page {
             0 => {
                 egui::ComboBox::from_id_salt("route")
@@ -576,7 +587,7 @@ impl Studio {
                     self.generate();
                 }
                 ui.horizontal_wrapped(|ui| {
-                    for text in ["Mint camera", "Fox", "Desk lamp", "Oak bookshelf"] {
+                    for &text in self.prefs.workspace.examples() {
                         if ui.small_button(text).clicked() {
                             self.prompt = text.into();
                         }
@@ -660,6 +671,12 @@ impl Studio {
                         ui.selectable_value(&mut self.size, size, size.to_string());
                     }
                 });
+                if ui
+                    .checkbox(&mut self.prefs.widescreen, "16:9 frame")
+                    .changed()
+                {
+                    self.prefs.save(&self.root);
+                }
                 ui.checkbox(&mut self.cpu, "Use CPU renderer");
                 ui.horizontal_wrapped(|ui| {
                     for (id, label) in [

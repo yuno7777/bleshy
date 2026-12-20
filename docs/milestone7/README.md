@@ -12,6 +12,36 @@ Open **bleshy-desktop.exe**. The graphical application owns its hidden workers. 
 6. Choose Materials to apply a finish to the selected mesh. The live viewport shows full PBR finishes, maps, lighting, and shadows immediately. Inspect standalone passes or export PNGs in Render. Export GLB saves a copy of the latest completed revision.
 7. For a local proposal, select one mesh, type “brushed brass”, “thicker”, “bevel” or “rebuild supports”, then use Review change and Preview. Accept publishes the rendered revision. Reject keeps the source. Bevel applies to the complete selected object. Use support repair only on an upright single mesh that should stand on four corner supports.
 
+## Creative presets
+
+Open **Create → Creative presets** and choose **Indie game**, **Retro game**, **Low poly game**, **Realistic product**, **Cinematic** or **World kit**. A preset fills in style, purpose, optimization, workspace and PNG framing. Keep your quality, seed and triangle limit. You can change any setting before generating.
+
+Try **Teal tabletop radio with brass trim** with the same quality and seed. Indie uses warmer toon shading and rounder edges. Retro simplifies curved parts and limits each color channel to eight levels. Realistic product uses tighter bevels and fine surface textures where the material and quality allow them.
+
+| Default | Indie game | Retro game | Realistic product |
+| --- | --- | --- | --- |
+| ![Radio without a preset](preset-default.png) | ![Radio in warm toon colors](preset-indie.png) | ![Radio with a reduced palette](preset-retro.png) | ![Radio in product lighting](preset-product.png) |
+
+Switching workspace tabs changes the controls and sample briefs. It leaves your scene and generation settings alone.
+
+- **General** keeps purpose and optimization in reach. In other workspaces, find them under **Advanced**.
+- **Game** shows the current triangle count, a limit for the next generation and a shortcut to edit parts. Set the limit to Auto to use the profile ceiling.
+- **Cinema** offers camera angles and 16:9 PNG framing. Choose **Render settings** to render a still of the current scene. Interior views retain their authored camera. [See Cinema in Studio](preset-cinema.png).
+- **World** exposes placement seed and density. Try **Forest campsite beside a river**, then choose **Next seed** and generate again. Auto density follows quality. [See a generated campsite](preset-world.png).
+
+World kit builds a single editable scene. Studio limits a scene to 300,000 triangles and 1,024 mesh parts. Streaming terrain and video sequences are outside this preview. Save the native scene to preserve lights, cameras and toon settings. Standard GLB viewers can show a different finish.
+
+### Reproduce the preset checks
+
+From the repository root, build Studio and run the [CPU comparison](check_presets.py) with Python 3.
+
+```powershell
+cargo build --locked -p bleshy-desktop
+python docs/milestone7/check_presets.py target/debug/bleshy-desktop.exe
+```
+
+The check uses a fresh MCP process and a Studio workflow for each preset. It compares resolved settings, editable parts, triangle counts, exported GLB geometry and PNG dimensions. Each run writes local evidence under `out/preset-check-*`. Windows CI runs the same check. For a discrepancy, use the failing preset and seed 42, inspect the saved scene and render, add a regression test, then rerun all six cases. Inspect the images separately for framing, surface quality and silhouette changes.
+
 ## GPU PBR viewport
 
 Studio's interactive 3D viewport renders through the shared `bleshy-render` GPU pipeline with cached mesh/texture uploads, DPI-aware physical pixel resolution, 4x MSAA, PCF shadows, studio cyclorama backdrops, analytic 3D ground grid, SSAO, and smooth silhouette selection outlines. See the [dark studio viewport](viewport-gpu-dark.png) and [light studio viewport](viewport-gpu-light.png).

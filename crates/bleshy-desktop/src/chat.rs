@@ -682,6 +682,7 @@ mod tests {
             cpu: true,
             view: "three_quarter".into(),
             size: 256,
+            widescreen: false,
             pass: "final_color".into(),
         };
         for (intent, proposal) in [
@@ -847,6 +848,7 @@ mod tests {
                 cpu: true,
                 view: String::new(),
                 size: 256,
+                widescreen: false,
                 pass: String::new(),
             },
         )

@@ -9,14 +9,63 @@ pub enum $name{#[default] $base,$($rest),*}
 }}
 options!(Scope, Scene, Project, Object);
 options!(Route, Auto, Native, Parametric);
-options!(Style, Natural, Realistic, LowPoly, Anime, Winter, Field);
+options!(
+    Style, Natural, Realistic, LowPoly, Indie, Retro, Anime, Winter, Field
+);
 options!(Optimization, Balanced, Speed, Memory, Fidelity);
-options!(Purpose, General, Game, Product, Architecture);
+options!(Purpose, General, Game, Product, Architecture, Cinema, World);
 options!(Allocation, Auto, Uniform);
+
+/// Starting points for native art direction. Quality and hard ceilings remain independent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreativePreset {
+    IndieGame,
+    RetroGame,
+    LowPolyGame,
+    Product,
+    Cinematic,
+    WorldKit,
+}
+
+impl CreativePreset {
+    pub const ALL: [Self; 6] = [
+        Self::IndieGame,
+        Self::RetroGame,
+        Self::LowPolyGame,
+        Self::Product,
+        Self::Cinematic,
+        Self::WorldKit,
+    ];
+
+    pub fn defaults(self) -> (Style, Purpose, Optimization) {
+        match self {
+            Self::IndieGame => (Style::Indie, Purpose::Game, Optimization::Balanced),
+            Self::RetroGame => (Style::Retro, Purpose::Game, Optimization::Speed),
+            Self::LowPolyGame => (Style::LowPoly, Purpose::Game, Optimization::Memory),
+            Self::Product => (Style::Realistic, Purpose::Product, Optimization::Fidelity),
+            Self::Cinematic => (Style::Realistic, Purpose::Cinema, Optimization::Fidelity),
+            Self::WorldKit => (Style::Natural, Purpose::World, Optimization::Memory),
+        }
+    }
+}
+
+impl Request {
+    pub(crate) fn resolve_preset(&mut self) {
+        if let Some(preset) = self.preset {
+            let (style, purpose, optimization) = preset.defaults();
+            self.style.get_or_insert(style);
+            self.purpose.get_or_insert(purpose);
+            self.optimization.get_or_insert(optimization);
+        }
+    }
+}
+
 pub(super) struct Plan {
     pub base: Quality,
     pub current: Quality,
     pub simple: bool,
+    pub style: Style,
     pub auto: bool,
     pub overrides: BTreeMap<String, Quality>,
     pub started: Instant,
@@ -37,7 +86,8 @@ impl Plan {
         Self {
             base,
             current: base,
-            simple: q.style == Some(Style::LowPoly),
+            simple: matches!(q.style, Some(Style::LowPoly | Style::Retro)),
+            style: q.style.unwrap_or_default(),
             auto: q.detail_allocation != Some(Allocation::Uniform),
             overrides: q.region_profiles.clone().unwrap_or_default(),
             started: Instant::now(),
@@ -101,7 +151,10 @@ impl Plan {
         } else if !primary {
             score -= 1
         }
-        if self.purpose == Purpose::Architecture && name == "architecture" {
+        if self.purpose == Purpose::Architecture && name == "architecture"
+            || self.purpose == Purpose::World
+                && matches!(name, "terrain" | "architecture" | "shelter")
+        {
             score += 1
         }
         if self.purpose == Purpose::Game
@@ -227,6 +280,14 @@ fn effective(s: &Scene, id: Option<ObjectId>) -> BleshyResult<Quality> {
     Ok(s.scene_quality.or(s.project_quality).unwrap_or_default())
 }
 pub(crate) fn inspect(s: &Scene, id: Option<ObjectId>, detailed: bool) -> BleshyResult<Value> {
+    let presets = CreativePreset::ALL.map(|preset| {
+        if detailed {
+            let (style, purpose, optimization) = preset.defaults();
+            json!({"preset":preset,"style":style,"purpose":purpose,"optimization":optimization})
+        } else {
+            json!(preset)
+        }
+    });
     let profiles: Vec<_> = Quality::ALL
         .into_iter()
         .map(|q| {
@@ -237,9 +298,12 @@ pub(crate) fn inspect(s: &Scene, id: Option<ObjectId>, detailed: bool) -> Bleshy
             }
         })
         .collect();
-    Ok(
-        json!({"profiles":profiles,"quality":effective(s,id)?,"project":s.project_quality,"scene":s.scene_quality,"route":id.and_then(|i|s.objects[&i].metadata.get("route")),"allocation":["auto","uniform"]}),
-    )
+    Ok(json!({
+        "profiles":profiles, "presets":presets, "quality":effective(s,id)?,
+        "project":s.project_quality, "scene":s.scene_quality,
+        "route":id.and_then(|i|s.objects[&i].metadata.get("route")),
+        "allocation":["auto","uniform"]
+    }))
 }
 pub(crate) fn set_quality(
     s: &mut Scene,

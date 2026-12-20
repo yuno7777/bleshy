@@ -1030,7 +1030,8 @@ impl CommandEngine {
                     Some(total),
                 ))
             }
-            Command::GenerateAsset { request } => {
+            Command::GenerateAsset { mut request } => {
+                request.resolve_preset();
                 let started = Instant::now();
                 let quality = request
                     .quality
@@ -1082,7 +1083,13 @@ impl CommandEngine {
                 self.scene = next;
                 Ok((
                     format!("Generated {family}"),
-                    json!({"quality":quality,"mesh_texture_bytes":bytes,"root_id":root,"family":family,"part_count":count,"total_triangles":total,"mode":mode}),
+                    json!({
+                        "quality":quality, "style":request.style.unwrap_or_default(),
+                        "purpose":request.purpose.unwrap_or_default(),
+                        "optimization":request.optimization.unwrap_or_default(),
+                        "mesh_texture_bytes":bytes, "root_id":root, "family":family,
+                        "part_count":count, "total_triangles":total, "mode":mode
+                    }),
                     vec![],
                     Some(total),
                 ))
