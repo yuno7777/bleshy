@@ -385,16 +385,24 @@ impl Studio {
                             ui.spacing_mut().item_spacing.x = 4.;
                             ui.add_space(6.);
                             let input_width = (ui.available_width() - 36.).max(50.);
-                            let field = ui.add_enabled(
-                                ready,
-                                egui::TextEdit::singleline(&mut self.chat.question)
-                                    .frame(Frame::NONE)
-                                    .desired_width(input_width)
-                                    .hint_text("Message")
-                                    .char_limit(2000),
-                            );
-                            submit =
-                                field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            if sending {
+                                ui.add_sized(
+                                    [input_width, 32.],
+                                    egui::Label::new(RichText::new("Responding...").weak())
+                                        .halign(Align::Min),
+                                );
+                            } else {
+                                let field = ui.add_enabled(
+                                    ready,
+                                    egui::TextEdit::singleline(&mut self.chat.question)
+                                        .frame(Frame::NONE)
+                                        .desired_width(input_width)
+                                        .hint_text("Message")
+                                        .char_limit(2000),
+                                );
+                                submit = field.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            }
                             let enabled = sending || ready && !self.chat.question.trim().is_empty();
                             let (rect, button) =
                                 ui.allocate_exact_size(vec2(32., 32.), egui::Sense::click());
@@ -473,10 +481,19 @@ impl Studio {
                         }
                         if sending {
                             bubble(ui, true, &self.chat.question, surface, accent);
-                            ui.vertical_centered(|ui| {
-                                ui.spinner();
-                                ui.small("Thinking...");
-                            });
+                            let preview = self
+                                .task
+                                .as_ref()
+                                .map(|task| task.preview())
+                                .unwrap_or_default();
+                            if preview.trim().is_empty() {
+                                ui.vertical_centered(|ui| {
+                                    ui.spinner();
+                                    ui.small("Thinking...");
+                                });
+                            } else {
+                                bubble(ui, false, &preview, surface, accent);
+                            }
                         } else {
                             if !self.status.is_empty() {
                                 ui.label(&self.status);
@@ -624,11 +641,26 @@ mod tests {
 
     #[test]
     #[ignore = "Uses the installed ChatGPT login and consumes a Codex turn"]
+    fn live_codex_stream() {
+        let (text, partial) =
+            live_turn("In plain text describe a teal radio in about 70 words. No JSON.");
+        assert!(!partial.is_empty() && partial.len() < text.len() && text.starts_with(&partial));
+    }
+
+    #[test]
+    #[ignore = "Uses the installed ChatGPT login and consumes a Codex turn"]
     fn live_codex_finish() {
+        let (text, partial) = live_turn(
+            "Scene: radio. Selected part: dial. Suggest a brushed brass finish for this part.",
+        );
+        assert!(partial.is_empty());
+        assert!(parse_reply(&text).1.is_some(), "{text}");
+    }
+
+    fn live_turn(prompt: &str) -> (String, String) {
         use crate::worker::{Reply, Request, Task};
         let tmp = tempfile::tempdir().unwrap();
-        let prompt =
-            "Scene: radio. Selected part: dial. Suggest a brushed brass finish for this part.";
+        let mut partial = String::new();
         let mut task = Task::start(
             tmp.path(),
             &Request {
@@ -649,8 +681,10 @@ mod tests {
                 let Reply::Message(text) = reply else {
                     panic!("Expected a message")
                 };
-                assert!(parse_reply(&text).1.is_some(), "{text}");
-                break;
+                return (text, partial);
+            }
+            if partial.is_empty() {
+                partial = task.preview();
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }

@@ -355,10 +355,13 @@ impl Studio {
                             });
                         }
                         if ui.available_width() > 155. {
-                            ui.label(
-                                Text::new(self.rev.as_ref().map_or("Untitled", |r| &r.label))
-                                    .strong()
-                                    .size(13.),
+                            ui.add(
+                                egui::Label::new(
+                                    Text::new(self.rev.as_ref().map_or("Untitled", |r| &r.label))
+                                        .strong()
+                                        .size(13.),
+                                )
+                                .truncate(),
                             );
                         }
                     });

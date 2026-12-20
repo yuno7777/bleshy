@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Studio streams plain-text Codex replies. Only completed turns enter local history, and finish proposals still require review.
+
 ## 0.2.0-alpha
 
 - Studio now offers experimental scene chat using Codex with a ChatGPT sign-in or a session-only OpenAI API key. Select a provider in Settings, then preview a suggested finish on the selected part.
