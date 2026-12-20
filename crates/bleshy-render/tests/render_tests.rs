@@ -292,3 +292,143 @@ fn regression_renderer_handles_over_600_unique_meshes_without_cache_eviction_pan
     assert_eq!(renderer.cached_mesh_count(), 600);
     assert!(meta.draw_calls >= 600);
 }
+
+#[test]
+fn gpu_viewport_ground_grid_shadow_catcher_clay_wire_and_selection_outline() {
+    use bleshy_math::LinearColor;
+    use bleshy_scene::CameraProjection;
+
+    let Ok(mut renderer) = HeadlessRenderer::new() else {
+        return;
+    };
+    let budgets = ResourceBudgets::default();
+    let mut scene = Scene::new("viewport_features_test");
+    scene.apply_lighting_preset(LightingPreset::StudioProduct);
+
+    let sphere = generate_primitive(
+        &PrimitiveSpec::UvSphere {
+            radius: 0.45,
+            segments: 24,
+            rings: 16,
+        },
+        &PrimitiveOptions::default(),
+        &budgets,
+    )
+    .unwrap();
+    let m_sphere = scene.add_mesh(MeshAsset::from_editable("sphere", sphere));
+    let obj_id = scene
+        .create_object(
+            "hero_gold",
+            Some(m_sphere),
+            Transform::from_translation(Vec3::new(0.0, 0.45, 0.0)),
+            None,
+            &budgets,
+        )
+        .unwrap();
+    let mat_gold = scene
+        .materials
+        .insert_definition(build_preset_material(MaterialPresetKind::Gold));
+    scene.assign_material(obj_id, 0, mat_gold).unwrap();
+
+    let bounds = scene.subject_bounds();
+    scene
+        .cameras
+        .get_mut(&scene.active_camera)
+        .unwrap()
+        .frame_aabb(&bounds, InspectionView::ThreeQuarter, 1.45);
+
+    let mut base_cfg = RenderConfig::from_preset(QualityPreset::Standard);
+    base_cfg.width = 256;
+    base_cfg.height = 256;
+    base_cfg.background = BackgroundMode::StudioBackdrop {
+        center: LinearColor::rgb(0.04, 0.045, 0.06),
+        edge: LinearColor::rgb(0.01, 0.012, 0.018),
+        top_lift: LinearColor::rgb(0.06, 0.07, 0.09),
+    };
+    let (plain_img, _) = renderer
+        .render_scene(&mut scene, &base_cfg, &budgets)
+        .unwrap();
+
+    // 1. 3D analytic floor grid + PCF directional shadow catcher
+    let mut grid_cfg = base_cfg.clone();
+    grid_cfg.ground_plane = GroundPlaneConfig {
+        enabled: true,
+        show_grid: true,
+        y_offset: 0.0,
+        center_xz: [0.0, 0.0],
+        grid_scale: 0.25,
+        fade_radius: 6.0,
+        minor_color: [0.25, 0.28, 0.36, 0.35],
+        major_color: [0.42, 0.48, 0.60, 0.55],
+        shadow_opacity: 0.48,
+        line_width_scale: 1.25,
+    };
+    let (grid_img, _) = renderer
+        .render_scene(&mut scene, &grid_cfg, &budgets)
+        .unwrap();
+    let grid_diff: u64 = plain_img
+        .pixels()
+        .zip(grid_img.pixels())
+        .map(|(a, b)| {
+            a[0].abs_diff(b[0]) as u64 + a[1].abs_diff(b[1]) as u64 + a[2].abs_diff(b[2]) as u64
+        })
+        .sum();
+    assert!(
+        grid_diff > 4_000,
+        "3D ground grid + shadow catcher must visibly render on floor, diff={grid_diff}"
+    );
+
+    // 2. Solid clay + 4x MSAA wireframe overlay
+    let mut clay_wire_cfg = grid_cfg.clone();
+    clay_wire_cfg.solid_clay_override = true;
+    clay_wire_cfg.wireframe_overlay = true;
+    let (clay_img, _) = renderer
+        .render_scene(&mut scene, &clay_wire_cfg, &budgets)
+        .unwrap();
+    let clay_diff: u64 = grid_img
+        .pixels()
+        .zip(clay_img.pixels())
+        .map(|(a, b)| {
+            a[0].abs_diff(b[0]) as u64 + a[1].abs_diff(b[1]) as u64 + a[2].abs_diff(b[2]) as u64
+        })
+        .sum();
+    assert!(
+        clay_diff > 10_000,
+        "clay override + wireframe overlay must visibly alter gold PBR render, diff={clay_diff}"
+    );
+
+    // 3. Smooth GPU silhouette selection outline
+    let mut sel_cfg = grid_cfg.clone();
+    sel_cfg.selection_highlight = SelectionHighlightConfig {
+        selected_object: Some(obj_id),
+        hovered_object: None,
+        selected_color: [0.20, 0.78, 1.0, 1.0],
+        hovered_color: [1.0, 1.0, 1.0, 0.5],
+        outline_px: 2.5,
+    };
+    let (sel_img, _) = renderer
+        .render_scene(&mut scene, &sel_cfg, &budgets)
+        .unwrap();
+    let cyan_outline_px = sel_img
+        .pixels()
+        .zip(grid_img.pixels())
+        .filter(|(s, g)| s[2] > g[2].saturating_add(40) && s[1] > g[1].saturating_add(25))
+        .count();
+    assert!(
+        cyan_outline_px > 40,
+        "GPU selection highlight must produce crisp cyan outline pixels, got {cyan_outline_px}"
+    );
+
+    // 4. Orthographic camera with SSAO enabled (must render cleanly with ortho depth linearization)
+    if let Some(cam) = scene.cameras.get_mut(&scene.active_camera) {
+        cam.projection = CameraProjection::Orthographic { ortho_height: 2.0 };
+    }
+    let (ortho_img, _) = renderer
+        .render_scene(&mut scene, &grid_cfg, &budgets)
+        .unwrap();
+    let center_px = ortho_img.get_pixel(128, 128);
+    assert!(
+        center_px[0] > 30 || center_px[1] > 30 || center_px[2] > 30,
+        "orthographic SSAO render must remain brightly shaded, got {center_px:?}"
+    );
+}

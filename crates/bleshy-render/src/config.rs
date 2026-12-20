@@ -1,6 +1,6 @@
 //! Rendering configuration, quality presets, 9 diagnostic render passes, and structured metadata.
 
-use bleshy_core::QualityPreset;
+use bleshy_core::{ObjectId, QualityPreset};
 use bleshy_math::{LinearColor, Vec3};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -90,6 +90,83 @@ pub enum BackgroundMode {
         color: LinearColor,
     },
     Transparent,
+    /// Subtle studio cyclorama backdrop gradient (center glow -> outer edge).
+    StudioBackdrop {
+        center: LinearColor,
+        edge: LinearColor,
+        top_lift: LinearColor,
+    },
+}
+
+/// Optional 3D studio ground plane (analytic anti-aliased grid + directional PCF shadow catcher).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroundPlaneConfig {
+    /// Master toggle (`false` by default so headless CLI/MCP renders stay unchanged).
+    pub enabled: bool,
+    /// Render analytic anti-aliased major/minor 3D grid + X/Z world axes.
+    pub show_grid: bool,
+    /// Vertical world Y offset of the ground plane (typically scene `min.y`).
+    pub y_offset: f32,
+    /// World horizontal center `(x, z)` where the ground plane and radial fade are centered.
+    pub center_xz: [f32; 2],
+    /// Minor grid cell spacing in world units (major subdivisions every 5 cells).
+    pub grid_scale: f32,
+    /// Outer radius of the ground plane and radial fade in world units.
+    pub fade_radius: f32,
+    /// Linear RGBA color for minor grid lines.
+    pub minor_color: [f32; 4],
+    /// Linear RGBA color for major grid lines.
+    pub major_color: [f32; 4],
+    /// Opacity `[0.0..=1.0]` of directional PCF shadows cast onto the floor.
+    pub shadow_opacity: f32,
+    /// Line width multiplier (e.g. scaled by display DPI).
+    pub line_width_scale: f32,
+}
+
+impl Default for GroundPlaneConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            show_grid: false,
+            y_offset: 0.0,
+            center_xz: [0.0, 0.0],
+            grid_scale: 0.25,
+            fade_radius: 12.0,
+            minor_color: [0.22, 0.24, 0.30, 0.28],
+            major_color: [0.34, 0.38, 0.46, 0.48],
+            shadow_opacity: 0.38,
+            line_width_scale: 1.0,
+        }
+    }
+}
+
+/// Optional GPU screen-space silhouette outline for selected and hovered scene objects.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SelectionHighlightConfig {
+    /// Selected object rendered with crisp accent silhouette outline.
+    pub selected_object: Option<ObjectId>,
+    /// Hovered object rendered with subtle hover silhouette outline.
+    pub hovered_object: Option<ObjectId>,
+    /// Display-space sRGB RGBA outline color for the selected object.
+    pub selected_color: [f32; 4],
+    /// Display-space sRGB RGBA outline color for the hovered object.
+    pub hovered_color: [f32; 4],
+    /// Outline thickness in physical pixels (set `0.0` to disable).
+    pub outline_px: f32,
+}
+
+impl Default for SelectionHighlightConfig {
+    fn default() -> Self {
+        Self {
+            selected_object: None,
+            hovered_object: None,
+            selected_color: [0.22, 0.74, 0.98, 0.96],
+            hovered_color: [0.92, 0.95, 1.0, 0.55],
+            outline_px: 0.0,
+        }
+    }
 }
 
 /// Complete headless render configuration.
@@ -109,6 +186,16 @@ pub struct RenderConfig {
     pub tonemap: ToneMapOperator,
     pub fxaa_enabled: bool,
     pub background: BackgroundMode,
+    #[serde(default)]
+    pub ground_plane: GroundPlaneConfig,
+    #[serde(default)]
+    pub vignette_strength: f32,
+    #[serde(default)]
+    pub solid_clay_override: bool,
+    #[serde(default)]
+    pub wireframe_overlay: bool,
+    #[serde(default)]
+    pub selection_highlight: SelectionHighlightConfig,
 }
 
 impl Default for RenderConfig {
@@ -136,6 +223,11 @@ impl RenderConfig {
                 tonemap: ToneMapOperator::AcesFilmic,
                 fxaa_enabled: true,
                 background: BackgroundMode::SkyGradient,
+                ground_plane: GroundPlaneConfig::default(),
+                vignette_strength: 0.0,
+                solid_clay_override: false,
+                wireframe_overlay: false,
+                selection_highlight: SelectionHighlightConfig::default(),
             },
             QualityPreset::Standard => Self {
                 width: 768,
@@ -152,6 +244,11 @@ impl RenderConfig {
                 tonemap: ToneMapOperator::AcesFilmic,
                 fxaa_enabled: false,
                 background: BackgroundMode::SkyGradient,
+                ground_plane: GroundPlaneConfig::default(),
+                vignette_strength: 0.0,
+                solid_clay_override: false,
+                wireframe_overlay: false,
+                selection_highlight: SelectionHighlightConfig::default(),
             },
             QualityPreset::High => Self {
                 width: 1280,
@@ -168,6 +265,11 @@ impl RenderConfig {
                 tonemap: ToneMapOperator::AcesFilmic,
                 fxaa_enabled: false,
                 background: BackgroundMode::SkyGradient,
+                ground_plane: GroundPlaneConfig::default(),
+                vignette_strength: 0.0,
+                solid_clay_override: false,
+                wireframe_overlay: false,
+                selection_highlight: SelectionHighlightConfig::default(),
             },
             QualityPreset::Diagnostic => Self {
                 width: 512,
@@ -184,6 +286,11 @@ impl RenderConfig {
                 tonemap: ToneMapOperator::None,
                 fxaa_enabled: false,
                 background: BackgroundMode::Transparent,
+                ground_plane: GroundPlaneConfig::default(),
+                vignette_strength: 0.0,
+                solid_clay_override: false,
+                wireframe_overlay: false,
+                selection_highlight: SelectionHighlightConfig::default(),
             },
         }
     }

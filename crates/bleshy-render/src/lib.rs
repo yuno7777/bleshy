@@ -11,8 +11,8 @@ pub mod cpu_raster;
 pub mod renderer;
 
 pub use config::{
-    BackgroundMode, MultiAngleReport, RenderBackend, RenderConfig, RenderMetadata, RenderPassKind,
-    ToneMapOperator,
+    BackgroundMode, GroundPlaneConfig, MultiAngleReport, RenderBackend, RenderConfig,
+    RenderMetadata, RenderPassKind, SelectionHighlightConfig, ToneMapOperator,
 };
 pub use context::{AdapterSummary, GpuContext};
 pub use cpu_raster::CpuRasterRenderer;
@@ -62,6 +62,28 @@ impl UnifiedRenderer {
         }
     }
 
+    #[must_use]
+    pub fn adapter_name(&self) -> &str {
+        match self {
+            Self::Gpu(r) => &r.ctx.adapter_info.name,
+            Self::Cpu(r) => r.adapter_name(),
+        }
+    }
+
+    #[must_use]
+    pub fn max_texture_dimension(&self) -> u32 {
+        match self {
+            Self::Gpu(r) => r.ctx.adapter_info.max_texture_dimension_2d,
+            Self::Cpu(_) => 2048,
+        }
+    }
+
+    pub fn clear_caches(&mut self) {
+        if let Self::Gpu(r) = self {
+            r.clear_caches();
+        }
+    }
+
     pub fn render_scene_rgba(
         &mut self,
         scene: &mut bleshy_scene::Scene,
@@ -94,6 +116,8 @@ pub const SHADER_SHADOW: &str = include_str!("../../../shaders/shadow.wgsl");
 pub const SHADER_OUTLINE: &str = include_str!("../../../shaders/outline.wgsl");
 pub const SHADER_SKY: &str = include_str!("../../../shaders/sky.wgsl");
 pub const SHADER_POSTPROCESS: &str = include_str!("../../../shaders/postprocess.wgsl");
+pub const SHADER_GROUND: &str = include_str!("../../../shaders/ground.wgsl");
+pub const SHADER_MASK: &str = include_str!("../../../shaders/mask.wgsl");
 
 /// Validate any WGSL source string offline on CPU using `naga` (no GPU driver required).
 pub fn validate_wgsl_source(name: &str, source: &str) -> bleshy_core::BleshyResult<()> {
@@ -219,6 +243,8 @@ mod tests {
             ("outline.wgsl", SHADER_OUTLINE),
             ("sky.wgsl", SHADER_SKY),
             ("postprocess.wgsl", SHADER_POSTPROCESS),
+            ("ground.wgsl", SHADER_GROUND),
+            ("mask.wgsl", SHADER_MASK),
         ] {
             validate_wgsl_source(name, src)
                 .unwrap_or_else(|e| panic!("shader {name} failed naga validation: {e}"));

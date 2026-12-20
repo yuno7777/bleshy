@@ -179,6 +179,8 @@ struct Studio {
     recolor: bool,
     workflow: String,
     viewport: viewport::View,
+    viewport_engine: viewport::engine::ViewportEngine,
+    viewport_prefs: viewport::prefs::ViewportPrefs,
     redo: Vec<PathBuf>,
     opacity: f32,
     emission: f32,
@@ -238,6 +240,8 @@ impl Studio {
             recolor: false,
             workflow: "character Guide hoodie".into(),
             viewport: Default::default(),
+            viewport_engine: Default::default(),
+            viewport_prefs: viewport::prefs::ViewportPrefs::load(&root),
             redo: vec![],
             opacity: 1.,
             emission: 0.,
@@ -328,14 +332,26 @@ impl Studio {
         viewport.picked = previous.is_some_and(|id| rev.parts[self.selected].id == id);
         if viewport.picked {
             viewport.inherit(&self.viewport);
+        } else {
+            viewport.show_stats = self.viewport.show_stats;
+            viewport.light = self.viewport.light;
         }
         if std::env::var_os("BLESHY_STUDIO_SCREENSHOT").is_some()
             && let Some(path) = std::env::var_os("BLESHY_PROFILE")
         {
-            let samples = viewport.benchmark(ctx);
+            let bench = viewport.benchmark(
+                ctx,
+                &mut self.viewport_engine,
+                &self.viewport_prefs,
+                self.light,
+            );
             fs::write(
                 path,
-                serde_json::to_vec(&json!({"triangles":rev.triangles,"cpu_redraw_ms":samples}))?,
+                serde_json::to_vec(&json!({
+                    "triangles": rev.triangles,
+                    "cpu_redraw_ms": bench.settled_ms,
+                    "viewport": bench,
+                }))?,
             )?;
         }
         if let Err(e) = self.chat.open(path, new_revision) {
@@ -845,6 +861,25 @@ impl eframe::App for Studio {
                 self.viewport.picked = true;
                 self.viewport.mode = 3;
                 self.viewport.dirty = true;
+            }
+            if std::env::var_os("BLESHY_VP_PICK").is_some() && self.rev.is_some() {
+                self.viewport.picked = true;
+                self.viewport.mode = 0;
+                self.viewport.dirty = true;
+            }
+            if std::env::var_os("BLESHY_VP_STATS").is_some() {
+                self.viewport.show_stats = true;
+            }
+            if let Ok(shade) = std::env::var("BLESHY_VP_SHADE") {
+                let target = match shade.as_str() {
+                    "solid" => 1,
+                    "wire" => 2,
+                    _ => 0,
+                };
+                if self.viewport.shade != target {
+                    self.viewport.shade = target;
+                    self.viewport.dirty = true;
+                }
             }
         }
         if !self.capture_requested
