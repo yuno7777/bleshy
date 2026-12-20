@@ -499,6 +499,7 @@ impl CpuRasterRenderer {
             gpu_wait_ms: rast_ms,
             readback_copy_ms: 0.0,
             png_encode_ms: 0.0,
+            shadow_map_cached: false,
             triangle_count: total_input_tris,
             draw_calls,
             instance_count: total_instances,

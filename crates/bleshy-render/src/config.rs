@@ -314,6 +314,9 @@ pub struct RenderMetadata {
     pub readback_copy_ms: f64,
     #[serde(default)]
     pub png_encode_ms: f64,
+    /// True when the GPU reused a directional depth map instead of drawing the shadow pass.
+    #[serde(default)]
+    pub shadow_map_cached: bool,
     pub triangle_count: usize,
     pub draw_calls: usize,
     pub instance_count: usize,

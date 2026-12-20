@@ -35,6 +35,8 @@ pub struct ViewportBenchmark {
     pub interactive_ms: Vec<f32>,
     pub median_settled_ms: f32,
     pub median_interactive_ms: f32,
+    /// Reused depth maps across measured frames, excluding the warm-up.
+    pub shadow_cache_hits: usize,
 }
 
 pub struct View {
@@ -75,6 +77,7 @@ pub struct View {
     last_dpi: f32,
     last_theme_light: Option<bool>,
     last_msaa: u32,
+    last_shadow_cached: bool,
     last_backend: String,
     last_adapter: String,
     last_interactive: bool,
@@ -125,6 +128,7 @@ impl Default for View {
             last_dpi: 1.0,
             last_theme_light: None,
             last_msaa: 4,
+            last_shadow_cached: false,
             last_backend: String::new(),
             last_adapter: String::new(),
             last_interactive: false,
@@ -544,6 +548,7 @@ impl View {
         light_theme: bool,
         interactive: bool,
     ) {
+        self.last_shadow_cached = false;
         let [phys_w, phys_h] = self.phys_size;
         if phys_w < 8 || phys_h < 8 || self.scene.is_none() {
             return;
@@ -596,6 +601,7 @@ impl View {
                     ));
                 }
                 self.last_msaa = cfg.msaa_samples;
+                self.last_shadow_cached = frame.meta.shadow_map_cached;
                 self.last_backend = if frame.is_cpu {
                     "CPU".to_owned()
                 } else {
@@ -628,6 +634,7 @@ impl View {
         let saved_yaw = self.yaw;
         let mut settled_ms = Vec::with_capacity(12);
         let mut interactive_ms = Vec::with_capacity(12);
+        let mut shadow_cache_hits = 0;
 
         // Warm-up frame so pipeline/target allocations are excluded from steady-state timings.
         self.render_frame(ctx, 0, engine, prefs, light_theme, false);
@@ -636,8 +643,10 @@ impl View {
             self.yaw = saved_yaw + i as f32 * 0.23;
             self.render_frame(ctx, 0, engine, prefs, light_theme, true);
             interactive_ms.push(self.ms);
+            shadow_cache_hits += usize::from(self.last_shadow_cached);
             self.render_frame(ctx, 0, engine, prefs, light_theme, false);
             settled_ms.push(self.ms);
+            shadow_cache_hits += usize::from(self.last_shadow_cached);
         }
         self.yaw = saved_yaw;
         self.dirty = true;
@@ -651,6 +660,7 @@ impl View {
             msaa_samples: self.last_msaa,
             median_settled_ms: median(&settled_ms),
             median_interactive_ms: median(&interactive_ms),
+            shadow_cache_hits,
             settled_ms,
             interactive_ms,
         }
