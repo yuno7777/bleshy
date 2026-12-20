@@ -16,6 +16,8 @@ Open **bleshy-desktop.exe**. The graphical application owns its hidden workers. 
 
 Studio's interactive 3D viewport renders through the shared `bleshy-render` GPU pipeline with cached mesh/texture uploads, DPI-aware physical pixel resolution, 4x MSAA, PCF shadows, studio cyclorama backdrops, analytic 3D ground grid, SSAO, and smooth silhouette selection outlines. See the [dark studio viewport](viewport-gpu-dark.png) and [light studio viewport](viewport-gpu-light.png).
 
+Moving the camera can reuse the GPU shadow map. Studio keeps separate maps for dragging and settled frames, so alternating between the two resolutions no longer discards the previous map. Objects just outside the view can still cast shadows. See the [viewport benchmark](performance.md#gpu-shadow-reuse) for reproduction steps.
+
 ## Scene chat (experimental)
 
 Choose **Settings > AI provider**. Native generation remains offline. See the [provider settings](ai-provider.png) and [chat panel with sample messages](scene-chat.png). Press Enter or use the arrow to send. The stop button cancels a pending response.

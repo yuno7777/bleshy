@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Studio and the headless GPU renderer reuse directional shadows while the camera moves. Objects outside the camera view can now cast shadows on visible surfaces.
+
 - Studio chat can preview selected-part movement, resizing and bevels, plus lighting and layout changes in generated environments. Accept or reject each proposal before it changes the scene.
 
 - Studio streams plain-text Codex replies. Only completed turns enter local history, and finish proposals still require review.

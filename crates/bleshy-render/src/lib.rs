@@ -341,6 +341,7 @@ mod tests {
                 .unwrap();
             assert_eq!(img.dimensions(), (128, 128));
             assert_eq!(meta.backend, "cpu_tile_raster");
+            assert!(!meta.shadow_map_cached);
             assert!(meta.triangle_count > 100);
             // Verify non-empty rendered content (center pixel hits the sphere)
             let center = img.get_pixel(64, 64);

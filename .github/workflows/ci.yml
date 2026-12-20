@@ -39,6 +39,7 @@ jobs:
           python3 docs/release/links.py
       - run: cargo test --workspace --locked --exclude bleshy-render
       - run: cargo test --locked -p bleshy-render --lib
+      - run: cargo test --locked -p bleshy-render --test shadow_cache -- --nocapture
       - if: runner.os == 'Windows'
         run: python docs/release/test_first_run.py
       - name: Verify Windows first run outside the checkout
