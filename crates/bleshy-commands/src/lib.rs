@@ -13,6 +13,7 @@ pub mod quality_engine;
 mod region;
 pub mod research;
 pub mod skills;
+pub mod turntable;
 pub mod workflow;
 
 use bleshy_core::{
@@ -502,6 +503,7 @@ pub enum Command {
         #[serde(default)]
         backend: RenderBackend,
     },
+    RenderTurntable(turntable::Turntable),
     RenderMultiAngle {
         output_dir: PathBuf,
         prefix: String,
@@ -2620,6 +2622,7 @@ impl CommandEngine {
                     Some(meta.triangle_count),
                 ))
             }
+            Command::RenderTurntable(shot) => shot.render(self),
             Command::RenderMultiAngle {
                 output_dir,
                 prefix,

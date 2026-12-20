@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Export a 360° PNG turntable from Studio's Cinema workspace or `render_turntable` in CLI batches and MCP. The camera circles the visible asset without changing your saved scene.
+
 - Export static props for Godot from Studio's Game workspace, MCP or CLI batches. Choose a single collision box or per-part boxes, with a ground-level pivot and selection-only materials.
 
 - Studio's Create panel now offers six creative presets and workspaces for game assets, cinematic stills and seeded environments. CLI, MCP and JSON workflows share the same generation defaults. Studio preserves scene lights during edits and can render 16:9 PNGs.

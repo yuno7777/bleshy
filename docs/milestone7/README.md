@@ -26,10 +26,20 @@ Switching workspace tabs changes the controls and sample briefs. It leaves your 
 
 - **General** keeps purpose and optimization in reach. In other workspaces, find them under **Advanced**.
 - **Game** shows the current triangle count, a limit for the next generation and a shortcut to edit parts. Set the limit to Auto to use the profile ceiling.
-- **Cinema** offers camera angles and 16:9 PNG framing. Choose **Render settings** to render a still of the current scene. Interior views retain their authored camera. [See Cinema in Studio](preset-cinema.png).
+- **Cinema** offers camera angles, 16:9 PNG framing and [360° turntables](#export-a-turntable). Choose **Render settings** for stills. Interior views retain their authored camera.
 - **World** exposes placement seed and density. Try **Forest campsite beside a river**, then choose **Next seed** and generate again. Auto density follows quality. [See a generated campsite](preset-world.png).
 
-World kit builds a single editable scene. Studio limits a scene to 300,000 triangles and 1,024 mesh parts. Streaming terrain and video sequences are outside this preview. Save the native scene to preserve lights, cameras and toon settings. Standard GLB viewers can show a different finish.
+World kit builds a single editable scene. Studio limits a scene to 300,000 triangles and 1,024 mesh parts. Streaming terrain and video encoding are outside this preview. Save the native scene to preserve lights, cameras and toon settings. Standard GLB viewers can show a different finish.
+
+### Export a turntable
+
+1. Open or generate a standalone asset. In **Create → Cinema**, choose **Studio**, **Front** or **Side**. Hide any parts you want to leave out. The orbit fits the visible model independently of viewport zoom.
+2. Choose square or **16:9** framing. **Render settings** controls the size, pass and CPU option. Return to **Create** to choose 24, 48 or 72 frames.
+3. Choose **Export 48 PNG frames** (the count follows your selection) and pick a parent folder. Studio creates a new numbered folder such as `Turntable 01`. Import the frames into a video editor at 24 fps for a loop lasting one, two or three seconds.
+
+![Cinema workspace with the turntable controls](preset-cinema.png)
+
+Exporting leaves the current revision untouched. **Cancel** stops the worker. A cancelled job may leave partial frames. Only use a sequence with a complete `sequence.json`. See [command options and resource limits](../INTEGRATION.md#png-turntables).
 
 ### Reproduce the preset checks
 

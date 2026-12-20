@@ -28,6 +28,11 @@ pub enum Action {
     Command(Value),
     Workflow(String),
     Import(PathBuf),
+    Turntable {
+        output_dir: PathBuf,
+        frames: u32,
+        hidden: Vec<String>,
+    },
     ExportGodot {
         path: PathBuf,
         object_id: Option<String>,
@@ -83,6 +88,7 @@ pub struct Revision {
 pub enum Reply {
     Scene(Revision),
     Exported,
+    Turntable { output_dir: PathBuf, frames: u32 },
     Message(String),
     Analysis(String),
     Failed(String),
@@ -186,21 +192,42 @@ pub(super) fn run(dir: &Path, job: Request) -> Result<Reply> {
             json!({"op":"load_scene","path":prev.join("scene.bscene.json")}),
         )?;
     }
+    let size = job.size.clamp(256, 1536);
+    let height = if job.widescreen {
+        (size * 9 + 8) / 16
+    } else {
+        size
+    };
+    if let Action::Turntable { hidden, .. } | Action::ExportGodot { hidden, .. } = &job.action {
+        for id in hidden {
+            let id = id.parse::<bleshy_core::ObjectId>()?;
+            e.scene
+                .objects
+                .get_mut(&id)
+                .ok_or("Missing hidden part")?
+                .visible = false;
+        }
+    }
     match job.action {
+        Action::Turntable {
+            output_dir, frames, ..
+        } => {
+            exec(
+                &mut e,
+                json!({
+                    "op":"render_turntable", "output_dir":output_dir, "frames":frames,
+                    "width":size, "height":height, "view":job.view, "pass":job.pass,
+                    "backend":if job.cpu {"cpu_only"} else {"auto"}, "transparent_bg":true,
+                }),
+            )?;
+            return Ok(Reply::Turntable { output_dir, frames });
+        }
         Action::ExportGodot {
             path,
             object_id,
             collision,
-            hidden,
+            ..
         } => {
-            for id in hidden {
-                let id = id.parse::<bleshy_core::ObjectId>()?;
-                e.scene
-                    .objects
-                    .get_mut(&id)
-                    .ok_or("Missing hidden part")?
-                    .visible = false;
-            }
             exec(
                 &mut e,
                 json!({
@@ -340,12 +367,6 @@ pub(super) fn run(dir: &Path, job: Request) -> Result<Reply> {
             json!({"op":"frame_camera","view":job.view,"margin":1.13}),
         )?;
     }
-    let size = job.size.clamp(256, 1536);
-    let height = if job.widescreen {
-        (size * 9 + 8) / 16
-    } else {
-        size
-    };
     exec(
         &mut e,
         json!({"op":"render_view","output_path":dir.join("render.png"),"width":size,"height":height,"pass":job.pass,"transparent_bg":true,"backend":if job.cpu{"cpu_only"}else{"auto"}}),

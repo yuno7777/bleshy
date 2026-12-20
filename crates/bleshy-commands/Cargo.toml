@@ -19,10 +19,10 @@ bleshy-mesh.workspace = true
 bleshy-render.workspace = true
 bleshy-scene.workspace = true
 bleshy-texture.workspace = true
+image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-image.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true

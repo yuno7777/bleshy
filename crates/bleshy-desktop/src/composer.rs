@@ -354,6 +354,7 @@ impl Studio {
         let prefs = &mut self.prefs;
         let old = prefs.clone();
         let mut export = None;
+        let mut turntable = false;
         ui.add_space(4.);
         slider(ui, &mut prefs.quality);
         ui.spacing_mut().item_spacing.y = 4.;
@@ -430,7 +431,34 @@ impl Studio {
                         ui.selectable_value(&mut self.view, view.to_owned(), label);
                     }
                 });
-                ui.small("Framing applies to PNG output. Interior cameras stay in place.");
+                if self.rev.as_ref().is_some_and(|r| r.environment.is_some()) {
+                    ui.small(
+                        "Use Render settings for stills. Turntables are for standalone assets.",
+                    );
+                } else if self.rev.is_some() {
+                    ui.add_space(4.);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong("360° turntable");
+                        for count in [24, 48, 72] {
+                            ui.selectable_value(
+                                &mut self.turntable_frames,
+                                count,
+                                count.to_string(),
+                            )
+                            .on_hover_text(format!("{count} PNG frames per loop"));
+                        }
+                    });
+                    if self.view == "top" {
+                        ui.small("Choose Studio, Front or Side to orbit the model.");
+                    } else {
+                        let frames = self.turntable_frames;
+                        turntable = ui.button(format!("Export {frames} PNG frames…"))
+                            .on_hover_text("Choose a folder. Uses the current render pass, size and visible parts.")
+                            .clicked();
+                    }
+                } else {
+                    ui.small("Generate or open an asset to export a 360° turntable.");
+                }
             }
             Workspace::World => world_controls(ui, prefs),
         }
@@ -454,25 +482,39 @@ impl Studio {
         if *prefs != old {
             prefs.save(&self.root);
         }
-        if let Some(object_id) = export
-            && let Some(rev) = &self.rev
+        let Some(rev) = &self.rev else { return };
+        let hidden = || {
+            self.viewport
+                .hidden
+                .iter()
+                .filter_map(|&i| rev.parts.get(i).map(|part| part.id.clone()))
+                .collect()
+        };
+        if turntable && let Some(folder) = rfd::FileDialog::new().pick_folder() {
+            let Some(output_dir) = (1..=100)
+                .map(|i| folder.join(format!("Turntable {i:02}")))
+                .find(|p| !p.exists())
+            else {
+                self.status = "Choose a folder with fewer turntables.".into();
+                return;
+            };
+            self.start(Action::Turntable {
+                output_dir,
+                frames: self.turntable_frames,
+                hidden: hidden(),
+            });
+        } else if let Some(object_id) = export
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("Godot prop", &["glb"])
                 .set_file_name("prop.glb")
                 .save_file()
         {
             let collision = prefs.godot_collision;
-            let hidden = self
-                .viewport
-                .hidden
-                .iter()
-                .filter_map(|&i| rev.parts.get(i).map(|part| part.id.clone()))
-                .collect();
             self.start(Action::ExportGodot {
                 path,
                 object_id,
                 collision,
-                hidden,
+                hidden: hidden(),
             });
         }
     }

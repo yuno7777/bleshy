@@ -77,7 +77,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "bleshy_exec",
-            "description": "Execute compact pipe-style Bleshy DSL (`dsl`) or structured JSON Command (`command` / `commands`). Discover quality and creative presets with generation_profiles (detailed for defaults). Use generate with intent, optional preset, quality and style overrides, then set_generation_profile for a selected object. Browse inspect_regions with query or parent and offset. Replay export_recipe results via generate_variants (v1, source, count 1-8, request, optional validate_only).",
+            "description": "Execute compact pipe-style Bleshy DSL (`dsl`) or structured JSON Command (`command` / `commands`). Discover quality and creative presets with generation_profiles (detailed for defaults). Use generate with intent, optional preset, quality and style overrides, then set_generation_profile for a selected object. Browse inspect_regions with query or parent and offset. Replay export_recipe results via generate_variants (v1, source, count 1-8, request, optional validate_only). For a 360-degree PNG loop use render_turntable with a new output_dir and frames (4-120).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
