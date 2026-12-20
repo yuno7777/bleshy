@@ -379,8 +379,10 @@ impl Studio {
         self.status.clear();
         self.proposal = None;
         self.review = matches!(&action,Action::Command(v) if (v["op"]=="generate_asset" && self.concept)||self.pending.as_ref()==Some(v));
-        let source = if matches!(action, Action::View | Action::Edit { .. })
-            || matches!(&action,Action::Command(v) if v["op"]!="generate_asset" && v["op"]!="import_neural_draft")
+        let source = if matches!(
+            action,
+            Action::View | Action::Edit { .. } | Action::ExportGodot { .. }
+        ) || matches!(&action,Action::Command(v) if v["op"]!="generate_asset" && v["op"]!="import_neural_draft")
         {
             self.dir.clone()
         } else {
@@ -455,6 +457,10 @@ impl Studio {
         self.task = None;
         self.chat.sending = false;
         match reply {
+            Reply::Exported => {
+                self.status = "Saved Godot prop with static collision".into();
+                let _ = fs::remove_dir(dir);
+            }
             Reply::Analysis(msg) => {
                 if dir.join("depth.png").is_file() {
                     self.reference(&dir.join("depth.png"), ctx);

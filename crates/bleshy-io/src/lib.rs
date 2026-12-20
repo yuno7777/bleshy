@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod gltf_io;
+pub mod godot;
 pub mod native;
 pub mod obj;
 pub mod stl;

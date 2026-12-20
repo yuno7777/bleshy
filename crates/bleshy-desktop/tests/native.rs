@@ -31,6 +31,45 @@ fn worker(dir: &Path, action: Value, source: Option<&Path>) -> Value {
     serde_json::from_slice(&fs::read(dir.join("reply.json")).unwrap()).unwrap()
 }
 #[test]
+fn godot_export_reads_a_revision_without_publishing_an_edit() {
+    let src = tempfile::tempdir().unwrap();
+    let original = worker(src.path(), json!({"Generate":"oak chair"}), None);
+    let group = &original["Scene"]["parts"][0]["region"];
+    assert!(group.is_string());
+    let scene = fs::read(src.path().join("scene.bscene.json")).unwrap();
+    let model = fs::read(src.path().join("model.glb")).unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let path = dst.path().join("chair.glb");
+    let reply = worker(
+        dst.path(),
+        json!({"ExportGodot":{"object_id":group,"path":path,"collision":"part_boxes",
+            "hidden":[original["Scene"]["parts"][0]["id"]]}}),
+        Some(src.path()),
+    );
+    assert_eq!(reply, "Exported");
+    let export = fs::read(path).unwrap();
+    let size = u32::from_le_bytes(export[12..16].try_into().unwrap()) as usize;
+    let glb: Value = serde_json::from_slice(&export[20..20 + size]).unwrap();
+    // One hidden part removed and one collision helper added.
+    assert_eq!(
+        glb["nodes"].as_array().unwrap().len(),
+        original["Scene"]["parts"].as_array().unwrap().len()
+    );
+    let has_proxy = |buf: &[u8]| {
+        buf.windows(b"Collision-colonly".len())
+            .any(|s| s == b"Collision-colonly")
+    };
+    assert!(has_proxy(&export));
+    assert!(!has_proxy(&model));
+    assert!(!dst.path().join("scene.bscene.json").exists());
+    assert_eq!(
+        fs::read(src.path().join("scene.bscene.json")).unwrap(),
+        scene
+    );
+    assert_eq!(fs::read(src.path().join("model.glb")).unwrap(), model);
+}
+
+#[test]
 fn cinematic_workflow_preserves_lighting_and_frames_wide_stills() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -132,13 +132,14 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "bleshy_export",
-            "description": "Export scene or single object to GLB, glTF, OBJ, STL, or native .bscene.json.",
+            "description": "Export a scene to GLB, glTF or native JSON, or a mesh to OBJ or STL. Set godot_collision for a bottom-centered static GLB prop. Only the Godot GLB mode supports object_id for a subtree.",
             "inputSchema": {
                 "type": "object",
                 "required": ["path"],
                 "properties": {
                     "path": { "type": "string" },
-                    "object_id": { "type": "string" }
+                    "object_id": { "type": "string" },
+                    "godot_collision": { "enum": ["box", "part_boxes"] }
                 }
             }
         },
@@ -548,10 +549,17 @@ fn dispatch_tool(session: &mut McpSession, name: &str, args: &Value) -> Result<V
                 .map(serde_json::from_value)
                 .transpose()
                 .map_err(|e| format!("invalid object_id: {e}"))?;
-            let resp = session.engine.execute(Command::ExportAsset {
-                path: PathBuf::from(path),
-                object_id,
-            });
+            let path = PathBuf::from(path);
+            let command = match args.get("godot_collision") {
+                Some(mode) => Command::ExportGodotProp {
+                    path,
+                    object_id,
+                    collision: serde_json::from_value(mode.clone())
+                        .map_err(|e| format!("invalid godot_collision: {e}"))?,
+                },
+                None => Command::ExportAsset { path, object_id },
+            };
+            let resp = session.engine.execute(command);
             Ok(serde_json::to_value(resp).unwrap_or(Value::Null))
         }
         "bleshy_workflow" => {

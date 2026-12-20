@@ -28,6 +28,12 @@ pub enum Action {
     Command(Value),
     Workflow(String),
     Import(PathBuf),
+    ExportGodot {
+        path: PathBuf,
+        object_id: Option<String>,
+        collision: bleshy_io::godot::Collision,
+        hidden: Vec<String>,
+    },
     Edit {
         part: Part,
         hex: Option<String>,
@@ -76,6 +82,7 @@ pub struct Revision {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
     Scene(Revision),
+    Exported,
     Message(String),
     Analysis(String),
     Failed(String),
@@ -180,6 +187,28 @@ pub(super) fn run(dir: &Path, job: Request) -> Result<Reply> {
         )?;
     }
     match job.action {
+        Action::ExportGodot {
+            path,
+            object_id,
+            collision,
+            hidden,
+        } => {
+            for id in hidden {
+                let id = id.parse::<bleshy_core::ObjectId>()?;
+                e.scene
+                    .objects
+                    .get_mut(&id)
+                    .ok_or("Missing hidden part")?
+                    .visible = false;
+            }
+            exec(
+                &mut e,
+                json!({
+                    "op":"export_godot_prop", "object_id":object_id, "path":path, "collision":collision
+                }),
+            )?;
+            return Ok(Reply::Exported);
+        }
         Action::Command(value) => {
             if let Some(id) = value["object_id"].as_str() {
                 let obj = e

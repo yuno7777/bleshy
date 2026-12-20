@@ -544,6 +544,12 @@ pub enum Command {
     ListHistory,
 
     // Asset I/O
+    ExportGodotProp {
+        path: PathBuf,
+        object_id: Option<ObjectId>,
+        #[serde(default)]
+        collision: bleshy_io::godot::Collision,
+    },
     ExportAsset {
         path: PathBuf,
         object_id: Option<ObjectId>,
@@ -2774,6 +2780,23 @@ impl CommandEngine {
                     vec![],
                     None,
                 ))
+            }
+            Command::ExportGodotProp {
+                path,
+                object_id,
+                collision,
+            } => {
+                let report = bleshy_io::godot::export_godot_prop(
+                    &self.scene,
+                    &path,
+                    object_id,
+                    collision,
+                    &self.budgets,
+                )?;
+                let mut data = json!(report);
+                data["path"] = json!(path);
+                data["collision"] = json!(collision);
+                Ok(("Exported static Godot prop".into(), data, vec![], None))
             }
             Command::ExportAsset { path, object_id } => {
                 let fmt = AssetFormat::from_path(&path)?;

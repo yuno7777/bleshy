@@ -1,6 +1,7 @@
 use super::*;
 use bleshy_commands::generation::{Allocation, CreativePreset, Optimization, Purpose, Style};
 use bleshy_core::GenerationProfile as Q;
+use bleshy_io::godot::Collision;
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -100,6 +101,7 @@ pub struct Preferences {
     pub seed: u32,
     pub density: u8,
     pub widescreen: bool,
+    pub godot_collision: Collision,
 }
 impl Preferences {
     fn apply(&mut self, preset: CreativePreset) {
@@ -351,6 +353,7 @@ impl Studio {
     pub fn quality_controls(&mut self, ui: &mut Ui) {
         let prefs = &mut self.prefs;
         let old = prefs.clone();
+        let mut export = None;
         ui.add_space(4.);
         slider(ui, &mut prefs.quality);
         ui.spacing_mut().item_spacing.y = 4.;
@@ -378,6 +381,34 @@ impl Studio {
                         ui.small(format!("{} triangles", rev.triangles));
                         if ui.small_button("Edit parts").clicked() {
                             self.page = 1;
+                        }
+                    });
+                    ui.menu_button("Export for Godot", |ui| {
+                        ui.strong("Static collision");
+                        ui.radio_value(&mut prefs.godot_collision, Collision::Box, "One box")
+                            .on_hover_text("For solid props such as crates. Fills all gaps.");
+                        ui.radio_value(
+                            &mut prefs.godot_collision,
+                            Collision::PartBoxes,
+                            "Box per part",
+                        )
+                        .on_hover_text("Keeps gaps between parts. Up to 256 visible mesh nodes.");
+                        ui.separator();
+                        if ui.button("Export visible scene").clicked() {
+                            export = Some(None);
+                            ui.close();
+                        }
+                        if let Some(part) = rev.parts.get(self.selected) {
+                            if let Some(group) = &part.region
+                                && ui.button("Export selected group").clicked()
+                            {
+                                export = Some(Some(group.clone()));
+                                ui.close();
+                            }
+                            if ui.button("Export selected part").clicked() {
+                                export = Some(Some(part.id.clone()));
+                                ui.close();
+                            }
                         }
                     });
                 }
@@ -422,6 +453,27 @@ impl Studio {
         });
         if *prefs != old {
             prefs.save(&self.root);
+        }
+        if let Some(object_id) = export
+            && let Some(rev) = &self.rev
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("Godot prop", &["glb"])
+                .set_file_name("prop.glb")
+                .save_file()
+        {
+            let collision = prefs.godot_collision;
+            let hidden = self
+                .viewport
+                .hidden
+                .iter()
+                .filter_map(|&i| rev.parts.get(i).map(|part| part.id.clone()))
+                .collect();
+            self.start(Action::ExportGodot {
+                path,
+                object_id,
+                collision,
+                hidden,
+            });
         }
     }
     pub fn quality_override(&mut self, ui: &mut Ui) {

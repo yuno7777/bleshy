@@ -6,6 +6,47 @@ fn call(e: &mut CommandEngine, v: Value) -> Value {
     assert!(r.ok, "{:?}", r.error);
     r.data.unwrap()
 }
+
+#[test]
+fn godot_prop_export_is_scoped_and_preserves_the_source_and_destination_on_error() {
+    let mut e = CommandEngine::new("props", Default::default());
+    let root = call(
+        &mut e,
+        json!({"op":"generate","intent":"teal radio","preset":"indie_game"}),
+    );
+    call(
+        &mut e,
+        json!({"op":"generate","name":"Other","intent":"oak bookshelf","preset":"product"}),
+    );
+    assert!(!e.scene.textures.is_empty());
+    let path = std::env::temp_dir().join(format!("{}.glb", e.scene.id));
+    let before = serde_json::to_value(&e.scene).unwrap();
+    let mut cmd = json!({"op":"export_godot_prop","path":path,"object_id":root["root_id"]});
+    let result = call(&mut e, cmd.clone());
+    assert_eq!(result["visual_nodes"], root["part_count"]);
+    assert_eq!(result["collision_triangles"], 12);
+    let bytes = std::fs::read(&path).unwrap();
+    let size = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let doc: Value = serde_json::from_slice(&bytes[20..20 + size]).unwrap();
+    assert!(doc.get("images").is_none());
+    assert!(doc["materials"].as_array().unwrap().len() < e.scene.materials.definitions.len());
+    assert!(!doc.to_string().contains("Other"));
+    assert!(
+        doc["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["name"] == "Collision-convcolonly")
+    );
+    assert_eq!(serde_json::to_value(&e.scene).unwrap(), before);
+    cmd["collision"] = json!("invalid");
+    assert!(serde_json::from_value::<bleshy_commands::Command>(cmd.clone()).is_err());
+    cmd["collision"] = json!("part_boxes");
+    cmd["object_id"] = json!(bleshy_core::ObjectId::new());
+    assert!(!e.execute(serde_json::from_value(cmd).unwrap()).ok);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    std::fs::remove_file(path).unwrap();
+}
 #[test]
 fn compound_heads_and_functional_interfaces() {
     for (intent, family, part) in [
