@@ -167,7 +167,7 @@ fn exec(e: &mut CommandEngine, cmd: Value) -> Result<()> {
     Ok(())
 }
 
-fn run(dir: &Path, job: Request) -> Result<Reply> {
+pub(super) fn run(dir: &Path, job: Request) -> Result<Reply> {
     let mut e = CommandEngine::new("Bleshy", limits());
     let mut label = String::from("Study");
     if let Some(prev) = job.source {

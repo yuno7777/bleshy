@@ -20,11 +20,23 @@ Choose **Settings > AI provider**. Native generation remains offline. See the [p
 - **OpenAI API** uses a separately billed API key and a Chat Completions model ID. The masked key is session-only. Forget it in Settings or switch providers. Studio saves the provider choice and model ID. There is no automatic billing fallback.
 - **Configured endpoint** retains the existing environment option. Set `BLESHY_CHAT_URL`, `BLESHY_CHAT_MODEL` and optionally `BLESHY_CHAT_KEY` before launching. HTTPS is required outside loopback. This mode sends conversation text only and keeps temporary history.
 
-Codex text appears as it arrives. [See the in-progress view with sample text](codex-stream.png). Stop discards the partial reply and leaves your draft available for retry. Finish proposals stay hidden until the turn succeeds and Studio validates the response. OpenAI API and custom endpoints still return complete replies.
+Codex text appears as it arrives. [See the in-progress view with sample text](codex-stream.png). Stop discards the partial reply and leaves your draft available for retry. Edit proposals stay hidden until the turn succeeds and Studio validates the response. OpenAI API and custom endpoints still return complete replies.
 
 Select a part, open **Chat** and try **Give this dial a brushed brass finish**. Choose **Preview finish** for a valid proposal, then accept or reject the rendered revision. The original part must still be selected. Accepting replaces textures with an opaque, non-emissive finish. Ctrl+Z restores the prior revision. Copy a plain reply into Create with **Use as brief**.
 
-Codex and OpenAI API receive recent conversation pairs (about 48 KB maximum), the question, scene title, selected part name and part count. Studio saves completed turns in separate plain-text transcripts under the local Studio profile's `chats` folder once a scene exists. Keep secrets out of messages. Start a new project before changing accounts on a shared device. Startup and undo/redo restore history. Exporting a scene does not transfer chat files. The model does not see the full transcript on long threads, images, mesh data or the results of manual edits.
+Codex and OpenAI API can propose one edit per turn. Preview it, check the target and the rendered result, then choose **Accept** or **Reject**. Only Studio supplies the target ID. A new revision clears the proposal. [See a bedroom preview with a sample chat reply](scene-edit.png).
+
+| Try asking | Scope |
+| --- | --- |
+| Make the dial 25% wider along X | Selected part only. Relative scale factors range from 0.5 to 2 per local axis. |
+| Move this part up 0.1 units | Offset along parent axes, up to one unit per axis. |
+| Bevel the selected part | Adds a two-segment edge modifier with width 0.01. |
+| Switch this bedroom to night lighting | Generated environments support day and night lighting presets. Check the rendered result in Render. |
+| Move the desk closer to the window | Layout presets also include a larger desk, worktop clutter and more spacious architecture. These require compatible regions. |
+
+Check for overlaps before accepting. Layout changes use preset transforms, and the model cannot inspect clearance or see the viewport. A night preset changes lights without changing the sky or exterior. Configured custom endpoints remain text-only.
+
+Codex and OpenAI API receive recent conversation pairs (about 48 KB maximum), the question, scene title, selected part name, part count and whether the scene is a generated environment. Studio saves completed turns in separate plain-text transcripts under the local Studio profile's `chats` folder once a scene exists. Keep secrets out of messages. Start a new project before changing accounts on a shared device. Startup and undo/redo restore history. Exporting a scene does not transfer chat files. The model does not see the full transcript on long threads, images, mesh data or the results of manual edits.
 
 ## Capability matrix
 
