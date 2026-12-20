@@ -1,0 +1,5 @@
+[
+  {"op":"generate","intent":"oak chair","preset":"indie_game","quality":"standard","seed":42},
+  {"op":"export_godot_prop","path":"box.glb","collision":"box"},
+  {"op":"export_godot_prop","path":"part_boxes.glb","collision":"part_boxes"}
+]

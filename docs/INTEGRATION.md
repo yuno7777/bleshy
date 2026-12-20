@@ -107,6 +107,25 @@ For a stylized outdoor scene with a repeatable layout, try this command.
 
 Explicit fields override the preset. Quality inheritance, generation route and resource ceilings stay independent. The result reports the resolved style, purpose and optimization. A version 1 `generate_variants` request accepts the same fields inside `request`. Presets affect native construction. They do not change a headless client's UI or set its output dimensions. For a wide still, set `width` and `height` on `render_view`.
 
+## Static props for Godot
+
+Use `bleshy_export` with a GLB destination and `godot_collision`. For a single group, pass the `root_id` returned by generation as `object_id`. An individual mesh ID works too. Omitting the ID exports the visible scene.
+
+```json
+{"path":"chair.glb","object_id":"ROOT_ID","godot_collision":"part_boxes"}
+```
+
+In CLI batches and `bleshy_exec`, use `export_godot_prop` with `collision` instead. Try the [chair example](../examples/godot-chair.json) to produce both variants. The response includes the source pivot, size, visual node count and collision triangle count. Rust callers can use [export_godot_prop](../crates/bleshy-io/src/godot.rs).
+
+| Mode | Collision geometry | Limit including instances |
+| --- | --- | --- |
+| `box` (default) | One convex box around the selection | 1,024 visible mesh nodes |
+| `part_boxes` | One static triangle mesh combining the boxes around individual parts | 256 visible mesh nodes |
+
+Bounds are world-axis aligned. Each box adds 12 triangles. The engine counts expanded instances and collision geometry against the geometry limits. Flat boxes and skinned selections are rejected. Export preserves world orientation, shifts the bottom center of the visible bounds to the origin and leaves the source scene intact. Only materials and textures referenced by the selection are included.
+
+The file uses [Godot's collision import hints](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html). Other viewers can display the collision mesh as solid geometry. Use ordinary `export_asset` for a visual-only GLB. See the [Studio guide](milestone7/README.md#export-a-static-prop-for-godot) for a physics check.
+
 ## Rust and architecture
 
 Use the workspace path dependencies bleshy-commands and serde_json. The [native command tests](../crates/bleshy-commands/tests/alpha.rs) demonstrate the Rust interface and rollback. Run `cargo test --locked -p bleshy-commands --test alpha`. The desktop delegates commands to isolated workers. The CLI and MCP use the same dispatcher without requiring a GUI. Scene objects refer to mesh and material IDs and carry local transforms.

@@ -42,6 +42,29 @@ python docs/milestone7/check_presets.py target/debug/bleshy-desktop.exe
 
 The check uses a fresh MCP process and a Studio workflow for each preset. It compares resolved settings, editable parts, triangle counts, exported GLB geometry and PNG dimensions. Each run writes local evidence under `out/preset-check-*`. Windows CI runs the same check. For a discrepancy, use the failing preset and seed 42, inspect the saved scene and render, add a regression test, then rerun all six cases. Inspect the images separately for framing, surface quality and silhouette changes.
 
+## Export a static prop for Godot
+
+In **Create → Game**, generate an **oak chair**. Open **Export for Godot** and choose a collision mode. Export the visible scene, the selected mesh or its immediate parent group. Hidden parts stay out of the file. The exported prop sits on the ground at the origin. Studio keeps your scene and undo history intact.
+
+![Studio Game workspace with a generated chair and the Export for Godot control](godot-chair.png)
+
+- **One box** is useful for solid props such as crates. It fills in the space between chair legs.
+- **Box per part** preserves gaps between separate parts. The boxes follow world axes, so rotated pieces and curved surfaces can have extra collision area. This mode creates one static triangle mesh for the whole prop.
+
+Import the GLB with Godot's default scene import settings. For general viewers, use the regular **Export GLB** button. [See limits and agent commands](../INTEGRATION.md#static-props-for-godot).
+
+### Optional Godot smoke test
+
+Create an empty Godot 4 project and copy [godot-chair.json](../../examples/godot-chair.json) and [check_godot.gd](check_godot.gd) to its root. With the Bleshy CLI and Godot on PATH, run these commands in the project directory. Use `bleshy-cli.exe` for the packaged Windows CLI.
+
+```sh
+bleshy batch godot-chair.json
+godot --headless --import
+godot --headless --script check_godot.gd
+```
+
+Both files should import with a static body and a seat that stops a downward ray. A horizontal ray below the seat should pass only in the per-part version. Tested with Godot 4.7.2 on Windows x64. Running Studio or exporting a prop does not require Godot.
+
 ## GPU PBR viewport
 
 Studio's interactive 3D viewport renders through the shared `bleshy-render` GPU pipeline with cached mesh/texture uploads, DPI-aware physical pixel resolution, 4x MSAA, PCF shadows, studio cyclorama backdrops, analytic 3D ground grid, SSAO, and smooth silhouette selection outlines. See the [dark studio viewport](viewport-gpu-dark.png) and [light studio viewport](viewport-gpu-light.png).
