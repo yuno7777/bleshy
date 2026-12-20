@@ -199,9 +199,17 @@ impl CpuRasterRenderer {
                     .get(&slot)
                     .copied()
                     .or_else(|| mesh.material_slots.get(slot as usize).and_then(|o| *o));
-                let mat_def = mat_id
-                    .and_then(|id| scene.materials.resolve(id).ok())
-                    .unwrap_or_else(|| MaterialDefinition::new("default"));
+                let mat_def = if config.solid_clay_override {
+                    let mut clay = MaterialDefinition::new("studio_clay");
+                    clay.base_color = LinearColor::rgb(0.36, 0.38, 0.41);
+                    clay.metallic = 0.0;
+                    clay.roughness = 0.48;
+                    clay
+                } else {
+                    mat_id
+                        .and_then(|id| scene.materials.resolve(id).ok())
+                        .unwrap_or_else(|| MaterialDefinition::new("default"))
+                };
                 let mat_slot_idx = material_table.len() as u32;
                 let base_tex = mat_def
                     .textures
@@ -924,6 +932,20 @@ fn eval_background(ctx: &ShadeContext<'_>, v_frac: f32) -> [f32; 4] {
     match ctx.config.background {
         BackgroundMode::Transparent => [0.0, 0.0, 0.0, 0.0],
         BackgroundMode::Solid { color } => [color.r, color.g, color.b, color.a],
+        BackgroundMode::StudioBackdrop {
+            center,
+            edge,
+            top_lift,
+        } => {
+            let t = (1.0 - v_frac).clamp(0.0, 1.0);
+            let radial = ((v_frac - 0.5).abs() * 1.9).clamp(0.0, 1.0);
+            let c0 = Vec3::new(center.r, center.g, center.b);
+            let c1 = Vec3::new(edge.r, edge.g, edge.b);
+            let ct = Vec3::new(top_lift.r, top_lift.g, top_lift.b);
+            let grad = c0.lerp(c1, radial * radial);
+            let c = grad.lerp(ct, t * 0.16 * (1.0 - radial * 0.6));
+            [c.x, c.y, c.z, 1.0]
+        }
         BackgroundMode::SkyGradient => {
             let t = (1.0 - v_frac).clamp(0.0, 1.0);
             let c = if t >= 0.5 {

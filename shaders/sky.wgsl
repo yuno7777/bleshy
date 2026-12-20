@@ -5,7 +5,7 @@ struct SkyUniform {
     sky_zenith: vec4<f32>,
     sky_horizon: vec4<f32>,
     ground_color: vec4<f32>,
-    // rgb = solid_bg_color, w = mode (0=sky_gradient, 1=solid, 2=transparent)
+    // rgb = solid_bg_color, w = mode (0=sky_gradient, 1=solid, 2=transparent, 3=studio_backdrop)
     bg_mode: vec4<f32>,
 };
 
@@ -34,6 +34,14 @@ fn fs_sky(in: VsOut) -> @location(0) vec4<f32> {
     }
     if (mode == 1) {
         return vec4<f32>(sky.bg_mode.rgb, 1.0);
+    }
+    if (mode == 3) {
+        // Subtle studio cyclorama backdrop gradient (center -> outer vignette edge).
+        let radial = smoothstep(0.0, 1.35, length(in.ndc * vec2<f32>(0.82, 0.96)));
+        let top_lift = clamp(in.ndc.y * 0.5 + 0.5, 0.0, 1.0);
+        let grad = mix(sky.sky_horizon.rgb, sky.ground_color.rgb, radial);
+        let lifted = mix(grad, sky.sky_zenith.rgb, top_lift * 0.16 * (1.0 - radial * 0.6));
+        return vec4<f32>(lifted, 1.0);
     }
     let far_p = sky.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let near_p = sky.inv_view_proj * vec4<f32>(in.ndc, 0.0, 1.0);

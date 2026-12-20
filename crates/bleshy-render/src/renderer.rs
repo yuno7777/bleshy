@@ -6,14 +6,19 @@ use crate::config::{
     BackgroundMode, MultiAngleReport, RenderConfig, RenderMetadata, RenderPassKind,
 };
 use crate::context::GpuContext;
-use crate::{SHADER_OUTLINE, SHADER_PBR_MAIN, SHADER_POSTPROCESS, SHADER_SHADOW, SHADER_SKY};
+use crate::{
+    SHADER_GROUND, SHADER_MASK, SHADER_OUTLINE, SHADER_PBR_MAIN, SHADER_POSTPROCESS, SHADER_SHADOW,
+    SHADER_SKY,
+};
 use bleshy_core::{
     BleshyError, BleshyResult, ErrorCode, MeshId, ObjectId, ResourceBudgets, RevisionId, TextureId,
 };
 use bleshy_material::{AlphaMode, MaterialDefinition, ShadingModel};
-use bleshy_math::{BoundingSphere, Mat3, Mat4, Vec3, look_at_rh, normalize_safe, orthographic_rh};
+use bleshy_math::{
+    BoundingSphere, LinearColor, Mat3, Mat4, Vec3, look_at_rh, normalize_safe, orthographic_rh,
+};
 use bleshy_mesh::{GpuVertex, RenderMesh};
-use bleshy_scene::{InspectionView, LightKind, Scene};
+use bleshy_scene::{CameraProjection, InspectionView, LightKind, Scene};
 use bleshy_texture::Texture;
 use bytemuck::{Pod, Zeroable};
 use image::{ImageFormat, Rgba, RgbaImage};
@@ -102,10 +107,22 @@ struct SkyUniformGpu {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+struct GroundUniformGpu {
+    plane: [f32; 4],
+    params: [f32; 4],
+    minor_color: [f32; 4],
+    major_color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct PostUniformGpu {
     params: [f32; 4],
     effects: [f32; 4],
     white_balance: [f32; 4],
+    viewport_fx: [f32; 4],
+    sel_color: [f32; 4],
+    hov_color: [f32; 4],
 }
 
 struct GpuMesh {
@@ -146,6 +163,8 @@ struct CachedTargets {
     depth_view: wgpu::TextureView,
     _depth_1x_tex: Option<wgpu::Texture>,
     depth_1x_view: Option<wgpu::TextureView>,
+    _sel_mask_tex: wgpu::Texture,
+    sel_mask_view: wgpu::TextureView,
     out_tex: wgpu::Texture,
     out_view: wgpu::TextureView,
     staging: wgpu::Buffer,
@@ -160,6 +179,7 @@ pub struct HeadlessRenderer {
     shadow_bgl: wgpu::BindGroupLayout,
     outline_scene_bgl: wgpu::BindGroupLayout,
     outline_mat_bgl: wgpu::BindGroupLayout,
+    ground_bgl: wgpu::BindGroupLayout,
     sky_bgl: wgpu::BindGroupLayout,
     post_bgl: wgpu::BindGroupLayout,
 
@@ -176,7 +196,11 @@ pub struct HeadlessRenderer {
     depth_prepass_pipeline: wgpu::RenderPipeline,
     outline_1x: wgpu::RenderPipeline,
     outline_4x: wgpu::RenderPipeline,
-    wireframe_pipeline: wgpu::RenderPipeline,
+    wireframe_1x: wgpu::RenderPipeline,
+    wireframe_4x: wgpu::RenderPipeline,
+    ground_1x: wgpu::RenderPipeline,
+    ground_4x: wgpu::RenderPipeline,
+    mask_pipeline: wgpu::RenderPipeline,
     sky_1x: wgpu::RenderPipeline,
     sky_4x: wgpu::RenderPipeline,
     post_pipeline: wgpu::RenderPipeline,
@@ -187,6 +211,7 @@ pub struct HeadlessRenderer {
 
     white_tex_view: wgpu::TextureView,
     flat_normal_view: wgpu::TextureView,
+    black_tex_view: wgpu::TextureView,
 
     mesh_cache: HashMap<(MeshId, Option<ObjectId>), GpuMesh>,
     tex_cache: HashMap<TextureId, GpuTex>,
@@ -229,6 +254,14 @@ impl HeadlessRenderer {
         let post_sm = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("postprocess"),
             source: wgpu::ShaderSource::Wgsl(SHADER_POSTPROCESS.into()),
+        });
+        let ground_sm = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ground"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_GROUND.into()),
+        });
+        let mask_sm = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mask"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_MASK.into()),
         });
 
         let scene_bgl = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -291,6 +324,10 @@ impl HeadlessRenderer {
             label: Some("outline_mat_bgl"),
             entries: &[bgl_uniform(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
         });
+        let ground_bgl = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ground_bgl"),
+            entries: &[bgl_uniform(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+        });
         let sky_bgl = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sky_bgl"),
             entries: &[bgl_uniform(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
@@ -316,6 +353,7 @@ impl HeadlessRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                bgl_tex_2d(4),
             ],
         });
 
@@ -332,6 +370,11 @@ impl HeadlessRenderer {
         let outline_layout = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("outline_layout"),
             bind_group_layouts: &[Some(&outline_scene_bgl), Some(&outline_mat_bgl)],
+            immediate_size: 0,
+        });
+        let ground_layout = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ground_layout"),
+            bind_group_layouts: &[Some(&scene_bgl), Some(&ground_bgl)],
             immediate_size: 0,
         });
         let sky_layout = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -357,7 +400,11 @@ impl HeadlessRenderer {
         let depth_prepass_pipeline = create_depth_prepass_pipeline(dev, &shadow_layout, &shadow_sm);
         let outline_1x = create_outline_pipeline(dev, &outline_layout, &outline_sm, 1);
         let outline_4x = create_outline_pipeline(dev, &outline_layout, &outline_sm, 4);
-        let wireframe_pipeline = create_wireframe_pipeline(dev, &outline_layout, &outline_sm);
+        let wireframe_1x = create_wireframe_pipeline(dev, &outline_layout, &outline_sm, 1);
+        let wireframe_4x = create_wireframe_pipeline(dev, &outline_layout, &outline_sm, 4);
+        let ground_1x = create_ground_pipeline(dev, &ground_layout, &ground_sm, 1);
+        let ground_4x = create_ground_pipeline(dev, &ground_layout, &ground_sm, 4);
+        let mask_pipeline = create_mask_pipeline(dev, &outline_layout, &mask_sm);
         let sky_1x = create_sky_pipeline(dev, &sky_layout, &sky_sm, 1);
         let sky_4x = create_sky_pipeline(dev, &sky_layout, &sky_sm, 4);
         let post_pipeline = create_post_pipeline(dev, &post_layout, &post_sm);
@@ -407,6 +454,15 @@ impl HeadlessRenderer {
             &[128, 128, 255, 255],
             wgpu::TextureFormat::Rgba8Unorm,
         );
+        let black_tex = upload_rgba_tex(
+            dev,
+            &ctx.queue,
+            "default_black",
+            1,
+            1,
+            &[0, 0, 0, 0],
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
 
         Ok(Self {
             ctx,
@@ -415,6 +471,7 @@ impl HeadlessRenderer {
             shadow_bgl,
             outline_scene_bgl,
             outline_mat_bgl,
+            ground_bgl,
             sky_bgl,
             post_bgl,
             pbr_layout,
@@ -429,7 +486,11 @@ impl HeadlessRenderer {
             depth_prepass_pipeline,
             outline_1x,
             outline_4x,
-            wireframe_pipeline,
+            wireframe_1x,
+            wireframe_4x,
+            ground_1x,
+            ground_4x,
+            mask_pipeline,
             sky_1x,
             sky_4x,
             post_pipeline,
@@ -438,6 +499,7 @@ impl HeadlessRenderer {
             post_sampler,
             white_tex_view: white_tex.create_view(&Default::default()),
             flat_normal_view: flat_normal_tex.create_view(&Default::default()),
+            black_tex_view: black_tex.create_view(&Default::default()),
             mesh_cache: HashMap::new(),
             tex_cache: HashMap::new(),
             frame_counter: 0,
@@ -566,19 +628,21 @@ impl HeadlessRenderer {
                 LightKind::Spot { direction, .. } => Some(normalize_safe(direction, Vec3::NEG_Y)),
                 _ => None,
             });
-        let (light_vp, shadows_active) = if config.shadows_enabled
+        let (light_vp, shadows_active, shadow_normal_off, shadow_depth_bias) = if config
+            .shadows_enabled
             && !is_diag
             && let Some(dir) = shadow_dir
         {
             let bs = BoundingSphere::from_aabb(&scene_aabb);
-            let r = bs.radius.max(1.0) * 1.4;
+            let r = bs.radius.max(0.2) * 1.45;
             let light_pos = bs.center - dir * (r * 2.5);
             let up = if dir.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
             let lv = look_at_rh(light_pos, bs.center, up);
             let lp = orthographic_rh(-r, r, -r, r, 0.05, r * 6.0);
-            (lp * lv, true)
+            let normal_off = (r * 0.004).clamp(0.0006, 0.018);
+            (lp * lv, true, normal_off, 0.0014)
         } else {
-            (Mat4::IDENTITY, false)
+            (Mat4::IDENTITY, false, 0.012, 0.0018)
         };
 
         // Prune stale GPU cache entries from previous scenes BEFORE collecting draws
@@ -609,6 +673,7 @@ impl HeadlessRenderer {
 
         // Collect draw items with frustum culling, uploading/caching meshes & textures.
         struct DrawItem {
+            object_id: ObjectId,
             mesh_key: (MeshId, Option<ObjectId>),
             index_offset: u32,
             index_count: u32,
@@ -623,7 +688,7 @@ impl HeadlessRenderer {
         let mut draws: Vec<DrawItem> = Vec::new();
         let mut total_tris = 0usize;
         let mut total_instances = 0usize;
-        let need_wireframe = config.pass == RenderPassKind::Wireframe;
+        let need_wireframe = config.pass == RenderPassKind::Wireframe || config.wireframe_overlay;
 
         let obj_ids: Vec<_> = scene.objects.keys().copied().collect();
         for (obj_idx, oid) in obj_ids.iter().enumerate() {
@@ -688,9 +753,17 @@ impl HeadlessRenderer {
                             .get(sub.material_slot as usize)
                             .and_then(|m| *m)
                     });
-                let mat = mat_id
-                    .and_then(|mid| scene.materials.resolve(mid).ok())
-                    .unwrap_or_else(|| MaterialDefinition::new("default"));
+                let mat = if config.solid_clay_override {
+                    let mut clay = MaterialDefinition::new("studio_clay");
+                    clay.base_color = LinearColor::rgb(0.36, 0.38, 0.41);
+                    clay.metallic = 0.0;
+                    clay.roughness = 0.48;
+                    clay
+                } else {
+                    mat_id
+                        .and_then(|mid| scene.materials.resolve(mid).ok())
+                        .unwrap_or_else(|| MaterialDefinition::new("default"))
+                };
 
                 // Upload referenced textures if present in scene (including emissive maps + full mipmaps).
                 for tid in [
@@ -718,6 +791,7 @@ impl HeadlessRenderer {
                 });
 
                 draws.push(DrawItem {
+                    object_id: *oid,
                     mesh_key,
                     index_offset: sub.index_offset,
                     index_count: sub.index_count,
@@ -859,7 +933,12 @@ impl HeadlessRenderer {
                 scene.environment.ground_color.b,
                 lcount as f32,
             ],
-            env_extra: [if has_hdri { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            env_extra: [
+                if has_hdri { 1.0 } else { 0.0 },
+                shadow_normal_off,
+                shadow_depth_bias,
+                0.0,
+            ],
             lights: gpu_lights,
         };
         let scene_buf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1096,6 +1175,7 @@ impl HeadlessRenderer {
 
                 let gkey = gkey_iter.next().flatten();
                 let entry = (
+                    item.object_id,
                     item.mesh_key,
                     item.index_offset,
                     item.index_count,
@@ -1152,7 +1232,7 @@ impl HeadlessRenderer {
             });
             rpass.set_pipeline(&self.shadow_pipeline);
             rpass.set_bind_group(0, &sbg, &[]);
-            for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _, _) in &prepared_opaque {
+            for (_, mkey, ioff, icnt, inst_cnt, _, ibuf, _, _, _) in &prepared_opaque {
                 let gm = &self.mesh_cache[mkey];
                 rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
                 rpass.set_vertex_buffer(1, ibuf.slice(..));
@@ -1162,9 +1242,12 @@ impl HeadlessRenderer {
             }
         }
 
-        // Pass 1b: Optional 1x Depth prepass for SSAO when MSAA > 1 (front-facing back-face-culled depth, zero shadow bias)
-        if config.ssao_strength > 0.01
-            && !is_diag
+        let sel_cfg = &config.selection_highlight;
+        let selection_mask_active = sel_cfg.outline_px > 0.01
+            && (sel_cfg.selected_object.is_some() || sel_cfg.hovered_object.is_some());
+
+        // Pass 1b: Optional 1x Depth prepass for SSAO or selection mask occlusion when MSAA > 1
+        if ((config.ssao_strength > 0.01 && !is_diag) || selection_mask_active)
             && let Some(ref d1x_view) = targets.depth_1x_view
         {
             let du = ShadowUniformGpu {
@@ -1198,7 +1281,7 @@ impl HeadlessRenderer {
             });
             rpass.set_pipeline(&self.depth_prepass_pipeline);
             rpass.set_bind_group(0, &dbg, &[]);
-            for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _, _) in &prepared_opaque {
+            for (_, mkey, ioff, icnt, inst_cnt, _, ibuf, _, _, _) in &prepared_opaque {
                 let gm = &self.mesh_cache[mkey];
                 rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
                 rpass.set_vertex_buffer(1, ibuf.slice(..));
@@ -1208,9 +1291,9 @@ impl HeadlessRenderer {
             }
         }
 
-        // Pass 2: Main HDR Color + Sky + Opaque + Toon Outlines + Sorted Transparency
+        // Pass 2: Main HDR Color + Sky + Opaque + Toon Outlines + Ground Plane + Sorted Transparency
         let sky_uniform = {
-            let (bg_rgb, mode_id) = if is_diag {
+            let (bg_rgb, mode_id, sky_zenith, sky_horizon, ground_color) = if is_diag {
                 let clear = match config.pass {
                     RenderPassKind::Depth => [1.0, 1.0, 1.0],
                     _ => [0.0, 0.0, 0.0],
@@ -1222,34 +1305,81 @@ impl HeadlessRenderer {
                     } else {
                         1.0
                     },
+                    [
+                        scene.environment.sky_zenith.r,
+                        scene.environment.sky_zenith.g,
+                        scene.environment.sky_zenith.b,
+                        1.0,
+                    ],
+                    [
+                        scene.environment.sky_horizon.r,
+                        scene.environment.sky_horizon.g,
+                        scene.environment.sky_horizon.b,
+                        1.0,
+                    ],
+                    [
+                        scene.environment.ground_color.r,
+                        scene.environment.ground_color.g,
+                        scene.environment.ground_color.b,
+                        1.0,
+                    ],
                 )
             } else {
                 match config.background {
-                    BackgroundMode::SkyGradient => ([0.0, 0.0, 0.0], 0.0),
-                    BackgroundMode::Solid { color } => ([color.r, color.g, color.b], 1.0),
-                    BackgroundMode::Transparent => ([0.0, 0.0, 0.0], 2.0),
+                    BackgroundMode::SkyGradient => (
+                        [0.0, 0.0, 0.0],
+                        0.0,
+                        [
+                            scene.environment.sky_zenith.r,
+                            scene.environment.sky_zenith.g,
+                            scene.environment.sky_zenith.b,
+                            1.0,
+                        ],
+                        [
+                            scene.environment.sky_horizon.r,
+                            scene.environment.sky_horizon.g,
+                            scene.environment.sky_horizon.b,
+                            1.0,
+                        ],
+                        [
+                            scene.environment.ground_color.r,
+                            scene.environment.ground_color.g,
+                            scene.environment.ground_color.b,
+                            1.0,
+                        ],
+                    ),
+                    BackgroundMode::Solid { color } => (
+                        [color.r, color.g, color.b],
+                        1.0,
+                        [0.0, 0.0, 0.0, 1.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ),
+                    BackgroundMode::Transparent => (
+                        [0.0, 0.0, 0.0],
+                        2.0,
+                        [0.0, 0.0, 0.0, 1.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ),
+                    BackgroundMode::StudioBackdrop {
+                        center,
+                        edge,
+                        top_lift,
+                    } => (
+                        [0.0, 0.0, 0.0],
+                        3.0,
+                        [top_lift.r, top_lift.g, top_lift.b, 1.0],
+                        [center.r, center.g, center.b, 1.0],
+                        [edge.r, edge.g, edge.b, 1.0],
+                    ),
                 }
             };
             SkyUniformGpu {
                 inv_view_proj: view_proj.inverse().to_cols_array_2d(),
-                sky_zenith: [
-                    scene.environment.sky_zenith.r,
-                    scene.environment.sky_zenith.g,
-                    scene.environment.sky_zenith.b,
-                    1.0,
-                ],
-                sky_horizon: [
-                    scene.environment.sky_horizon.r,
-                    scene.environment.sky_horizon.g,
-                    scene.environment.sky_horizon.b,
-                    1.0,
-                ],
-                ground_color: [
-                    scene.environment.ground_color.r,
-                    scene.environment.ground_color.g,
-                    scene.environment.ground_color.b,
-                    1.0,
-                ],
+                sky_zenith,
+                sky_horizon,
+                ground_color,
                 bg_mode: [bg_rgb[0], bg_rgb[1], bg_rgb[2], mode_id],
             }
         };
@@ -1265,6 +1395,43 @@ impl HeadlessRenderer {
                 binding: 0,
                 resource: sky_buf.as_entire_binding(),
             }],
+        });
+
+        let ground_bg = (config.ground_plane.enabled && !is_diag).then(|| {
+            let gp = &config.ground_plane;
+            let gu = GroundUniformGpu {
+                plane: [
+                    gp.center_xz[0],
+                    gp.center_xz[1],
+                    gp.y_offset,
+                    gp.fade_radius.max(1.0),
+                ],
+                params: [
+                    gp.grid_scale.max(1e-3),
+                    if gp.show_grid { 1.0 } else { 0.0 },
+                    if shadows_active {
+                        gp.shadow_opacity.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    },
+                    gp.line_width_scale.clamp(0.5, 4.0),
+                ],
+                minor_color: gp.minor_color,
+                major_color: gp.major_color,
+            };
+            let gbuf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("ground_ubo"),
+                contents: bytemuck::bytes_of(&gu),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ground_bg"),
+                layout: &self.ground_bgl,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: gbuf.as_entire_binding(),
+                }],
+            })
         });
 
         let outline_scene_buf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1284,9 +1451,14 @@ impl HeadlessRenderer {
         });
 
         let wire_mat_bg = need_wireframe.then(|| {
+            let color = if config.wireframe_overlay && config.pass == RenderPassKind::FinalColor {
+                [0.05, 0.10, 0.16, 1.0]
+            } else {
+                [0.06, 0.78, 0.98, 1.0]
+            };
             let wu = OutlineParamsGpu {
-                color: [0.06, 0.78, 0.98, 1.0],
-                width_pad: [0.0006, 0.0, 0.0, 0.0],
+                color,
+                width_pad: [0.0005, 0.0, 0.0, 0.0],
             };
             let wbuf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("wire_ubo"),
@@ -1340,13 +1512,15 @@ impl HeadlessRenderer {
                 ..Default::default()
             });
 
-            // Background sky or solid fill
+            // Background sky or studio backdrop fill
             rpass.set_pipeline(if msaa > 1 { &self.sky_4x } else { &self.sky_1x });
             rpass.set_bind_group(0, &sky_bg, &[]);
             rpass.draw(0..3, 0..1);
 
             // Opaque geometry (selecting runtime-compiled MaterialGraph pipeline when present!)
-            for (mkey, ioff, icnt, inst_cnt, double_sided, ibuf, mbg, _, gkey) in &prepared_opaque {
+            for (_, mkey, ioff, icnt, inst_cnt, double_sided, ibuf, mbg, _, gkey) in
+                &prepared_opaque
+            {
                 let pipe = if let Some(k) = gkey
                     && let Some(gp) = self.graph_pipelines.get(k)
                 {
@@ -1377,7 +1551,8 @@ impl HeadlessRenderer {
                 } else {
                     &self.outline_1x
                 };
-                for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, outline_opt, _) in &prepared_opaque {
+                for (_, mkey, ioff, icnt, inst_cnt, _, ibuf, _, outline_opt, _) in &prepared_opaque
+                {
                     if let Some(obg) = outline_opt {
                         rpass.set_pipeline(opipe);
                         rpass.set_bind_group(0, &outline_scene_bg, &[]);
@@ -1392,13 +1567,26 @@ impl HeadlessRenderer {
                 }
             }
 
+            // 3D studio floor grid + PCF directional shadow catcher (occluded cleanly by opaque objects)
+            if let Some(ref gbg) = ground_bg {
+                rpass.set_pipeline(if msaa > 1 {
+                    &self.ground_4x
+                } else {
+                    &self.ground_1x
+                });
+                rpass.set_bind_group(0, &scene_bg, &[]);
+                rpass.set_bind_group(1, gbg, &[]);
+                rpass.draw(0..6, 0..1);
+                draw_calls += 1;
+            }
+
             // Sorted transparent objects
             let tpipe_default = if msaa > 1 {
                 &self.pbr_blend_4x
             } else {
                 &self.pbr_blend_1x
             };
-            for (mkey, ioff, icnt, inst_cnt, _, ibuf, mbg, _, gkey) in &prepared_trans {
+            for (_, mkey, ioff, icnt, inst_cnt, _, ibuf, mbg, _, gkey) in &prepared_trans {
                 let tpipe = gkey
                     .and_then(|k| self.graph_pipelines.get(&k))
                     .unwrap_or(tpipe_default);
@@ -1413,12 +1601,16 @@ impl HeadlessRenderer {
                 draw_calls += 1;
             }
 
-            // True triangle-edge LineList wireframe overlay for Wireframe diagnostic pass
+            // True triangle-edge LineList wireframe overlay (supports both 1x and 4x MSAA)
             if let Some(ref wbg) = wire_mat_bg {
-                rpass.set_pipeline(&self.wireframe_pipeline);
+                rpass.set_pipeline(if msaa > 1 {
+                    &self.wireframe_4x
+                } else {
+                    &self.wireframe_1x
+                });
                 rpass.set_bind_group(0, &outline_scene_bg, &[]);
                 rpass.set_bind_group(1, wbg, &[]);
-                for (mkey, ioff, icnt, inst_cnt, _, ibuf, _, _, _) in
+                for (_, mkey, ioff, icnt, inst_cnt, _, ibuf, _, _, _) in
                     prepared_opaque.iter().chain(prepared_trans.iter())
                 {
                     let gm = &self.mesh_cache[mkey];
@@ -1439,7 +1631,90 @@ impl HeadlessRenderer {
             }
         }
 
-        // Pass 3: Post-Processing (SSAO + Bloom + Exposure/WhiteBalance + Tonemapping + FXAA -> RGBA8)
+        // Pass 2b: Optional GPU selection & hover silhouette mask pass (depth-tested cleanly against 1x depth)
+        let ssao_depth_ref = targets
+            .depth_1x_view
+            .as_ref()
+            .unwrap_or(&targets.depth_view);
+        if selection_mask_active {
+            let make_mask_bg = |label: &str, color: [f32; 4]| {
+                let u = OutlineParamsGpu {
+                    color,
+                    width_pad: [0.0; 4],
+                };
+                let buf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: bytemuck::bytes_of(&u),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &self.outline_mat_bgl,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: buf.as_entire_binding(),
+                    }],
+                })
+            };
+            let sel_bg = sel_cfg
+                .selected_object
+                .map(|_| make_mask_bg("sel_mask_bg", [1.0, 0.0, 0.0, 1.0]));
+            let hov_bg = sel_cfg
+                .hovered_object
+                .map(|_| make_mask_bg("hov_mask_bg", [0.0, 1.0, 0.0, 1.0]));
+
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("selection_mask_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &targets.sel_mask_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: ssao_depth_ref,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            rpass.set_pipeline(&self.mask_pipeline);
+            rpass.set_bind_group(0, &outline_scene_bg, &[]);
+            for (oid, mkey, ioff, icnt, inst_cnt, _, ibuf, _, _, _) in
+                prepared_opaque.iter().chain(prepared_trans.iter())
+            {
+                let gm = &self.mesh_cache[mkey];
+                if let Some(ref bg) = sel_bg
+                    && sel_cfg.selected_object == Some(*oid)
+                {
+                    rpass.set_bind_group(1, bg, &[]);
+                    rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
+                    rpass.set_vertex_buffer(1, ibuf.slice(..));
+                    rpass.set_index_buffer(gm.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(*ioff..(*ioff + *icnt), 0, 0..*inst_cnt);
+                    draw_calls += 1;
+                }
+                if let Some(ref bg) = hov_bg
+                    && sel_cfg.hovered_object == Some(*oid)
+                {
+                    rpass.set_bind_group(1, bg, &[]);
+                    rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
+                    rpass.set_vertex_buffer(1, ibuf.slice(..));
+                    rpass.set_index_buffer(gm.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(*ioff..(*ioff + *icnt), 0, 0..*inst_cnt);
+                    draw_calls += 1;
+                }
+            }
+        }
+
+        // Pass 3: Post-Processing (SSAO + Bloom + Exposure/WhiteBalance + Tonemapping + FXAA + Outlines -> RGBA8)
+        let is_ortho = matches!(camera.projection, CameraProjection::Orthographic { .. });
         let post_uniform = PostUniformGpu {
             params: [
                 config.exposure,
@@ -1467,16 +1742,33 @@ impl HeadlessRenderer {
                     0.0
                 },
             ],
+            viewport_fx: [
+                if is_diag {
+                    0.0
+                } else {
+                    config.vignette_strength.clamp(0.0, 1.0)
+                },
+                if is_ortho { 1.0 } else { 0.0 },
+                if selection_mask_active {
+                    sel_cfg.outline_px.clamp(0.0, 8.0)
+                } else {
+                    0.0
+                },
+                0.0,
+            ],
+            sel_color: sel_cfg.selected_color,
+            hov_color: sel_cfg.hovered_color,
         };
         let post_buf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("post_ubo"),
             contents: bytemuck::bytes_of(&post_uniform),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let ssao_depth_ref = targets
-            .depth_1x_view
-            .as_ref()
-            .unwrap_or(&targets.depth_view);
+        let mask_view_ref = if selection_mask_active {
+            &targets.sel_mask_view
+        } else {
+            &self.black_tex_view
+        };
         let post_bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post_bg"),
             layout: &self.post_bgl,
@@ -1496,6 +1788,10 @@ impl HeadlessRenderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&self.post_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(mask_view_ref),
                 },
             ],
         });
@@ -1881,6 +2177,23 @@ impl HeadlessRenderer {
             .as_ref()
             .map(|t| t.create_view(&Default::default()));
 
+        let sel_mask_tex = dev.create_texture(&wgpu::TextureDescriptor {
+            label: Some("selection_mask"),
+            size: wgpu::Extent3d {
+                width: key.width,
+                height: key.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let sel_mask_view = sel_mask_tex.create_view(&Default::default());
+
         let out_tex = dev.create_texture(&wgpu::TextureDescriptor {
             label: Some("final_rgba8"),
             size: wgpu::Extent3d {
@@ -1920,6 +2233,8 @@ impl HeadlessRenderer {
             depth_view,
             _depth_1x_tex: depth_1x_tex,
             depth_1x_view,
+            _sel_mask_tex: sel_mask_tex,
+            sel_mask_view,
             out_tex,
             out_view,
             staging,
@@ -2394,6 +2709,7 @@ fn create_wireframe_pipeline(
     dev: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     sm: &wgpu::ShaderModule,
+    msaa: u32,
 ) -> wgpu::RenderPipeline {
     dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("wireframe_pipeline"),
@@ -2416,6 +2732,113 @@ fn create_wireframe_pipeline(
         }),
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::LineList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: msaa,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_ground_pipeline(
+    dev: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    sm: &wgpu::ShaderModule,
+    msaa: u32,
+) -> wgpu::RenderPipeline {
+    dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("ground_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: sm,
+            entry_point: Some("vs_ground"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: sm,
+            entry_point: Some("fs_ground"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba16Float,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: msaa,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_mask_pipeline(
+    dev: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    sm: &wgpu::ShaderModule,
+) -> wgpu::RenderPipeline {
+    let max_blend = wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Max,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Max,
+        },
+    };
+    dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("selection_mask_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: sm,
+            entry_point: Some("vs_mask"),
+            buffers: &[Some(vertex_layout()), Some(instance_layout())],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: sm,
+            entry_point: Some("fs_mask"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                blend: Some(max_blend),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
             front_face: wgpu::FrontFace::Ccw,
             cull_mode: None,
             ..Default::default()

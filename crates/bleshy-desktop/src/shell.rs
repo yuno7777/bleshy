@@ -256,6 +256,7 @@ impl Studio {
                             self.preview = None;
                             self.prompt.clear();
                             self.viewport = Default::default();
+                            self.viewport_engine.clear_caches();
                             self.redo.clear();
                             self.page = 0;
                             ui.close();
@@ -285,8 +286,10 @@ impl Studio {
                     });
                     ui.menu_button("View", |ui| {
                         ui.checkbox(&mut self.sidebar, "Inspector");
-                        ui.checkbox(&mut self.viewport.grid, "Grid");
-                        ui.checkbox(&mut self.viewport.show_stats, "Redraw timing");
+                        if ui.checkbox(&mut self.viewport.grid, "Grid").changed() {
+                            self.viewport.dirty = true;
+                        }
+                        ui.checkbox(&mut self.viewport.show_stats, "Viewport statistics");
                     });
                     ui.menu_button("Scene", |ui| {
                         for n in TOOLS {
@@ -443,7 +446,14 @@ impl Studio {
                             ));
                         }
                         let old = self.selected;
-                        self.viewport.show(ui, &mut self.selected);
+                        self.viewport.show(
+                            ui,
+                            &mut self.selected,
+                            &mut self.viewport_engine,
+                            &mut self.viewport_prefs,
+                            &self.root,
+                            self.light,
+                        );
                         if let Some((tool,axis,d,local))=self.viewport.delta.take(){
                             use bleshy_math::{Vec3,Quat};
                             let (target,mut t)=self.viewport.target(self.selected);
@@ -791,6 +801,7 @@ for (i,o) in items{
     pub fn settings(&mut self, ui: &mut Ui) {
         if ui.checkbox(&mut self.light, "Light appearance").changed() {
             theme(ui.ctx(), self.light);
+            self.viewport.dirty = true;
             let path = self.root.join("light");
             if self.light {
                 let _ = fs::write(path, "");
@@ -802,6 +813,93 @@ for (i,o) in items{
             .add(egui::Slider::new(&mut self.viewport.light, 0.45..=1.8).text("Studio light"))
             .changed();
         ui.checkbox(&mut self.viewport.show_stats, "Viewport statistics");
+        ui.separator();
+        ui.strong("Viewport rendering");
+        let mut vp_changed = false;
+        ui.horizontal_wrapped(|ui| {
+            for preset in viewport::prefs::ViewportQualityPreset::ALL {
+                if ui
+                    .selectable_label(self.viewport_prefs.preset == preset, preset.label())
+                    .on_hover_text(preset.description())
+                    .clicked()
+                {
+                    self.viewport_prefs.apply_preset(preset);
+                    vp_changed = true;
+                }
+            }
+        });
+        vp_changed |= ui
+            .checkbox(&mut self.viewport_prefs.msaa_4x, "4x MSAA antialiasing")
+            .changed();
+        vp_changed |= ui
+            .checkbox(&mut self.viewport_prefs.shadows, "PCF directional shadows")
+            .changed();
+        ui.add_enabled_ui(self.viewport_prefs.shadows, |ui| {
+            vp_changed |= ui
+                .checkbox(
+                    &mut self.viewport_prefs.ground_shadows,
+                    "Studio floor shadow",
+                )
+                .changed();
+        });
+        vp_changed |= ui
+            .checkbox(&mut self.viewport_prefs.ssao, "Ambient occlusion (SSAO)")
+            .changed();
+        vp_changed |= ui
+            .checkbox(&mut self.viewport_prefs.bloom, "Subtle HDR bloom")
+            .changed();
+        vp_changed |= ui
+            .checkbox(
+                &mut self.viewport_prefs.adaptive_resolution,
+                "Adaptive resolution while moving",
+            )
+            .changed();
+        ui.horizontal(|ui| {
+            ui.label("Backdrop");
+            egui::ComboBox::from_id_salt("settings_vp_backdrop")
+                .width(134.)
+                .selected_text(self.viewport_prefs.backdrop.label())
+                .show_ui(ui, |ui| {
+                    for style in viewport::prefs::ViewportBackdrop::ALL {
+                        vp_changed |= ui
+                            .selectable_value(
+                                &mut self.viewport_prefs.backdrop,
+                                style,
+                                style.label(),
+                            )
+                            .changed();
+                    }
+                });
+        });
+        ui.horizontal(|ui| {
+            ui.label("Tone map");
+            egui::ComboBox::from_id_salt("settings_vp_tonemap")
+                .width(134.)
+                .selected_text(self.viewport_prefs.tonemap.label())
+                .show_ui(ui, |ui| {
+                    for tm in viewport::prefs::ViewportToneMap::ALL {
+                        vp_changed |= ui
+                            .selectable_value(&mut self.viewport_prefs.tonemap, tm, tm.label())
+                            .changed();
+                    }
+                });
+        });
+        vp_changed |= ui
+            .checkbox(
+                &mut self.viewport_prefs.force_cpu,
+                "Use CPU viewport fallback",
+            )
+            .on_hover_text("Disable GPU wgpu viewport rendering and use pure-Rust CPU PBR instead")
+            .changed();
+        ui.small(format!(
+            "Active backend: {} ({})",
+            self.viewport_engine.backend_label(),
+            self.viewport_engine.adapter_name()
+        ));
+        if vp_changed {
+            self.viewport_prefs.save(&self.root);
+            self.viewport.dirty = true;
+        }
         ui.separator();
         self.provider_settings(ui);
         ui.separator();

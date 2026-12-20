@@ -105,8 +105,9 @@ fn vs_main(in: VertexIn) -> VertexOut {
     out.world_tangent = vec4<f32>(world_t, in.tangent.w);
     out.uv = in.uv * mat.uv_transform.xy + mat.uv_transform.zw;
     out.color = in.color;
-    // Slight normal offset prevents shadow acne on grazing angles.
-    let shadow_p = vec4<f32>(world_p.xyz + world_n * 0.012, 1.0);
+    // Adaptive normal offset scales cleanly with shadow frustum radius to prevent acne or peter-panning.
+    let normal_off = select(0.012, scene.env_extra.y, scene.env_extra.y > 0.0);
+    let shadow_p = vec4<f32>(world_p.xyz + world_n * normal_off, 1.0);
     out.shadow_pos = scene.light_view_proj * shadow_p;
     return out;
 }
@@ -192,25 +193,42 @@ fn sample_environment_ibl(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
 }
 
 fn sample_shadow_pcf(shadow_pos: vec4<f32>) -> f32 {
-    if (scene.camera_params.z < 0.5) {
-        return 1.0;
-    }
     let proj = shadow_pos.xyz / max(shadow_pos.w, 1e-5);
     let uv = vec2<f32>(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || proj.z < 0.0 || proj.z > 1.0) {
-        return 1.0;
-    }
     let dims = vec2<f32>(textureDimensions(shadow_tex));
     let texel = 1.0 / max(dims, vec2<f32>(1.0));
-    let depth = proj.z - 0.0018;
+    let depth_bias = select(0.0018, scene.env_extra.z, scene.env_extra.z > 0.0);
+    let depth = clamp(proj.z - depth_bias, 0.0, 1.0);
+    let uv_c = clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999));
+
+    // Smooth 12-tap dual-ring PCF with hardware bilinear comparison filtering.
+    let taps = array<vec2<f32>, 12>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(0.95, 0.35),
+        vec2<f32>(-0.95, -0.35),
+        vec2<f32>(-0.35, 0.95),
+        vec2<f32>(0.35, -0.95),
+        vec2<f32>(1.55, 1.15),
+        vec2<f32>(-1.55, 1.15),
+        vec2<f32>(1.55, -1.15),
+        vec2<f32>(-1.55, -1.15),
+        vec2<f32>(0.0, 1.85),
+        vec2<f32>(1.85, 0.0),
+        vec2<f32>(-1.85, 0.0),
+    );
     var acc = 0.0;
-    for (var y: i32 = -1; y <= 1; y = y + 1) {
-        for (var x: i32 = -1; x <= 1; x = x + 1) {
-            let offset = vec2<f32>(f32(x), f32(y)) * texel * 1.4;
-            acc += textureSampleCompare(shadow_tex, shadow_sampler, uv + offset, depth);
-        }
+    for (var k: i32 = 0; k < 12; k = k + 1) {
+        let offset = taps[k] * texel * 1.15;
+        acc += textureSampleCompareLevel(
+            shadow_tex,
+            shadow_sampler,
+            clamp(uv_c + offset, vec2<f32>(0.0), vec2<f32>(1.0)),
+            depth,
+        );
     }
-    return acc / 9.0;
+    let in_bounds = uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && proj.z >= 0.0 && proj.z <= 1.0;
+    let enabled = scene.camera_params.z > 0.5 && in_bounds;
+    return select(1.0, acc / 12.0, enabled);
 }
 
 fn encode_id_color(id: u32) -> vec3<f32> {
