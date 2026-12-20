@@ -51,6 +51,8 @@ pub struct Request {
     pub cpu: bool,
     pub view: String,
     pub size: u32,
+    #[serde(default)]
+    pub widescreen: bool,
     pub pass: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -292,7 +294,7 @@ pub(super) fn run(dir: &Path, job: Request) -> Result<Reply> {
         .find(|o| o.metadata.get("family").is_some_and(|f| f == "environment"))
         .map(|o| serde_json::from_value(json!(o.id)))
         .transpose()?;
-    if environment.is_none() {
+    if e.scene.lights.is_empty() && environment.is_none() {
         exec(
             &mut e,
             json!({"op":"set_lighting_preset","preset":"studio_product"}),
@@ -310,9 +312,14 @@ pub(super) fn run(dir: &Path, job: Request) -> Result<Reply> {
         )?;
     }
     let size = job.size.clamp(256, 1536);
+    let height = if job.widescreen {
+        (size * 9 + 8) / 16
+    } else {
+        size
+    };
     exec(
         &mut e,
-        json!({"op":"render_view","output_path":dir.join("render.png"),"width":size,"height":size,"pass":job.pass,"transparent_bg":true,"backend":if job.cpu{"cpu_only"}else{"auto"}}),
+        json!({"op":"render_view","output_path":dir.join("render.png"),"width":size,"height":height,"pass":job.pass,"transparent_bg":true,"backend":if job.cpu{"cpu_only"}else{"auto"}}),
     )?;
     exec(
         &mut e,

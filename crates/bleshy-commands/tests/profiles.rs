@@ -5,6 +5,147 @@ fn run(e: &mut CommandEngine, v: Value) -> Value {
     assert!(r.ok, "{:?}", r.error);
     r.data.unwrap()
 }
+
+#[test]
+fn creative_presets_are_discoverable_and_respect_explicit_settings() {
+    let mut e = CommandEngine::new("looks", Default::default());
+    let profiles = run(&mut e, json!({"op":"generation_profiles","detailed":true}));
+    let presets = profiles["presets"].as_array().unwrap();
+    assert!(presets.iter().any(|p| p["preset"] == "indie_game"));
+    for p in presets {
+        let mut engine = CommandEngine::new("check", Default::default());
+        let out = run(
+            &mut engine,
+            json!({"op":"generate","intent":"mint camera","preset":p["preset"]}),
+        );
+        for field in ["style", "purpose", "optimization"] {
+            assert_eq!(out[field], p[field]);
+        }
+        assert_eq!(out["quality"], "standard");
+    }
+    let out = run(
+        &mut e,
+        json!({"op":"generate","intent":"mint camera","preset":"indie_game",
+        "style":"realistic","quality":"draft","optimization":"memory"}),
+    );
+    assert_eq!(out["style"], "realistic");
+    assert_eq!(out["quality"], "draft");
+    assert_eq!(out["purpose"], "game");
+    assert_eq!(out["optimization"], "memory");
+    let recipe = run(
+        &mut e,
+        json!({"op":"export_recipe","object_id":out["root_id"]}),
+    );
+    assert_eq!(recipe["request"]["style"], "realistic");
+    assert_eq!(recipe["request"]["purpose"], "game");
+    let replay = run(
+        &mut CommandEngine::new("replay", Default::default()),
+        json!({"op":"generate_variants","version":1,"source":"preset test",
+               "count":1,"request":recipe["request"]}),
+    );
+    assert_eq!(replay["total_triangles"], out["total_triangles"]);
+    assert!(
+        serde_json::from_value::<bleshy_commands::Command>(
+            json!({"op":"generate","intent":"camera","preset":"unknown"})
+        )
+        .is_err()
+    );
+    let n = e.scene.objects.len();
+    let result = e.execute(
+        serde_json::from_value(json!({"op":"generate","intent":"radio",
+        "name":"second","preset":"retro_game","max_triangles":1}))
+        .unwrap(),
+    );
+    assert!(!result.ok);
+    assert_eq!(e.scene.objects.len(), n);
+}
+
+#[test]
+fn retro_palette_does_not_turn_a_monitor_into_a_television() {
+    let has_part = |intent: &str, part: &str| {
+        let mut e = CommandEngine::new("retro", Default::default());
+        run(
+            &mut e,
+            json!({"op":"generate","intent":intent,"preset":"retro_game"}),
+        );
+        e.scene.objects.values().any(|o| o.name.contains(part))
+    };
+    assert!(has_part("flat computer monitor", "/neck_"));
+    assert!(!has_part("flat computer monitor", "/antenna_"));
+    assert!(has_part("retro television", "/antenna_"));
+}
+
+#[test]
+fn world_scatter_repeats_by_seed_and_respects_density() {
+    let layout = |seed: u32, density: u8| {
+        let mut e = CommandEngine::new("world", Default::default());
+        run(
+            &mut e,
+            json!({"op":"generate","intent":"forest campsite beside a river",
+                   "preset":"world_kit","seed":seed,"density":density}),
+        );
+        e.scene
+            .objects
+            .values()
+            .filter(|o| o.name.contains("/pine-") && o.mesh.is_none())
+            .map(|o| (o.name.clone(), o.local_transform))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let original = layout(42, 2);
+    assert!(!original.is_empty());
+    assert_eq!(original, layout(42, 2));
+    assert_ne!(original, layout(u32::MAX, 2));
+    assert!(original.len() > layout(42, 1).len());
+}
+
+#[test]
+fn adding_a_preset_prop_keeps_existing_scene_lights() {
+    let mut e = CommandEngine::new("lights", Default::default());
+    run(
+        &mut e,
+        json!({"op":"generate","intent":"radio","preset":"cinematic"}),
+    );
+    let lights = json!(e.scene.lights);
+    assert!(!e.scene.lights.is_empty());
+    run(
+        &mut e,
+        json!({"op":"generate","name":"camera","intent":"camera","preset":"indie_game"}),
+    );
+    assert_eq!(json!(e.scene.lights), lights);
+}
+
+#[test]
+fn looks_change_materials_and_construction_without_changing_quality() {
+    let build = |style: &str| {
+        let mut e = CommandEngine::new("art", Default::default());
+        let out = run(
+            &mut e,
+            json!({"op":"generate","intent":"teal radio","style":style,"quality":"high"}),
+        );
+        assert_eq!(out["quality"], "high");
+        let toon = e
+            .scene
+            .objects
+            .values()
+            .flat_map(|o| o.material_overrides.values())
+            .any(|&id| {
+                e.scene.materials.resolve(id).unwrap().shading_model
+                    == bleshy_material::ShadingModel::Toon
+            });
+        (
+            out["total_triangles"].as_u64().unwrap(),
+            toon,
+            e.scene.textures.len(),
+        )
+    };
+    let natural = build("natural");
+    let indie = build("indie");
+    let retro = build("retro");
+    let realistic = build("realistic");
+    assert!(indie.1 && !natural.1);
+    assert!(retro.0 < natural.0);
+    assert!(realistic.2 > natural.2);
+}
 #[test]
 fn inheritance_and_atomic_limits() {
     let mut e = CommandEngine::new("profiles", Default::default());

@@ -56,14 +56,57 @@ impl Builder<'_> {
         }
         let mut m = build_preset_material(kind);
         m.base_color = LinearColor::from_hex(c)?;
+        // Keep glass transmissive and preserve the color of light sources.
+        if !lit && kind != Kind::Glass {
+            match self.plan.style {
+                Style::Indie => {
+                    m.shading_model = bleshy_material::ShadingModel::Toon;
+                    m.toon.shadow_tint = LinearColor::rgb(0.42, 0.37, 0.55);
+                    m.toon.outline_width = 0.003;
+                    m.toon.rim_strength = 0.16;
+                    m.toon.specular_strength = 0.18;
+                    m.base_color = m.base_color.lerp(LinearColor::rgb(1., 0.76, 0.46), 0.045);
+                    m.metallic *= 0.35;
+                    m.roughness = 0.72;
+                }
+                Style::Realistic if matches!(kind, Kind::Plastic | Kind::PaintedMetal) => {
+                    m.roughness = m.roughness.max(0.48);
+                }
+                Style::Retro => {
+                    // Quantize each channel to eight sRGB levels before export.
+                    let srgb = m.base_color.to_srgb_u8();
+                    let quantize =
+                        |v: u8| ((v as f32 / 255. * 7.).round() * 255. / 7.).round() as u8;
+                    m.base_color = LinearColor::from_srgb_u8(
+                        quantize(srgb.r),
+                        quantize(srgb.g),
+                        quantize(srgb.b),
+                        255,
+                    );
+                    m.metallic = 0.;
+                    m.roughness = 0.9;
+                }
+                _ => {}
+            }
+        }
         if lit {
             m.emissive = m.base_color;
             m.emissive_strength = 1.2;
         }
         let pattern = match kind {
+            _ if matches!(self.plan.style, Style::Indie | Style::Retro) => None,
             Kind::Wood => Some(Pattern::WoodGrain),
             Kind::Cotton => Some(Pattern::FabricWeave),
             Kind::PaintedMetal | Kind::BrushedSteel if self.aged => Some(Pattern::SurfaceScratches),
+            Kind::Stone | Kind::Concrete if self.plan.style == Style::Realistic => {
+                Some(Pattern::FractalNoise)
+            }
+            Kind::BrushedSteel if self.plan.style == Style::Realistic => Some(Pattern::Stripes),
+            Kind::PaintedMetal | Kind::Plastic | Kind::Rubber
+                if self.plan.style == Style::Realistic && !lit =>
+            {
+                Some(Pattern::Speckled)
+            }
             _ => None,
         };
         if let Some(kind) = pattern
@@ -80,10 +123,18 @@ impl Builder<'_> {
                         width: side,
                         height: side,
                         seed: self.seed.into(),
-                        scale: 5.,
+                        scale: if kind == Pattern::Stripes {
+                            (side / 4) as f32
+                        } else {
+                            5.
+                        },
                         octaves: 2 + u32::from(quality.limits().passes),
                         ramp: Some(bleshy_material::ColorRamp::two_stop(
-                            LinearColor::from_hex("#AD9D90")?,
+                            LinearColor::from_hex(match kind {
+                                Pattern::Stripes | Pattern::Speckled => "#E3E3E3",
+                                Pattern::FractalNoise => "#B5B3AF",
+                                _ => "#AD9D90",
+                            })?,
                             LinearColor::from_hex("#FFFFFF")?,
                         )),
                         ..Default::default()
@@ -452,13 +503,15 @@ impl Builder<'_> {
         let night = has("night rainy evening cyberpunk midnight");
         let wild = has("forest campsite river camp landscape");
         let urban = has("street alley plaza marketplace market village");
-        self.scene.apply_lighting_preset(if night {
-            Light::DramaticCinematic
-        } else if wild || urban {
-            Light::OutdoorDaylight
-        } else {
-            Light::StudioProduct
-        });
+        self.scene.apply_lighting_preset(
+            if night || (self.plan.purpose == Purpose::Cinema && !has("day daylight sunny")) {
+                Light::DramaticCinematic
+            } else if wild || urban {
+                Light::OutdoorDaylight
+            } else {
+                Light::StudioProduct
+            },
+        );
         if wild {
             return self.grove();
         }

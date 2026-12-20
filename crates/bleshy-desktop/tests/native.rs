@@ -31,6 +31,38 @@ fn worker(dir: &Path, action: Value, source: Option<&Path>) -> Value {
     serde_json::from_slice(&fs::read(dir.join("reply.json")).unwrap()).unwrap()
 }
 #[test]
+fn cinematic_workflow_preserves_lighting_and_frames_wide_stills() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let commands = json!([{"op":"generate","intent":"mint camera","preset":"cinematic"}]);
+    child(
+        &["--worker", root.to_str().unwrap()],
+        json!({"action":{"Workflow":commands.to_string()},"source":null,"cpu":true,
+            "view":"front","size":384,"pass":"final_color","widescreen":true}),
+    );
+    let scene: Value =
+        serde_json::from_slice(&fs::read(root.join("scene.bscene.json")).unwrap()).unwrap();
+    assert_eq!(scene["lights"][0]["name"], "chiaroscuro_key");
+    assert_eq!(
+        image::image_dimensions(root.join("render.png")).unwrap(),
+        (384, 216)
+    );
+    assert!(
+        fs::read(root.join("model.glb"))
+            .unwrap()
+            .starts_with(b"glTF")
+    );
+    let next = tempfile::tempdir().unwrap();
+    worker(next.path(), json!("View"), Some(root));
+    assert_eq!(
+        image::image_dimensions(next.path().join("render.png")).unwrap(),
+        (256, 256)
+    );
+    let loaded: Value =
+        serde_json::from_slice(&fs::read(next.path().join("scene.bscene.json")).unwrap()).unwrap();
+    assert_eq!(loaded["lights"], scene["lights"]);
+}
+#[test]
 fn mcp_works_over_pipes_without_a_console() {
     let data = child(
         &["--mcp"],

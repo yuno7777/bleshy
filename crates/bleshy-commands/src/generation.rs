@@ -21,6 +21,8 @@ use std::{collections::BTreeMap, f32::consts::TAU, path::PathBuf};
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub intent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<CreativePreset>,
     pub quality: Option<Quality>,
     pub route: Option<Route>,
     pub style: Option<Style>,
@@ -197,7 +199,12 @@ impl Builder<'_> {
         if width.min(height).min(depth) < 0.026 {
             return self.block(l, p, [width, height, depth], c);
         }
-        let radius = width.min(height).min(depth) * 0.18;
+        let radius = width.min(height).min(depth)
+            * match self.plan.style {
+                Style::Indie => 0.28,
+                Style::Realistic => 0.10,
+                _ => 0.18,
+            };
         if matches!(l, "housing" | "shell" | "carcass" | "armor" | "body")
             && self.plan.current >= Quality::High
             && depth > 0.14
@@ -367,8 +374,15 @@ pub(crate) fn build(
     {
         return Err(invalid("check name, scale and intent length"));
     }
-    let prompt = format!("{:?} {}", q.style.unwrap_or_default(), q.intent).to_lowercase();
-    let words: Vec<_> = prompt.split(|c: char| !c.is_alphanumeric()).collect();
+    let prompt = q.intent.to_lowercase();
+    let mut words: Vec<_> = prompt.split(|c: char| !c.is_alphanumeric()).collect();
+    // Keep legacy character and equipment cues. A palette must not change the subject.
+    match plan.style {
+        Style::Anime => words.push("anime"),
+        Style::Winter => words.push("winter"),
+        Style::Field => words.push("field"),
+        _ => {}
+    }
     let has = |set: &str| set.split_whitespace().any(|x| words.contains(&x));
     plan.simple |= has("lowpoly") || prompt.contains("low-poly");
     let tf = Transform {
@@ -464,6 +478,18 @@ pub(crate) fn build(
     }
     if q.portrait_path.is_some() || q.head_fit.is_some() || q.shoulder_ratio.is_some() {
         return Err(invalid("a head needs a human subject"));
+    }
+    // Avoid relighting an existing composition when adding a single prop.
+    if !environment && scene.objects.is_empty() {
+        use bleshy_scene::LightingPreset as Light;
+        match (plan.purpose, plan.style) {
+            (Purpose::Cinema, _) => scene.apply_lighting_preset(Light::DramaticCinematic),
+            (_, Style::Indie) => scene.apply_lighting_preset(Light::StylisedCharacter),
+            (_, Style::Retro) => scene.apply_lighting_preset(Light::NeutralInspection),
+            (Purpose::World, _) => scene.apply_lighting_preset(Light::OutdoorDaylight),
+            (_, Style::Realistic) => scene.apply_lighting_preset(Light::StudioProduct),
+            _ => {}
+        }
     }
     let root = scene.create_object(name, None, tf, None, b)?;
     let mut g = Builder {
@@ -1354,6 +1380,7 @@ pub(crate) fn variants(
     count: u8,
     mut req: Request,
 ) -> BleshyResult<(Scene, serde_json::Value, usize)> {
+    req.resolve_preset();
     if version != 1
         || !(1..=8).contains(&count)
         || source.trim().is_empty()

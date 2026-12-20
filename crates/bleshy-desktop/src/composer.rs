@@ -1,8 +1,92 @@
 use super::*;
-use bleshy_commands::generation::{Allocation, Optimization, Purpose, Style};
+use bleshy_commands::generation::{Allocation, CreativePreset, Optimization, Purpose, Style};
 use bleshy_core::GenerationProfile as Q;
 use serde::{Deserialize, Serialize};
-#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_preferences_and_layout_changes_preserve_generation_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("generation.json"),
+            br#"{"quality":"studio","style":"low_poly","cap":10987}"#,
+        )
+        .unwrap();
+        let mut prefs = Preferences::load(dir.path());
+        assert_eq!(prefs.workspace, Workspace::General);
+        assert_eq!(prefs.style, Style::LowPoly);
+        assert_eq!(prefs.seed, 42);
+        prefs.apply(CreativePreset::Cinematic);
+        assert_eq!(prefs.workspace, Workspace::Cinema);
+        assert!(prefs.widescreen);
+        prefs.workspace = Workspace::World;
+        prefs.seed = 7;
+        prefs.density = 3;
+        prefs.save(dir.path());
+        let loaded = Preferences::load(dir.path());
+        assert_eq!(loaded.quality, Q::Studio);
+        assert_eq!(loaded.cap, 10987);
+        assert_eq!(loaded.workspace, Workspace::World);
+        assert_eq!(
+            (loaded.style, loaded.purpose, loaded.optimization),
+            CreativePreset::Cinematic.defaults()
+        );
+        assert_eq!((loaded.seed, loaded.density), (7, 3));
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Workspace {
+    #[default]
+    General,
+    Game,
+    Cinema,
+    World,
+}
+impl Workspace {
+    pub fn examples(self) -> &'static [&'static str] {
+        match self {
+            Self::General => &["Mint camera", "Fox", "Desk lamp", "Oak bookshelf"],
+            Self::Game => &[
+                "Brass radio",
+                "Supply crate",
+                "Repair drone",
+                "Arcade console",
+            ],
+            Self::Cinema => &[
+                "Teal radio",
+                "Rainy cyberpunk street",
+                "Modern bedroom",
+                "Camera",
+            ],
+            Self::World => &[
+                "Forest campsite beside a river",
+                "Village marketplace",
+                "Industrial street",
+            ],
+        }
+    }
+}
+
+fn preset_label(preset: CreativePreset) -> &'static str {
+    match preset {
+        CreativePreset::IndieGame => "Indie game",
+        CreativePreset::RetroGame => "Retro game",
+        CreativePreset::LowPolyGame => "Low poly game",
+        CreativePreset::Product => "Realistic product",
+        CreativePreset::Cinematic => "Cinematic",
+        CreativePreset::WorldKit => "World kit",
+    }
+}
+
+const fn default_seed() -> u32 {
+    42
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub quality: Q,
@@ -11,15 +95,33 @@ pub struct Preferences {
     pub optimization: Optimization,
     pub detail_allocation: Allocation,
     pub cap: usize,
+    pub workspace: Workspace,
+    #[serde(default = "default_seed")]
+    pub seed: u32,
+    pub density: u8,
+    pub widescreen: bool,
 }
 impl Preferences {
+    fn apply(&mut self, preset: CreativePreset) {
+        (self.style, self.purpose, self.optimization) = preset.defaults();
+        self.workspace = match self.purpose {
+            Purpose::Game => Workspace::Game,
+            Purpose::Cinema => Workspace::Cinema,
+            Purpose::World => Workspace::World,
+            _ => Workspace::General,
+        };
+        self.widescreen = self.workspace == Workspace::Cinema;
+    }
     pub fn load(path: &Path) -> Self {
         fs::read(path.join("generation.json"))
             .ok()
             .and_then(|v| serde_json::from_slice(&v).ok())
-            .unwrap_or_default()
+            .unwrap_or_else(|| Self {
+                seed: default_seed(),
+                ..Default::default()
+            })
     }
-    fn save(&self, path: &Path) {
+    pub(super) fn save(&self, path: &Path) {
         if fs::create_dir_all(path).is_ok() {
             let _ = fs::write(
                 path.join("generation.json"),
@@ -137,13 +239,121 @@ fn slider(ui: &mut Ui, q: &mut Q) {
     let level = Q::ALL[hover];
     response.on_hover_text(format!("{level:?} · {}", level.description()));
 }
+fn purpose_controls(ui: &mut Ui, prefs: &mut Preferences) {
+    select(
+        ui,
+        "Purpose",
+        &mut prefs.purpose,
+        &[
+            Purpose::General,
+            Purpose::Product,
+            Purpose::Game,
+            Purpose::Architecture,
+            Purpose::Cinema,
+            Purpose::World,
+        ],
+    );
+    select(
+        ui,
+        "Optimize",
+        &mut prefs.optimization,
+        &[
+            Optimization::Balanced,
+            Optimization::Speed,
+            Optimization::Memory,
+            Optimization::Fidelity,
+        ],
+    );
+}
+
+fn world_controls(ui: &mut Ui, prefs: &mut Preferences) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Seed");
+        ui.add(egui::DragValue::new(&mut prefs.seed).range(0..=u32::MAX));
+        if ui.small_button("Next seed").clicked() {
+            prefs.seed = prefs.seed.wrapping_add(1);
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Density");
+        for (i, label) in ["Auto", "1", "2", "3", "4"].into_iter().enumerate() {
+            ui.selectable_value(&mut prefs.density, i as u8, label);
+        }
+    })
+    .response
+    .on_hover_text("Controls scatter in supported outdoor scenes. Auto follows quality.");
+}
+
+fn triangle_limit(ui: &mut Ui, prefs: &mut Preferences) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Triangle limit");
+        ui.add(
+            egui::DragValue::new(&mut prefs.cap)
+                .range(0..=300000)
+                .speed(100.)
+                .custom_formatter(|v, _| {
+                    if v == 0. {
+                        "Auto".into()
+                    } else {
+                        format!("{v:.0}")
+                    }
+                }),
+        );
+    });
+}
+
 impl Studio {
+    pub fn creative_controls(&mut self, ui: &mut Ui) {
+        let prefs = &mut self.prefs;
+        let old = prefs.clone();
+        let current = CreativePreset::ALL.into_iter().find(|preset| {
+            let mut candidate = prefs.clone();
+            candidate.apply(*preset);
+            &candidate == prefs
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(Text::new("Create").strong().size(19.));
+            egui::ComboBox::from_id_salt("creative_presets")
+                .width((ui.available_width() - 4.).clamp(123., 184.))
+                .selected_text(current.map_or("Creative presets", preset_label))
+                .show_ui(ui, |ui| {
+                    for preset in CreativePreset::ALL {
+                        if ui
+                            .selectable_label(current == Some(preset), preset_label(preset))
+                            .clicked()
+                        {
+                            prefs.apply(preset);
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Choose a look and workspace. Keeps your quality and limits.");
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            for w in [
+                Workspace::General,
+                Workspace::Game,
+                Workspace::Cinema,
+                Workspace::World,
+            ] {
+                ui.selectable_value(&mut prefs.workspace, w, format!("{w:?}"))
+                    .on_hover_text("Change tools without changing the look or regenerating.");
+            }
+        });
+        if *prefs != old {
+            prefs.save(&self.root);
+        }
+        ui.separator();
+    }
+
     pub fn quality_controls(&mut self, ui: &mut Ui) {
         let prefs = &mut self.prefs;
-        let old = serde_json::to_vec(prefs).unwrap();
-        ui.add_space(3.);
+        let old = prefs.clone();
+        ui.add_space(4.);
         slider(ui, &mut prefs.quality);
-        ui.spacing_mut().item_spacing.y = 5.;
+        ui.spacing_mut().item_spacing.y = 4.;
         select(
             ui,
             "Style",
@@ -151,58 +361,66 @@ impl Studio {
             &[
                 Style::Natural,
                 Style::Realistic,
+                Style::Indie,
+                Style::Retro,
                 Style::LowPoly,
                 Style::Anime,
                 Style::Winter,
                 Style::Field,
             ],
         );
-        select(
-            ui,
-            "Purpose",
-            &mut prefs.purpose,
-            &[
-                Purpose::General,
-                Purpose::Product,
-                Purpose::Game,
-                Purpose::Architecture,
-            ],
-        );
-        select(
-            ui,
-            "Optimize",
-            &mut prefs.optimization,
-            &[
-                Optimization::Balanced,
-                Optimization::Speed,
-                Optimization::Memory,
-                Optimization::Fidelity,
-            ],
-        );
+        match prefs.workspace {
+            Workspace::General => purpose_controls(ui, prefs),
+            Workspace::Game => {
+                triangle_limit(ui, prefs);
+                if let Some(rev) = &self.rev {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.small(format!("{} triangles", rev.triangles));
+                        if ui.small_button("Edit parts").clicked() {
+                            self.page = 1;
+                        }
+                    });
+                }
+            }
+            Workspace::Cinema => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut prefs.widescreen, "16:9 frame");
+                    if ui.small_button("Render settings").clicked() {
+                        self.page = 2;
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    for (view, label) in [
+                        ("three_quarter", "Studio"),
+                        ("front", "Front"),
+                        ("left", "Side"),
+                        ("top", "Top"),
+                    ] {
+                        ui.selectable_value(&mut self.view, view.to_owned(), label);
+                    }
+                });
+                ui.small("Framing applies to PNG output. Interior cameras stay in place.");
+            }
+            Workspace::World => world_controls(ui, prefs),
+        }
         ui.collapsing("Advanced", |ui| {
+            if prefs.workspace != Workspace::General {
+                purpose_controls(ui, prefs);
+            }
             select(
                 ui,
                 "Detail",
                 &mut prefs.detail_allocation,
                 &[Allocation::Auto, Allocation::Uniform],
             );
-            ui.horizontal(|ui| {
-                ui.label("Triangle limit");
-                ui.add(
-                    egui::DragValue::new(&mut prefs.cap)
-                        .range(0..=300000)
-                        .speed(100.)
-                        .custom_formatter(|v, _| {
-                            if v == 0. {
-                                "Auto".into()
-                            } else {
-                                format!("{v:.0}")
-                            }
-                        }),
-                );
-            });
+            if prefs.workspace != Workspace::Game {
+                triangle_limit(ui, prefs);
+            }
+            if prefs.workspace != Workspace::World {
+                world_controls(ui, prefs);
+            }
         });
-        if serde_json::to_vec(prefs).unwrap() != old {
+        if *prefs != old {
             prefs.save(&self.root);
         }
     }

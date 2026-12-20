@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Studio's Create panel now offers six creative presets and workspaces for game assets, cinematic stills and seeded environments. CLI, MCP and JSON workflows share the same generation defaults. Studio preserves scene lights during edits and can render 16:9 PNGs.
+
 - Studio chat can preview selected-part movement, resizing and bevels, plus lighting and layout changes in generated environments. Accept or reject each proposal before it changes the scene.
 
 - Studio streams plain-text Codex replies. Only completed turns enter local history, and finish proposals still require review.

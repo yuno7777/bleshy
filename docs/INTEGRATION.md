@@ -86,6 +86,27 @@ These are native generation limits, not forecasts. Lower engine or request ceili
 
 Commands in a [CLI batch](../examples/alpha.json) omit the outer command wrapper. Use `set_generation_profile` with an object_id and quality to refine a selection. Set scope to project or scene without an ID to change defaults. Use generation_profiles with detailed=true for limits. [Recipe replay, variants and preservation limits](alpha/LEDGER.md).
 
+## Creative presets
+
+Use `{"op":"generation_profiles"}` to list preset IDs. Add `"detailed":true` to retrieve the defaults below. Pass a command directly in a CLI batch or Studio JSON workflow. For MCP, wrap it in `{"command":...}` when calling `bleshy_exec`.
+
+| Preset | Style | Purpose | Optimization |
+| --- | --- | --- | --- |
+| `indie_game` | `indie` | `game` | `balanced` |
+| `retro_game` | `retro` | `game` | `speed` |
+| `low_poly_game` | `low_poly` | `game` | `memory` |
+| `product` | `realistic` | `product` | `fidelity` |
+| `cinematic` | `realistic` | `cinema` | `fidelity` |
+| `world_kit` | `natural` | `world` | `memory` |
+
+For a stylized outdoor scene with a repeatable layout, try this command.
+
+```json
+{"op":"generate","intent":"forest campsite beside a river","preset":"world_kit","style":"indie","seed":42,"density":2,"quality":"high","max_triangles":60000}
+```
+
+Explicit fields override the preset. Quality inheritance, generation route and resource ceilings stay independent. The result reports the resolved style, purpose and optimization. A version 1 `generate_variants` request accepts the same fields inside `request`. Presets affect native construction. They do not change a headless client's UI or set its output dimensions. For a wide still, set `width` and `height` on `render_view`.
+
 ## Rust and architecture
 
 Use the workspace path dependencies bleshy-commands and serde_json. The [native command tests](../crates/bleshy-commands/tests/alpha.rs) demonstrate the Rust interface and rollback. Run `cargo test --locked -p bleshy-commands --test alpha`. The desktop delegates commands to isolated workers. The CLI and MCP use the same dispatcher without requiring a GUI. Scene objects refer to mesh and material IDs and carry local transforms.

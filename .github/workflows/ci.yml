@@ -53,6 +53,10 @@ jobs:
           Copy-Item target/debug/bleshy-desktop.exe "$install/Bleshy.exe"
           Copy-Item examples/alpha.json "$install/example.json"
           python docs/release/first_run.py "$install"
+      - name: Compare creative presets across MCP and Studio
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: python docs/milestone7/check_presets.py target/debug/bleshy-desktop.exe
       - if: runner.os == 'Linux'
         run: cargo build --workspace --release --locked
 

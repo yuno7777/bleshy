@@ -1352,6 +1352,7 @@ mod tests {
                 cpu: true,
                 view: "three_quarter".into(),
                 size: 256,
+                widescreen: false,
                 pass: "final_color".into(),
             },
         )
