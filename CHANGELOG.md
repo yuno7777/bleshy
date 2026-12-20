@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Studio chat can preview selected-part movement, resizing and bevels, plus lighting and layout changes in generated environments. Accept or reject each proposal before it changes the scene.
+
 - Studio streams plain-text Codex replies. Only completed turns enter local history, and finish proposals still require review.
 
 ## 0.2.0-alpha
