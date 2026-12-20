@@ -389,13 +389,20 @@ pub fn codex_login() -> Result<()> {
     Ok(())
 }
 
+mod stream;
 pub struct Task {
-    codex: bool,
+    stream: Option<stream::Stream>,
     child: Child,
     pub dir: PathBuf,
     started: Instant,
 }
 impl Task {
+    pub fn preview(&self) -> String {
+        self.stream
+            .as_ref()
+            .map(stream::Stream::partial)
+            .unwrap_or_default()
+    }
     pub fn start(root: &Path, job: &Request) -> Result<Self> {
         if let Action::Codex { messages, model } = &job.action {
             if !model
@@ -405,13 +412,7 @@ impl Task {
             {
                 return Err("Check the Codex model ID in Settings.".into());
             }
-            codex_login()?;
-            let prompt = format!(
-                "{}\nConversation: {}",
-                crate::chat::INSTRUCTIONS,
-                serde_json::to_string(messages)?
-            );
-            return Self::launch(root, None, prompt.into_bytes(), Some(model));
+            return Self::launch(root, None, serde_json::to_vec(messages)?, Some(model));
         }
         Self::launch(root, None, serde_json::to_vec(job)?, None)
     }
@@ -448,26 +449,18 @@ impl Task {
         let mut cmd = if codex {
             let mut cmd = codex_command()?;
             cmd.current_dir(&dir).args([
-                "exec",
-                "--ignore-user-config",
-                "--ignore-rules",
-                "--ephemeral",
-                "--skip-git-repo-check",
-                "--sandbox",
-                "read-only",
-                "--disable",
-                "shell_tool",
+                "app-server",
+                "--listen",
+                "stdio://",
                 "--disable",
                 "hooks",
                 "--disable",
+                "shell_tool",
+                "--disable",
                 "multi_agent",
-                "--output-last-message",
-                "answer.txt",
+                "--disable",
+                "plugins",
             ]);
-            if let Some(model) = codex_model.filter(|x| !x.is_empty()) {
-                cmd.arg("--model").arg(model);
-            }
-            cmd.arg("-");
             cmd
         } else if let Some(interpreter) = python {
             let mut cmd = Command::new(interpreter);
@@ -491,23 +484,27 @@ impl Task {
         let child = cmd
             .env("RAYON_NUM_THREADS", "4")
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
+            .stdout(if codex { Stdio::piped() } else { Stdio::null() })
             .stderr(Stdio::null())
             .spawn()?;
         let mut task = Self {
-            codex,
+            stream: None,
             child,
             dir,
             started: Instant::now(),
         };
-        let mut input = task.child.stdin.take().ok_or("No worker input")?;
-        if codex {
-            // A long history can exceed pipe capacity before the CLI starts reading.
-            std::thread::Builder::new().spawn(move || {
-                let _ = input.write_all(&bytes);
-            })?;
+        if let Some(model) = codex_model {
+            task.stream = Some(stream::Stream::start(
+                &mut task.child,
+                bytes,
+                model.to_owned(),
+            )?);
         } else {
-            input.write_all(&bytes)?;
+            task.child
+                .stdin
+                .take()
+                .ok_or("No worker input")?
+                .write_all(&bytes)?;
         }
         Ok(task)
     }
@@ -515,21 +512,12 @@ impl Task {
         if self.started.elapsed() > Duration::from_secs(120) {
             return Err("Worker timed out.".into());
         }
+        if let Some(stream) = &self.stream {
+            return Ok(stream.poll()?.map(Reply::Message));
+        }
         let Some(status) = self.child.try_wait()? else {
             return Ok(None);
         };
-        if self.codex {
-            if !status.success() {
-                return Err(
-                    "Codex stopped. Check CLI version, ChatGPT usage limits and connection.".into(),
-                );
-            }
-            let file = self.dir.join("answer.txt");
-            if fs::metadata(&file)?.len() > 32768 {
-                return Err("Oversized Codex response.".into());
-            }
-            return Ok(Some(Reply::Message(fs::read_to_string(file)?)));
-        }
         if !status.success() {
             return Err("Worker stopped. Previous revision retained. Try CPU rendering.".into());
         }
@@ -557,8 +545,7 @@ impl Drop for Task {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
-        if self.codex {
-            let _ = fs::remove_file(self.dir.join("answer.txt"));
+        if self.stream.is_some() {
             let _ = fs::remove_dir(&self.dir);
         }
     }
