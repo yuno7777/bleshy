@@ -126,6 +126,22 @@ Bounds are world-axis aligned. Each box adds 12 triangles. The engine counts exp
 
 The file uses [Godot's collision import hints](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html). Other viewers can display the collision mesh as solid geometry. Use ordinary `export_asset` for a visual-only GLB. See the [Studio guide](milestone7/README.md#export-a-static-prop-for-godot) for a physics check.
 
+## Surface-contact constraints
+
+Attach lightweight deterministic contacts to scene objects so resizing, transforming, or replacing a component preserves physical alignment without leaving parts floating or clipping. Try the [surface-contacts batch example](../examples/surface-contacts.json) with `bleshy batch examples/surface-contacts.json`.
+
+```json
+{"op":"add_contact_constraint","subject":"LAMP_ID","target":"DESK_ID","relation":"rests_on"}
+{"op":"add_contact_constraint","subject":"SHELF_ID","target":"WALL_ID","relation":"flush_to","side":"front","alignment":"against"}
+{"op":"replace_component","object_id":"DESK_ID","spec":{"kind":"rounded_cube","width":1.6,"height":0.1,"depth":0.8,"radius":0.015,"segments":2}}
+{"op":"list_contact_constraints"}
+```
+
+- `rests_on` seats `subject`'s bottom surface onto a target object's supporting surface (preferring overlapping horizontal footprints inside multi-part assemblies) or onto a world `ground_y` plane.
+- `flush_to` aligns `subject` against (`alignment: "against"`, default) or coplanar with (`alignment: "coplanar"`) a target's `pos_x`/`neg_x`/`pos_y`/`neg_y`/`pos_z`/`neg_z` (`right`/`left`/`top`/`bottom`/`front`/`back`) face. The default `target_local` frame follows rotated parent assemblies.
+- Constraints are persisted in `.bscene.json`, included in undo/redo and transactions, and automatically re-solved on transforms, parent changes, mesh edits, quality updates and `replace_component`. Unaffected objects and constraints already within tolerance are not moved.
+- Tune tolerances, iteration caps, `auto_resolve` and `conflict_policy` (`preserve_conflicting` or `reject`) via `configure_contact_solver`, or run `solve_contact_constraints` explicitly. Inspect live residuals and conflicts in MCP with `bleshy_inspect` using `{"mode":"contacts"}`, or declare contacts in pipe DSL using `| rests_on <target|ground>` and `| flush_to <target> <side> [against|coplanar] [offset]`.
+
 ## Rust and architecture
 
 Use the workspace path dependencies bleshy-commands and serde_json. The [native command tests](../crates/bleshy-commands/tests/alpha.rs) demonstrate the Rust interface and rollback. Run `cargo test --locked -p bleshy-commands --test alpha`. The desktop delegates commands to isolated workers. The CLI and MCP use the same dispatcher without requiring a GUI. Scene objects refer to mesh and material IDs and carry local transforms.

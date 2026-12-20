@@ -77,7 +77,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "bleshy_exec",
-            "description": "Execute compact pipe-style Bleshy DSL (`dsl`) or structured JSON Command (`command` / `commands`). Discover quality and creative presets with generation_profiles (detailed for defaults). Use generate with intent, optional preset, quality and style overrides, then set_generation_profile for a selected object. Browse inspect_regions with query or parent and offset. Replay export_recipe results via generate_variants (v1, source, count 1-8, request, optional validate_only).",
+            "description": "Execute compact pipe-style Bleshy DSL (`dsl`) or structured JSON Command (`command` / `commands`). Discover quality and creative presets with generation_profiles (detailed for defaults). Use generate with intent, optional preset, quality and style overrides, then set_generation_profile for a selected object. Browse inspect_regions with query or parent and offset. Replay export_recipe results via generate_variants (v1, source, count 1-8, request, optional validate_only). Maintain assembly contacts with add_contact_constraint (rests_on / flush_to), remove_contact_constraint, list_contact_constraints, configure_contact_solver, solve_contact_constraints, and replace_component.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -89,11 +89,11 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "bleshy_inspect",
-            "description": "Inspect a scene or asset. changes gives object IDs and fields since last scene/delta/changes inspection (16 per category). delta lists names.",
+            "description": "Inspect a scene or asset. changes gives object IDs and fields since last scene/delta/changes inspection (16 per category). delta lists names. contacts reports surface-contact constraints, residuals and conflicts.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["scene", "changes", "delta", "mesh", "selector", "craftsmanship"] },
+                    "mode": { "type": "string", "enum": ["scene", "changes", "delta", "mesh", "selector", "craftsmanship", "contacts"] },
                     "object_id": { "type": "string" },
                     "selector": { "type": "object" },
                     "contact_tolerance": { "type": "number" }
@@ -444,6 +444,15 @@ fn dispatch_tool(session: &mut McpSession, name: &str, args: &Value) -> Result<V
                     Command::AnalyzeCraftsmanship {
                         contact_tolerance: tol,
                     }
+                }
+                "contacts" => {
+                    let oid = args
+                        .get("object_id")
+                        .cloned()
+                        .map(serde_json::from_value)
+                        .transpose()
+                        .map_err(|e| format!("invalid object_id: {e}"))?;
+                    Command::ListContactConstraints { object_id: oid }
                 }
                 other => return Err(format!("unknown inspect mode '{other}'")),
             };

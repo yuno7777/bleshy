@@ -121,6 +121,35 @@ fn real_subprocess_stdio_mcp_framing_malformed_recovery_workflows_and_eof() {
         serde_json::from_str(query["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert!(result["data"]["triangles"].as_u64().unwrap() > 100);
 
+    // 5b. Surface-contact constraints via DSL + MCP inspect mode="contacts" + replace_component
+    let contacts_dsl = send_recv(&json!({
+        "jsonrpc":"2.0","id":24,"method":"tools/call",
+        "params":{"name":"bleshy_exec","arguments":{"dsl":"scene \"contacts_subproc\"\nbox 2.0 0.2 2.0 as floor | move 0 -0.1 0\nbox 2.0 2.0 0.2 as wall | move 0 1.0 -1.0\nbox 1.0 0.7 0.5 as table | move 0 1.4 0 | rests_on floor | flush_to wall front\nbox 0.3 0.3 0.3 as prop | move 0 2.2 0 | rests_on table"}}
+    }).to_string());
+    assert_eq!(contacts_dsl["result"]["isError"], false, "{contacts_dsl}");
+    let contacts_inspect = send_recv(
+        &json!({
+            "jsonrpc":"2.0","id":25,"method":"tools/call",
+            "params":{"name":"bleshy_inspect","arguments":{"mode":"contacts"}}
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        contacts_inspect["result"]["isError"], false,
+        "{contacts_inspect}"
+    );
+    let contacts_body: Value = serde_json::from_str(
+        contacts_inspect["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(contacts_body["data"]["converged"], true);
+    assert_eq!(
+        contacts_body["data"]["statuses"].as_array().unwrap().len(),
+        3
+    );
+
     // 6. Close stdin -> server must exit cleanly with status 0
     drop(stdin);
     let status = child.wait().unwrap();

@@ -135,3 +135,49 @@ fn stl_rejects_malformed_and_nan_inputs_cleanly() {
     let nan_ascii = b"solid bad\nfacet normal 0 0 1\nouter loop\nvertex NaN 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n";
     assert!(import_stl_from_bytes(nan_ascii, &budgets).is_err());
 }
+
+#[test]
+fn native_scene_rejects_malformed_contact_constraints_and_duplicate_ids() {
+    let budgets = ResourceBudgets::default();
+    let mut scene = Scene::new("bad_contacts");
+    let a = scene
+        .create_object("a", None, Transform::IDENTITY, None, &budgets)
+        .unwrap();
+    let b = scene
+        .create_object("b", None, Transform::IDENTITY, None, &budgets)
+        .unwrap();
+
+    // Negative tolerance injected directly into serialized JSON.
+    let mut bad_tol = scene.clone();
+    bad_tol.contact_solver.tolerance = -0.5;
+    let bytes = serde_json::to_vec(&bad_tol).unwrap();
+    assert_eq!(
+        load_native_scene_from_bytes(&bytes, &budgets)
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidParameter
+    );
+
+    // Duplicate constraint IDs injected into serialized JSON.
+    let mut dup = scene.clone();
+    let c = bleshy_scene::SurfaceContactConstraint {
+        id: "dup_id".into(),
+        subject: a,
+        target: bleshy_scene::ContactTarget::Object { object_id: b },
+        constraint: bleshy_scene::ContactConstraintKind::RestsOn {
+            offset: 0.0,
+            frame: bleshy_geometry::ContactFrame::World,
+        },
+        tolerance: None,
+        enabled: true,
+    };
+    dup.contact_constraints.push(c.clone());
+    dup.contact_constraints.push(c);
+    let dup_bytes = serde_json::to_vec(&dup).unwrap();
+    assert_eq!(
+        load_native_scene_from_bytes(&dup_bytes, &budgets)
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidParameter
+    );
+}

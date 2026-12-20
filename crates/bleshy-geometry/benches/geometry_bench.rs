@@ -73,6 +73,17 @@ fn bench_geometry_pipeline(c: &mut Criterion) {
     c.bench_function("sdf_dual_contouring_24_cubed", |b| {
         b.iter(|| black_box(extract_sdf_mesh(&sdf, &sdf_opts, &budgets, &cancel).unwrap()))
     });
+
+    let world = Transform::from_euler_deg(
+        Vec3::new(1.2, 0.5, -0.8),
+        Vec3::new(15.0, 37.0, -8.0),
+        Vec3::new(1.3, 0.8, 1.1),
+    )
+    .to_matrix();
+    let axis = Vec3::new(0.6, 0.5, 0.62).normalize();
+    c.bench_function("contact_support_extents_sphere", |b| {
+        b.iter(|| black_box(support_extents(&sphere_rm.positions, world, axis)))
+    });
 }
 
 criterion_group!(benches, bench_geometry_pipeline);
