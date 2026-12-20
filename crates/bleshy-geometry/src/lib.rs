@@ -63,9 +63,10 @@ pub use semantic_compiler::{
     validate_contact_tolerance,
 };
 pub use spatial_reasoning::{
-    CraftsmanshipReport, CrossSectionSlice, OrientedBoundingBox, PartContactEdge,
-    aabb_signed_clearance, analyze_assembly_craftsmanship, compute_cross_section, compute_obb,
-    estimate_min_wall_thickness,
+    BoundaryHoleCluster, CraftsmanshipReport, CrossSectionSlice, OrientedBoundingBox,
+    PartContactEdge, aabb_signed_clearance, analyze_assembly_craftsmanship,
+    build_world_visibility_bvh, compute_cross_section, compute_obb, detect_world_boundary_holes,
+    estimate_min_wall_thickness, is_point_occluded_from_camera, meshes_strictly_intersect,
 };
 pub use subdivision::{
     catmull_clark, loop_subdivide, smooth_feature_aware, smooth_laplacian, smooth_taubin,

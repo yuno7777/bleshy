@@ -1,0 +1,13 @@
+[
+  {
+    "op": "generate",
+    "intent": "wooden chair",
+    "quality": "standard",
+    "seed": 42
+  },
+  {
+    "op": "validate_multi_view",
+    "resolution": 192,
+    "backend": "cpu_only"
+  }
+]

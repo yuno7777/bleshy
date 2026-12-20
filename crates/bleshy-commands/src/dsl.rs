@@ -222,6 +222,23 @@ pub fn compile_dsl(source: &str) -> Result<CompiledDsl, DslDiagnostic> {
                     fail_on_conflict: false,
                 }));
             }
+            "validate_multiview" => {
+                let resolution = head_tokens
+                    .get(1)
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(256);
+                let backend = head_tokens
+                    .get(2)
+                    .map(|s| parse_backend(s))
+                    .unwrap_or(RenderBackend::CpuOnly);
+                ops.push(DslOp::Direct(Command::ValidateMultiView(
+                    crate::multiview_eval::MultiViewEvalConfig {
+                        resolution,
+                        backend,
+                        ..Default::default()
+                    },
+                )));
+            }
             "render" => {
                 let path = head_tokens.get(1).ok_or_else(|| DslDiagnostic {
                     line: line_no,

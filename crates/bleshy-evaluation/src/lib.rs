@@ -5,6 +5,7 @@
 
 pub mod color_analysis;
 pub mod evaluators;
+pub mod multiview;
 pub mod refinement;
 pub mod telemetry;
 pub mod visual;
@@ -18,6 +19,7 @@ pub use evaluators::{
     StructuredCriticDefect, VisualEmbedding, hash_image_content, map_tier1_to_dsl_corrections,
     parse_critic_json,
 };
+pub use multiview::{ViewVisualMetrics, analyze_view_image, paint_view_status_bar, save_rgba_png};
 pub use refinement::{
     CriticFeedback, MultimodalCritic, RefinementGoal, RefinementLoop, RefinementProfile,
     RefinementReport, RefinementStepRecord, Tier1Evaluation, VisionEmbeddingEvaluator,

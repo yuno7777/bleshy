@@ -150,6 +150,20 @@ fn real_subprocess_stdio_mcp_framing_malformed_recovery_workflows_and_eof() {
         3
     );
 
+    // 5c. Standardized multi-view validation via MCP inspect mode="multiview"
+    let mv_inspect = send_recv(
+        &json!({
+            "jsonrpc":"2.0","id":26,"method":"tools/call",
+            "params":{"name":"bleshy_inspect","arguments":{"mode":"multiview","resolution":96,"backend":"cpu"}}
+        })
+        .to_string(),
+    );
+    assert_eq!(mv_inspect["result"]["isError"], false, "{mv_inspect}");
+    let mv_body: Value =
+        serde_json::from_str(mv_inspect["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(mv_body["data"]["views"].as_array().unwrap().len(), 6);
+    assert_eq!(mv_body["data"]["backend"], "cpu_tile_raster");
+
     // 6. Close stdin -> server must exit cleanly with status 0
     drop(stdin);
     let status = child.wait().unwrap();
