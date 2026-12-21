@@ -1,12 +1,12 @@
-// Full-screen HDR Post-Processing: Resolution-Scaled Noise-Free Depth SSAO, Bloom Glow,
-// Exposure, White Balance, ACES/AgX/Reinhard Tone Mapping, Directional FXAA, Studio Vignette,
+// Full-screen HDR Post-Processing (1x MSAA): Silhouette-Safe Depth SSAO, Foreground-Masked
+// Bloom Glow, Exposure, White Balance, ACES/AgX/Reinhard Tone Mapping, Studio Vignette,
 // Smooth GPU Silhouette Selection/Hover Outlines, and Linear -> sRGB Display Encoding.
 // Completely bypassed (linear passthrough) when `params.y > 0.5` (diagnostic passes).
 
 struct PostUniform {
     // x = exposure, y = bypass_tonemap (diagnostic pass), z = tonemap_op (0=None,1=ACES,2=AgX,3=Reinhard), w = bloom_strength
     params: vec4<f32>,
-    // x = ssao_strength, y = fxaa_enabled, z = near, w = far
+    // x = ssao_strength, y = defer_outlines (>0.5 when Pass 4 sRGB FXAA composites outlines), z = near, w = far
     effects: vec4<f32>,
     // rgb = white_balance multipliers, w = transparent_bg
     white_balance: vec4<f32>,
@@ -76,10 +76,6 @@ fn linear_to_srgb(rgb: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(linear_to_srgb_ch(rgb.r), linear_to_srgb_ch(rgb.g), linear_to_srgb_ch(rgb.b));
 }
 
-fn luma(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.299, 0.587, 0.114));
-}
-
 fn sample_outline_overlay(uv: vec2<f32>, texel: vec2<f32>, radius_px: f32) -> vec2<f32> {
     let center = textureSampleLevel(selection_mask_tex, post_sampler, uv, 0.0).rg;
     let dirs = array<vec2<f32>, 12>(
@@ -111,6 +107,21 @@ fn sample_outline_overlay(uv: vec2<f32>, texel: vec2<f32>, radius_px: f32) -> ve
     return edge * clamp(vec2<f32>(1.0) - center, vec2<f32>(0.0), vec2<f32>(1.0));
 }
 
+fn tonemap_to_srgb(hdr_rgb: vec3<f32>, vig: f32) -> vec3<f32> {
+    var rgb = max(hdr_rgb * post.params.x * post.white_balance.rgb, vec3<f32>(0.0)) * vig;
+    let tm = i32(round(post.params.z));
+    if (tm == 1) {
+        rgb = aces_filmic(rgb);
+    } else if (tm == 2) {
+        rgb = agx_inspired(rgb);
+    } else if (tm == 3) {
+        rgb = rgb / (rgb + vec3<f32>(1.0));
+    } else {
+        rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    return linear_to_srgb(rgb);
+}
+
 @fragment
 fn fs_post(in: VsOut) -> @location(0) vec4<f32> {
     let base = textureSampleLevel(hdr_tex, post_sampler, in.uv, 0.0);
@@ -131,52 +142,22 @@ fn fs_post(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     var rgb = base.rgb;
-    // Unpremultiply MSAA-resolved edges on transparent backgrounds so light themes never show dark halos.
     if (post.white_balance.w > 0.5 && base.a > 0.001 && base.a < 0.999) {
         rgb = rgb / base.a;
     }
 
-    // Directional edge-aligned FXAA 3.11-style antialiasing when 1x MSAA is active.
-    if (post.effects.y > 0.5) {
-        let c_nw = textureSampleLevel(hdr_tex, post_sampler, in.uv + vec2<f32>(-texel.x, -texel.y), 0.0).rgb;
-        let c_ne = textureSampleLevel(hdr_tex, post_sampler, in.uv + vec2<f32>(texel.x, -texel.y), 0.0).rgb;
-        let c_sw = textureSampleLevel(hdr_tex, post_sampler, in.uv + vec2<f32>(-texel.x, texel.y), 0.0).rgb;
-        let c_se = textureSampleLevel(hdr_tex, post_sampler, in.uv + vec2<f32>(texel.x, texel.y), 0.0).rgb;
-        let l_c = luma(rgb);
-        let l_nw = luma(c_nw);
-        let l_ne = luma(c_ne);
-        let l_sw = luma(c_sw);
-        let l_se = luma(c_se);
-        let l_min = min(l_c, min(min(l_nw, l_ne), min(l_sw, l_se)));
-        let l_max = max(l_c, max(max(l_nw, l_ne), max(l_sw, l_se)));
-        let contrast = l_max - l_min;
-        if (contrast > max(0.0312, l_max * 0.125)) {
-            let dir_raw = vec2<f32>(
-                -((l_nw + l_ne) - (l_sw + l_se)),
-                (l_nw + l_sw) - (l_ne + l_se),
-            );
-            let dir_reduce = max((l_nw + l_ne + l_sw + l_se) * 0.03125, 1.0 / 128.0);
-            let rcp_min = 1.0 / (min(abs(dir_raw.x), abs(dir_raw.y)) + dir_reduce);
-            let dir = clamp(dir_raw * rcp_min, vec2<f32>(-6.0), vec2<f32>(6.0)) * texel;
+    let max_i = vec2<i32>(dims) - vec2<i32>(1);
+    let px = clamp(vec2<i32>(in.uv * dims), vec2<i32>(0), max_i);
 
-            let a = 0.5 * (
-                textureSampleLevel(hdr_tex, post_sampler, in.uv + dir * (1.0 / 3.0 - 0.5), 0.0).rgb
-                + textureSampleLevel(hdr_tex, post_sampler, in.uv + dir * (2.0 / 3.0 - 0.5), 0.0).rgb
-            );
-            let b = a * 0.5 + 0.25 * (
-                textureSampleLevel(hdr_tex, post_sampler, in.uv + dir * -0.5, 0.0).rgb
-                + textureSampleLevel(hdr_tex, post_sampler, in.uv + dir * 0.5, 0.0).rgb
-            );
-            let l_b = luma(b);
-            rgb = select(b, a, l_b < l_min || l_b > l_max);
-        }
-    }
-
-    // Resolution-scaled, noise-free 16-tap dual-ring depth SSAO (ortho + perspective safe).
+    // Resolution-scaled, noise-free 16-tap dual-ring depth SSAO (silhouette-safe).
     if (post.effects.x > 0.01 && base.a > 0.05) {
-        let px = vec2<i32>(clamp(in.uv * dims, vec2<f32>(0.0), dims - vec2<f32>(1.0)));
         let z0 = textureLoad(depth_tex, px, 0);
-        if (z0 < 0.999) {
+        let z_n = textureLoad(depth_tex, clamp(px + vec2<i32>(0, -1), vec2<i32>(0), max_i), 0);
+        let z_s = textureLoad(depth_tex, clamp(px + vec2<i32>(0, 1), vec2<i32>(0), max_i), 0);
+        let z_w = textureLoad(depth_tex, clamp(px + vec2<i32>(-1, 0), vec2<i32>(0), max_i), 0);
+        let z_e = textureLoad(depth_tex, clamp(px + vec2<i32>(1, 0), vec2<i32>(0), max_i), 0);
+        let near_sky = max(max(z_n, z_s), max(z_w, z_e)) >= 0.999;
+        if (z0 < 0.999 && !near_sky) {
             let d0 = linearize_depth(z0, post.effects.z, post.effects.w, post.viewport_fx.y);
             let scale = clamp(dims.y / 768.0, 0.65, 3.0);
             let range = clamp(d0 * 0.14, 0.06, 0.65);
@@ -188,7 +169,6 @@ fn fs_post(in: VsOut) -> @location(0) vec4<f32> {
                 vec2<f32>(4.5, 4.5), vec2<f32>(-4.5, 4.5), vec2<f32>(4.5, -4.5), vec2<f32>(-4.5, -4.5),
             );
             var occ = 0.0;
-            let max_i = vec2<i32>(dims) - vec2<i32>(1);
             for (var k: i32 = 0; k < 16; k = k + 1) {
                 let off = vec2<i32>(round(taps[k] * scale));
                 let sp = clamp(px + off, vec2<i32>(0), max_i);
@@ -205,7 +185,7 @@ fn fs_post(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    // Soft HDR bloom glow (tight tent kernel scaled cleanly with viewport resolution).
+    // Foreground-masked HDR bloom glow (prevents bright light-theme backdrops and diffuse walls from bleeding haze).
     if (post.params.w > 0.005) {
         var bloom = vec3<f32>(0.0);
         let b_scale = clamp(dims.y / 768.0, 0.75, 2.5) * 1.5;
@@ -214,40 +194,27 @@ fn fs_post(in: VsOut) -> @location(0) vec4<f32> {
             vec2<f32>(1.5, 1.5), vec2<f32>(-1.5, 1.5), vec2<f32>(1.5, -1.5), vec2<f32>(-1.5, -1.5)
         );
         for (var k: i32 = 0; k < 8; k = k + 1) {
-            let s = textureSampleLevel(hdr_tex, post_sampler, in.uv + taps[k] * texel * b_scale, 0.0).rgb;
-            bloom += clamp(s - vec3<f32>(1.1), vec3<f32>(0.0), vec3<f32>(2.5));
+            let suv = clamp(in.uv + taps[k] * texel * b_scale, vec2<f32>(0.0), vec2<f32>(1.0));
+            let spx = clamp(vec2<i32>(suv * dims), vec2<i32>(0), max_i);
+            if (textureLoad(depth_tex, spx, 0) < 0.999) {
+                let s = textureSampleLevel(hdr_tex, post_sampler, suv, 0.0).rgb;
+                bloom += clamp(s - vec3<f32>(1.55), vec3<f32>(0.0), vec3<f32>(2.5));
+            }
         }
         rgb += (bloom / 8.0) * post.params.w;
     }
 
-    // Exposure + white balance
-    rgb = max(rgb * post.params.x * post.white_balance.rgb, vec3<f32>(0.0));
-
-    // Subtle studio cyclorama vignette (opaque viewport backdrops only)
+    var vig = 1.0;
     if (post.viewport_fx.x > 0.001 && post.white_balance.w < 0.5) {
         let v_uv = in.uv * 2.0 - vec2<f32>(1.0);
-        let vig = 1.0 - dot(v_uv, v_uv) * post.viewport_fx.x * 0.30;
-        rgb *= clamp(vig, 0.76, 1.0);
+        vig = clamp(1.0 - dot(v_uv, v_uv) * post.viewport_fx.x * 0.30, 0.76, 1.0);
     }
 
-    // Tone mapping operator
-    let tm = i32(round(post.params.z));
-    if (tm == 1) {
-        rgb = aces_filmic(rgb);
-    } else if (tm == 2) {
-        rgb = agx_inspired(rgb);
-    } else if (tm == 3) {
-        rgb = rgb / (rgb + vec3<f32>(1.0));
-    } else {
-        rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    }
-
-    // Linear -> sRGB display encoding
-    var out_srgb = linear_to_srgb(rgb);
+    var out_srgb = tonemap_to_srgb(rgb, vig);
     var out_a = base.a;
 
-    // Crisp anti-aliased GPU selection & hover silhouette outlines in display sRGB space.
-    if (post.viewport_fx.z > 0.01) {
+    // Composite selection/hover outlines here only when Pass 4 sRGB FXAA is not active.
+    if (post.effects.y < 0.5 && post.viewport_fx.z > 0.01) {
         let edges = sample_outline_overlay(in.uv, texel, post.viewport_fx.z);
         let ha = edges.y * post.hov_color.a;
         out_srgb = mix(out_srgb, post.hov_color.rgb, ha);

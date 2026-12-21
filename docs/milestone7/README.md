@@ -99,11 +99,21 @@ Studio's interactive 3D viewport renders through the shared `bleshy-render` GPU 
 
 ### If the model looks soft
 
-- **While orbiting**, open the viewport **Quality** menu and disable **Adaptive resolution while moving**, or choose **Ultra**. This keeps the viewport at its resting resolution during camera movement and can cost more GPU time.
+- **While orbiting, panning or zooming**, Balanced starts at the resting pixel dimensions with 4x MSAA and post-tonemap edge antialiasing on a GPU. It keeps motion effects lightweight and can step down to 70% resolution and 1x MSAA with FXAA 3.11 when rendering slows. For full effects throughout the move, open **Quality** and disable **Adaptive resolution while moving**, or choose **Ultra**. This can cost more GPU time.
 - **While stationary**, compare **Solid** and **Material**. If only the material looks soft, use a higher generation quality for a new asset. Standard, High and Studio can generate 128, 256 and 512 pixel square textures respectively. Memory optimization caps them at 64 pixels. Draft skips textures, Lightweight uses 32 pixels, and the Indie and Retro styles keep flat finishes.
 - Opening a saved project preserves its existing maps. Changing viewport quality affects the preview only. Save a separate copy before regenerating a surface.
 
 The [previous view](surface-before.png) and [updated view](surface-after.png) show the same 1,800-triangle oak chair at 125% display scaling. Both use Standard generation and the Balanced viewport. Open at full size to compare the slats and seat. Higher resolution maps also increase memory and export size. A 128 by 128 RGBA texture uses 64 KiB before mipmaps, compared with 16 KiB at 64 by 64.
+
+#### How Balanced responds to motion and edge quality
+
+Studio resolves 4x MSAA subsamples individually after tone-mapping and linear-to-sRGB encoding, preventing bright light-theme backdrops, white walls, and specular rims from collapsing anti-aliased edge steps into staircases. A dedicated display-sRGB FXAA 3.11 edge-span pass smooths shallow-angle slopes without sub-pixel texture blur when 4x MSAA is active, while geometric normal-variance specular AA, foreground-masked bloom, silhouette-safe SSAO, 16x anisotropic filtering, and 1:1 nearest presentation preserve crisp interior detail.
+
+Studio measures each interactive GPU render, including readback. If two consecutive renders take more than 16.7 ms each, or one takes more than 33.3 ms, Studio drops the next interactive frame to 70% of the resting width and height with 1x MSAA and sRGB FXAA 3.11. Four consecutive renders under 6 ms restore full dimensions and 4x MSAA. The gap between thresholds helps avoid switching back and forth. After 85 ms without a camera move, Studio requests a settled redraw with the enabled effects.
+
+Compare the [previous orbit](motion-before.png) and [updated orbit](motion-after.png) at full size. These native Studio captures show the same chair at the same point in a scripted orbit. The earlier frame rendered at 353 by 314 pixels (1x MSAA) and the updated frame at 504 by 449 (perceptual 4x MSAA + sRGB edge-span FXAA 3.11). Drawing more pixels and samples can increase redraw time.
+
+Performance mode and CPU fallback keep their existing reduced scales. The optional `BLESHY_PROFILE` report records each motion frame's width and height in `viewport.interactive_sizes`, in the same order as `interactive_ms`. Automated `BLESHY_STUDIO_SCREENSHOT` captures spawn off-screen without taking focus or showing a taskbar button.
 
 ## Scene chat (experimental)
 

@@ -152,6 +152,8 @@ pub const SHADER_SHADOW: &str = include_str!("../../../shaders/shadow.wgsl");
 pub const SHADER_OUTLINE: &str = include_str!("../../../shaders/outline.wgsl");
 pub const SHADER_SKY: &str = include_str!("../../../shaders/sky.wgsl");
 pub const SHADER_POSTPROCESS: &str = include_str!("../../../shaders/postprocess.wgsl");
+pub const SHADER_POSTPROCESS_MSAA: &str = include_str!("../../../shaders/postprocess_msaa.wgsl");
+pub const SHADER_FXAA: &str = include_str!("../../../shaders/fxaa.wgsl");
 pub const SHADER_GROUND: &str = include_str!("../../../shaders/ground.wgsl");
 pub const SHADER_MASK: &str = include_str!("../../../shaders/mask.wgsl");
 
@@ -279,6 +281,8 @@ mod tests {
             ("outline.wgsl", SHADER_OUTLINE),
             ("sky.wgsl", SHADER_SKY),
             ("postprocess.wgsl", SHADER_POSTPROCESS),
+            ("postprocess_msaa.wgsl", SHADER_POSTPROCESS_MSAA),
+            ("fxaa.wgsl", SHADER_FXAA),
             ("ground.wgsl", SHADER_GROUND),
             ("mask.wgsl", SHADER_MASK),
         ] {

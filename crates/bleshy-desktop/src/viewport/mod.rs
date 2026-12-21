@@ -23,6 +23,63 @@ use std::time::{Duration, Instant};
 const SETTLE_DELAY: Duration = Duration::from_millis(85);
 const FOV_Y_DEG: f32 = 38.0;
 
+/// Balanced GPU motion starts at the settled pixel dimensions. Two sizes keep
+/// render targets reusable, and separate thresholds absorb isolated stalls.
+#[derive(Default)]
+struct MotionResolution {
+    reduced: bool,
+    streak: u8,
+}
+
+impl MotionResolution {
+    fn scale(&self, prefs: &ViewportPrefs, interactive: bool, is_cpu: bool) -> f32 {
+        if !interactive
+            || (!is_cpu && prefs.preset == ViewportQualityPreset::Balanced && !self.reduced)
+        {
+            return 1.0;
+        }
+        prefs.interactive_scale(is_cpu)
+    }
+
+    fn dimensions(
+        &self,
+        [width, height]: [u32; 2],
+        prefs: &ViewportPrefs,
+        interactive: bool,
+        is_cpu: bool,
+        hw_max: u32,
+    ) -> (u32, u32) {
+        let scale = self.scale(prefs, interactive, is_cpu);
+        let cap = prefs.max_dimension(is_cpu).min(hw_max);
+        let scaled = |n: u32| (n as f32 * scale).round() as u32;
+        // On large displays, reducing the window size alone can still hit the
+        // settled cap. Reduce the cap too when Balanced requests a cheaper frame.
+        let limit = if !is_cpu && prefs.preset == ViewportQualityPreset::Balanced {
+            scaled(cap)
+        } else {
+            cap
+        };
+        clamp_resolution(scaled(width), scaled(height), limit)
+    }
+
+    // Only sample successful, interactive Balanced GPU renders. A settled frame
+    // includes MSAA and post-processing and would overestimate the cost of motion.
+    fn record(&mut self, ms: f32) {
+        const FRAME_MS: f32 = 1000.0 / 60.0;
+        let (qualifies, needed) = if self.reduced {
+            // Returning from 70% to full size roughly doubles the pixel count.
+            (ms < 6.0, 4)
+        } else {
+            (ms > FRAME_MS, 2)
+        };
+        self.streak = if qualifies { self.streak + 1 } else { 0 };
+        if self.streak >= needed || (!self.reduced && ms > 2.0 * FRAME_MS) {
+            self.reduced = !self.reduced;
+            self.streak = 0;
+        }
+    }
+}
+
 /// Structured benchmark output for `BLESHY_PROFILE` and viewport performance tracking.
 #[derive(Debug, Clone, Serialize)]
 pub struct ViewportBenchmark {
@@ -33,6 +90,7 @@ pub struct ViewportBenchmark {
     pub msaa_samples: u32,
     pub settled_ms: Vec<f32>,
     pub interactive_ms: Vec<f32>,
+    pub interactive_sizes: Vec<[usize; 2]>,
     pub median_settled_ms: f32,
     pub median_interactive_ms: f32,
 }
@@ -78,6 +136,7 @@ pub struct View {
     last_backend: String,
     last_adapter: String,
     last_interactive: bool,
+    motion: MotionResolution,
     last_error: Option<String>,
     refined: bool,
     last_interaction: Option<Instant>,
@@ -128,6 +187,7 @@ impl Default for View {
             last_backend: String::new(),
             last_adapter: String::new(),
             last_interactive: false,
+            motion: MotionResolution::default(),
             last_error: None,
             refined: false,
             last_interaction: None,
@@ -172,6 +232,7 @@ impl View {
         self.vertices.clear();
         self.picked = false;
         self.hover = None;
+        self.motion = MotionResolution::default();
         self.last_error = None;
         self.refined = false;
 
@@ -383,9 +444,11 @@ impl View {
         cfg.solid_clay_override = is_shaded && (self.shade == 1 || self.shade == 2);
         cfg.wireframe_overlay = is_shaded && self.shade == 2;
 
-        let want_msaa = is_shaded && prefs.msaa_4x && !interactive && !is_cpu;
+        let keep_motion_msaa = prefs.preset == ViewportQualityPreset::Ultra
+            || (prefs.preset == ViewportQualityPreset::Balanced && !self.motion.reduced);
+        let want_msaa = is_shaded && prefs.msaa_4x && !is_cpu && (!interactive || keep_motion_msaa);
         cfg.msaa_samples = if want_msaa { 4 } else { 1 };
-        cfg.fxaa_enabled = is_shaded && !want_msaa && !is_cpu;
+        cfg.fxaa_enabled = is_shaded && !is_cpu;
 
         cfg.shadows_enabled = is_shaded && prefs.shadows;
         cfg.shadow_resolution = prefs.shadow_resolution(interactive, is_cpu);
@@ -402,8 +465,8 @@ impl View {
         cfg.bloom_strength = if is_shaded && prefs.bloom && !interactive && !is_cpu {
             match prefs.preset {
                 ViewportQualityPreset::Performance => 0.0,
-                ViewportQualityPreset::Balanced => 0.10,
-                ViewportQualityPreset::Ultra => 0.14,
+                ViewportQualityPreset::Balanced => 0.06,
+                ViewportQualityPreset::Ultra => 0.08,
             }
         } else {
             0.0
@@ -498,11 +561,7 @@ impl View {
             } else {
                 ([0.24, 0.76, 0.99, 0.96], [0.92, 0.95, 1.0, 0.46])
             };
-            let scale = if interactive {
-                prefs.interactive_scale(is_cpu)
-            } else {
-                1.0
-            };
+            let scale = self.motion.scale(prefs, interactive, is_cpu);
             cfg.selection_highlight = SelectionHighlightConfig {
                 selected_object: sel_oid,
                 hovered_object: hov_oid,
@@ -551,18 +610,12 @@ impl View {
         let start = Instant::now();
         let _ = engine.ensure_ready(prefs.force_cpu);
         let is_cpu = engine.is_cpu();
-        let hw_max = engine.max_texture_dimension();
-        let max_dim = prefs.max_dimension(is_cpu).min(hw_max);
-
-        let scale = if interactive {
-            prefs.interactive_scale(is_cpu)
-        } else {
-            1.0
-        };
-        let (render_w, render_h) = clamp_resolution(
-            ((phys_w as f32) * scale).round() as u32,
-            ((phys_h as f32) * scale).round() as u32,
-            max_dim,
+        let (render_w, render_h) = self.motion.dimensions(
+            self.phys_size,
+            prefs,
+            interactive,
+            is_cpu,
+            engine.max_texture_dimension(),
         );
 
         let aspect = render_w as f32 / render_h.max(1) as f32;
@@ -586,14 +639,17 @@ impl View {
 
         match result {
             Ok(frame) => {
-                if let Some(tex) = &mut self.tex {
-                    tex.set(frame.image, egui::TextureOptions::LINEAR);
+                // Exact 1:1 physical-pixel frames use nearest sampling so egui never softens
+                // crisp texels; reduced-resolution fallback frames keep smooth linear upscaling.
+                let tex_opts = if render_w == phys_w && render_h == phys_h {
+                    egui::TextureOptions::NEAREST
                 } else {
-                    self.tex = Some(ctx.load_texture(
-                        "viewport",
-                        frame.image,
-                        egui::TextureOptions::LINEAR,
-                    ));
+                    egui::TextureOptions::LINEAR
+                };
+                if let Some(tex) = &mut self.tex {
+                    tex.set(frame.image, tex_opts);
+                } else {
+                    self.tex = Some(ctx.load_texture("viewport", frame.image, tex_opts));
                 }
                 self.last_msaa = cfg.msaa_samples;
                 self.last_backend = if frame.is_cpu {
@@ -605,6 +661,13 @@ impl View {
                 self.last_interactive = interactive;
                 self.last_error = None;
                 self.ms = start.elapsed().as_secs_f32() * 1000.0;
+                if interactive
+                    && prefs.adaptive_resolution
+                    && !frame.is_cpu
+                    && prefs.preset == ViewportQualityPreset::Balanced
+                {
+                    self.motion.record(self.ms);
+                }
                 self.dirty = false;
                 self.refined = !interactive;
             }
@@ -628,6 +691,7 @@ impl View {
         let saved_yaw = self.yaw;
         let mut settled_ms = Vec::with_capacity(12);
         let mut interactive_ms = Vec::with_capacity(12);
+        let mut interactive_sizes = Vec::with_capacity(12);
 
         // Warm-up frame so pipeline/target allocations are excluded from steady-state timings.
         self.render_frame(ctx, 0, engine, prefs, light_theme, false);
@@ -636,6 +700,7 @@ impl View {
             self.yaw = saved_yaw + i as f32 * 0.23;
             self.render_frame(ctx, 0, engine, prefs, light_theme, true);
             interactive_ms.push(self.ms);
+            interactive_sizes.push(self.tex.as_ref().map_or([0, 0], TextureHandle::resolution));
             self.render_frame(ctx, 0, engine, prefs, light_theme, false);
             settled_ms.push(self.ms);
         }
@@ -653,6 +718,7 @@ impl View {
             median_interactive_ms: median(&interactive_ms),
             settled_ms,
             interactive_ms,
+            interactive_sizes,
         }
     }
 
@@ -802,6 +868,7 @@ impl View {
         });
 
         if prefs_changed {
+            self.motion = MotionResolution::default();
             prefs.save(prefs_root);
             self.dirty = true;
             self.refined = false;
@@ -852,6 +919,7 @@ impl View {
             || (self.last_dpi - dpi).abs() > 0.01
             || self.last_theme_light != Some(light_theme)
         {
+            self.motion = MotionResolution::default();
             self.phys_size = [phys_w, phys_h];
             self.last_dpi = dpi;
             self.last_theme_light = Some(light_theme);
@@ -1251,6 +1319,73 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn balanced_motion_recovers_after_load_without_oscillating_on_spikes() {
+        let mut motion = MotionResolution::default();
+        let prefs = ViewportPrefs::default();
+        assert_eq!(motion.scale(&prefs, true, false), 1.0);
+        for ms in [20., 5., 19., 12., 21.] {
+            motion.record(ms);
+            assert_eq!(motion.scale(&prefs, true, false), 1.0);
+        }
+        motion.record(19.);
+        assert_eq!(motion.scale(&prefs, true, false), 0.70);
+        assert_eq!(motion.scale(&prefs, false, false), 1.0);
+        for ms in [4., 5., 7., 4., 5., 5.] {
+            motion.record(ms);
+            assert_eq!(motion.scale(&prefs, true, false), 0.70);
+        }
+        motion.record(5.);
+        assert_eq!(motion.scale(&prefs, true, false), 1.0);
+    }
+
+    #[test]
+    fn overloaded_motion_reduces_even_a_capped_viewport_and_restores_on_settle() {
+        let mut motion = MotionResolution::default();
+        let prefs = ViewportPrefs::default();
+        let screen = [3840, 2160];
+        assert_eq!(
+            motion.dimensions(screen, &prefs, true, false, 4096),
+            (2560, 1440)
+        );
+        motion.record(40.);
+        assert_eq!(
+            motion.dimensions(screen, &prefs, true, false, 4096),
+            (1792, 1008)
+        );
+        assert_eq!(
+            motion.dimensions(screen, &prefs, false, false, 4096),
+            (2560, 1440)
+        );
+        assert_eq!(
+            motion.dimensions(screen, &prefs, true, false, 1280),
+            (896, 504)
+        );
+        assert_eq!(
+            motion.dimensions(screen, &prefs, true, true, 4096),
+            (1280, 720)
+        );
+    }
+
+    #[test]
+    fn motion_preserves_cpu_performance_and_manual_resolution_limits() {
+        let mut motion = MotionResolution::default();
+        let mut prefs = ViewportPrefs::default();
+        assert_eq!(motion.scale(&prefs, true, true), 0.50);
+        assert_eq!(motion.scale(&prefs, false, true), 1.0);
+        prefs.apply_preset(ViewportQualityPreset::Performance);
+        assert_eq!(motion.scale(&prefs, true, false), 0.60);
+        assert_eq!(motion.scale(&prefs, true, true), 0.45);
+        prefs.apply_preset(ViewportQualityPreset::Balanced);
+        motion.record(40.);
+        assert_eq!(motion.scale(&prefs, true, false), 0.70);
+        prefs.adaptive_resolution = false;
+        assert_eq!(motion.scale(&prefs, true, false), 1.0);
+        assert_eq!(motion.scale(&prefs, true, true), 1.0);
+        prefs.apply_preset(ViewportQualityPreset::Ultra);
+        assert_eq!(motion.scale(&prefs, true, false), 1.0);
+    }
+
+    #[test]
     fn viewport_edges_and_texels_match_at_fractional_display_scales() {
         let bounds = egui::Rect::from_min_max(egui::pos2(248.5, 111.25), egui::pos2(925.5, 789.25));
         for dpi in [1., 1.25, 1.5, 1.75, 2.] {
@@ -1436,8 +1571,27 @@ mod tests {
         view.picked = true;
         let _ = engine.ensure_ready(false);
         let is_cpu = engine.is_cpu();
+        // Check what Studio actually presents, including the first drag after loading.
+        let ctx = egui::Context::default();
+        let native = view.build_render_config(320, 240, 1.5, 0, &prefs, false, true, false);
+        assert_eq!(native.selection_highlight.outline_px, 3.0);
+        assert_eq!(native.msaa_samples, 4);
+        assert!(native.fxaa_enabled);
+        view.render_frame(&ctx, 0, &mut engine, &prefs, false, true);
+        assert_eq!(
+            view.tex.as_ref().unwrap().resolution(),
+            if is_cpu { [160, 120] } else { [320, 240] }
+        );
+        assert!(!view.refined);
+        view.render_frame(&ctx, 0, &mut engine, &prefs, false, false);
+        assert_eq!(view.tex.as_ref().unwrap().resolution(), [320, 240]);
+        assert!(view.refined);
+
+        view.motion.record(40.);
         let cfg_inter = view.build_render_config(224, 168, 1.5, 0, &prefs, false, true, is_cpu);
+        assert!(cfg_inter.selection_highlight.outline_px < native.selection_highlight.outline_px);
         assert_eq!(cfg_inter.msaa_samples, 1);
+        assert_eq!(cfg_inter.fxaa_enabled, !is_cpu);
         let f_inter = engine
             .render(view.scene.as_mut().unwrap(), &cfg_inter, false)
             .unwrap();

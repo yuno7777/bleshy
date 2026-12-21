@@ -627,3 +627,216 @@ fn cpu_and_gpu_instance_rendering_parity_and_bounded_lru_cache_eviction() {
         );
     }
 }
+
+#[test]
+fn perceptual_msaa_and_edge_fxaa_smooth_shallow_hdr_edges_without_bloom_or_detail_blur() {
+    use bleshy_core::TextureRole;
+    use bleshy_material::MaterialDefinition;
+    use bleshy_math::{LinearColor, Quat};
+    use bleshy_texture::Texture;
+
+    let Ok(mut renderer) = HeadlessRenderer::new() else {
+        return;
+    };
+    let budgets = ResourceBudgets::default();
+
+    // 1. Dark tilted slab against a bright HDR Light-Theme studio backdrop (2.15 linear).
+    //    Measures true edge staircase error (RMS deviation of per-row perceived sRGB edge
+    //    centroid from a straight line) and checks that the bright backdrop does not bleed bloom.
+    let mut scene = Scene::new("hdr_edge_aa_test");
+    scene.apply_lighting_preset(LightingPreset::StudioProduct);
+    let slab = generate_primitive(
+        &PrimitiveSpec::Box {
+            width: 0.7,
+            height: 1.5,
+            depth: 0.2,
+        },
+        &PrimitiveOptions::default(),
+        &budgets,
+    )
+    .unwrap();
+    let mid = scene.add_mesh(MeshAsset::from_editable("slab", slab));
+    let mut dark_mat = MaterialDefinition::new("dark_matte");
+    dark_mat.base_color = LinearColor::rgb(0.06, 0.06, 0.07);
+    dark_mat.roughness = 0.85;
+    dark_mat.metallic = 0.0;
+    let dark_id = scene.materials.insert_definition(dark_mat);
+    let oid = scene
+        .create_object(
+            "tilted_slab",
+            Some(mid),
+            Transform {
+                translation: Vec3::ZERO,
+                rotation: Quat::from_rotation_z(0.11), // ~6.3 deg shallow tilt -> ~1-in-9 staircase
+                scale: Vec3::ONE,
+            },
+            None,
+            &budgets,
+        )
+        .unwrap();
+    scene.assign_material(oid, 0, dark_id).unwrap();
+    let bounds = scene.subject_bounds();
+    scene
+        .cameras
+        .get_mut(&scene.active_camera)
+        .unwrap()
+        .frame_aabb(&bounds, InspectionView::Front, 1.35);
+
+    let mut cfg = RenderConfig::from_preset(QualityPreset::Standard);
+    cfg.width = 256;
+    cfg.height = 256;
+    cfg.msaa_samples = 4;
+    cfg.fxaa_enabled = true;
+    cfg.ssao_strength = 0.34;
+    cfg.bloom_strength = 0.10;
+    cfg.background = BackgroundMode::StudioBackdrop {
+        center: LinearColor::rgb(1.75, 1.78, 1.86),
+        edge: LinearColor::rgb(1.05, 1.08, 1.16),
+        top_lift: LinearColor::rgb(2.15, 2.20, 2.30),
+    };
+    let (img_bloom, _) = renderer.render_scene(&mut scene, &cfg, &budgets).unwrap();
+    let mut cfg_no_fxaa_diag = cfg.clone();
+    cfg_no_fxaa_diag.fxaa_enabled = false;
+    let (img_msaa_only, _) = renderer
+        .render_scene(&mut scene, &cfg_no_fxaa_diag, &budgets)
+        .unwrap();
+    let mut cfg_1x = cfg.clone();
+    cfg_1x.msaa_samples = 1;
+    let (img_1x_fxaa, _) = renderer
+        .render_scene(&mut scene, &cfg_1x, &budgets)
+        .unwrap();
+    let mut cfg_1x_raw = cfg_1x.clone();
+    cfg_1x_raw.fxaa_enabled = false;
+    let (img_1x_raw, _) = renderer
+        .render_scene(&mut scene, &cfg_1x_raw, &budgets)
+        .unwrap();
+
+    // Measure perceived sRGB edge centroid along the left tilted silhouette for middle rows.
+    let luma =
+        |p: &image::Rgba<u8>| 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64;
+    let measure_rms = |im: &image::RgbaImage| -> (f64, Vec<f64>) {
+        let mut ys = Vec::new();
+        let mut xs = Vec::new();
+        for y in 80..176u32 {
+            // Find the transition window locally so radial backdrop vignette does not skew coverage.
+            let mid_ref = 0.5 * (luma(im.get_pixel(50, y)) + luma(im.get_pixel(128, y)));
+            let cross_x = (50..128u32)
+                .find(|&x| luma(im.get_pixel(x, y)) < mid_ref)
+                .unwrap_or(90);
+            let x_lo = cross_x.saturating_sub(4);
+            let x_hi = (cross_x + 4).min(128);
+            let bg = luma(im.get_pixel(x_lo, y));
+            let fg = luma(im.get_pixel(x_hi, y));
+            assert!(
+                bg > fg + 80.0,
+                "expected strong contrast at row {y}: bg={bg} fg={fg}"
+            );
+            let mut cov_sum = 0.0;
+            for x in x_lo..=x_hi {
+                let l = luma(im.get_pixel(x, y));
+                cov_sum += ((bg - l) / (bg - fg)).clamp(0.0, 1.0);
+            }
+            ys.push(y as f64);
+            xs.push((x_hi as f64 + 0.5) - cov_sum);
+        }
+        let n = ys.len() as f64;
+        let mean_y = ys.iter().sum::<f64>() / n;
+        let mean_x = xs.iter().sum::<f64>() / n;
+        let slope = ys
+            .iter()
+            .zip(&xs)
+            .map(|(y, x)| (y - mean_y) * (x - mean_x))
+            .sum::<f64>()
+            / ys.iter().map(|y| (y - mean_y).powi(2)).sum::<f64>();
+        let rms = (ys
+            .iter()
+            .zip(&xs)
+            .map(|(y, x)| {
+                let pred = mean_x + slope * (y - mean_y);
+                (x - pred).powi(2)
+            })
+            .sum::<f64>()
+            / n)
+            .sqrt();
+        (rms, xs)
+    };
+    let (rms_1x_raw, _) = measure_rms(&img_1x_raw);
+    let (rms_1x_fxaa, _) = measure_rms(&img_1x_fxaa);
+    let (rms_msaa_only, _) = measure_rms(&img_msaa_only);
+    let (rms_zigzag, xs) = measure_rms(&img_bloom);
+    assert!(
+        rms_1x_fxaa < rms_1x_raw * 0.30,
+        "1x display-sRGB FXAA 3.11 must substantially reduce stair-stepping: 1x_fxaa={rms_1x_fxaa:.4} vs 1x_raw={rms_1x_raw:.4}"
+    );
+    assert!(
+        rms_msaa_only < 0.095,
+        "perceptual 4x MSAA resolve must eliminate HDR collapse on light backdrop: rms_msaa_only={rms_msaa_only:.4}"
+    );
+    assert!(
+        rms_zigzag < 0.085,
+        "shallow HDR tilted edge still exhibits zig-zag stair-stepping: rms_zigzag={rms_zigzag:.4} px (expected < 0.085)"
+    );
+
+    // Check that the bright 2.15 linear backdrop does NOT bleed bloom haze across the dark edge.
+    let mut cfg_no_bloom = cfg.clone();
+    cfg_no_bloom.bloom_strength = 0.0;
+    let (img_no_bloom, _) = renderer
+        .render_scene(&mut scene, &cfg_no_bloom, &budgets)
+        .unwrap();
+    let mut max_edge_bleed = 0.0_f64;
+    for y in 96..160u32 {
+        // Sample 2 pixels inside the dark slab from the detected edge.
+        let edge_x = (xs[(y - 80) as usize].ceil() as u32 + 2).min(126);
+        let d =
+            (luma(img_bloom.get_pixel(edge_x, y)) - luma(img_no_bloom.get_pixel(edge_x, y))).abs();
+        max_edge_bleed = max_edge_bleed.max(d);
+    }
+    assert!(
+        max_edge_bleed < 2.5,
+        "bright light-theme backdrop bled bloom haze onto object edge: max_edge_bleed={max_edge_bleed:.2} luma"
+    );
+
+    // 2. High-frequency vertical dial-like stripes: 4x MSAA + edge-only FXAA must NOT blur them.
+    let mut tick_data = vec![255u8; 64 * 64 * 4];
+    for y in 0..64u32 {
+        for x in 0..64u32 {
+            let dark = (x / 2) % 2 == 0;
+            let v = if dark { 24 } else { 240 };
+            let off = ((y * 64 + x) * 4) as usize;
+            tick_data[off] = v;
+            tick_data[off + 1] = v;
+            tick_data[off + 2] = v;
+            tick_data[off + 3] = 255;
+        }
+    }
+    let tick_tex =
+        Texture::new_rgba8("ticks", TextureRole::BaseColor, 64, 64, tick_data, &budgets).unwrap();
+    let tid = scene.add_texture(tick_tex);
+    let mut tick_mat = MaterialDefinition::new("ticks_mat");
+    tick_mat.base_color = LinearColor::WHITE;
+    tick_mat.roughness = 0.9;
+    tick_mat.textures.base_color = Some(tid);
+    let tick_mid = scene.materials.insert_definition(tick_mat);
+    scene.assign_material(oid, 0, tick_mid).unwrap();
+    scene.set_transform(oid, Transform::IDENTITY).unwrap();
+    let mut cfg_no_fxaa = cfg_no_bloom.clone();
+    cfg_no_fxaa.fxaa_enabled = false;
+    let (ref_ticks, _) = renderer
+        .render_scene(&mut scene, &cfg_no_fxaa, &budgets)
+        .unwrap();
+    let (aa_ticks, _) = renderer
+        .render_scene(&mut scene, &cfg_no_bloom, &budgets)
+        .unwrap();
+    let mut ref_contrast = 0.0_f64;
+    let mut aa_contrast = 0.0_f64;
+    for x in 108..148u32 {
+        ref_contrast +=
+            (luma(ref_ticks.get_pixel(x, 128)) - luma(ref_ticks.get_pixel(x + 1, 128))).abs();
+        aa_contrast +=
+            (luma(aa_ticks.get_pixel(x, 128)) - luma(aa_ticks.get_pixel(x + 1, 128))).abs();
+    }
+    assert!(
+        aa_contrast >= ref_contrast * 0.95,
+        "4x MSAA + edge FXAA blurred fine interior ticks: aa_contrast={aa_contrast:.1} vs ref={ref_contrast:.1}"
+    );
+}
