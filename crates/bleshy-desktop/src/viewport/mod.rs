@@ -846,8 +846,7 @@ impl View {
             egui::Sense::click_and_drag(),
         );
         let dpi = ui.ctx().pixels_per_point().max(1.0);
-        let phys_w = ((rect.width() * dpi).round() as u32).clamp(32, 4096);
-        let phys_h = ((rect.height() * dpi).round() as u32).clamp(32, 4096);
+        let (rect, [phys_w, phys_h]) = viewport_surface(rect, dpi);
 
         if self.phys_size != [phys_w, phys_h]
             || (self.last_dpi - dpi).abs() > 0.01
@@ -1209,6 +1208,16 @@ pub fn nice_grid_step(radius: f32) -> f32 {
     base * mult
 }
 
+fn viewport_surface(rect: egui::Rect, dpi: f32) -> (egui::Rect, [u32; 2]) {
+    // Snap both edges before sizing the target. Rounding just the width can
+    // leave the entire image half a texel off and blend adjacent pixels.
+    use egui::emath::GuiRounding as _;
+    let rect = rect.round_to_pixels(dpi);
+    let phys_w = ((rect.width() * dpi).round() as u32).clamp(32, 4096);
+    let phys_h = ((rect.height() * dpi).round() as u32).clamp(32, 4096);
+    (rect, [phys_w, phys_h])
+}
+
 /// Clamp `(w, h)` proportionally so neither dimension exceeds `max_dim`, while keeping >= 32 px.
 #[must_use]
 pub fn clamp_resolution(w: u32, h: u32, max_dim: u32) -> (u32, u32) {
@@ -1240,6 +1249,23 @@ mod tests {
     use super::*;
     use crate::worker::{Action, Reply, Request, run};
     use std::collections::HashSet;
+
+    #[test]
+    fn viewport_edges_and_texels_match_at_fractional_display_scales() {
+        let bounds = egui::Rect::from_min_max(egui::pos2(248.5, 111.25), egui::pos2(925.5, 789.25));
+        for dpi in [1., 1.25, 1.5, 1.75, 2.] {
+            let (rect, size) = viewport_surface(bounds, dpi);
+            for edge in [rect.min.x, rect.min.y, rect.max.x, rect.max.y] {
+                let px = edge * dpi;
+                assert!(
+                    (px - px.round()).abs() < 0.001,
+                    "fractional pixel {px} at {dpi}x"
+                );
+            }
+            assert!((rect.width() * dpi - size[0] as f32).abs() < 0.001);
+            assert!((rect.height() * dpi - size[1] as f32).abs() < 0.001);
+        }
+    }
 
     #[test]
     fn viewport_prefs_persist_and_apply_presets() {

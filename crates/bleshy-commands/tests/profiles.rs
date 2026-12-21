@@ -7,6 +7,54 @@ fn run(e: &mut CommandEngine, v: Value) -> Value {
 }
 
 #[test]
+fn generated_textures_fit_the_byte_budget_or_fail_without_partial_edits() {
+    let mut e = CommandEngine::new("detail", Default::default());
+    let cmd = json!({"op":"generate","intent":"oak chair","quality":"studio"});
+    e.budgets.max_texture_bytes = 4 * 128 * 128;
+    run(&mut e, cmd.clone());
+    assert_eq!(e.scene.textures.values().next().unwrap().width, 128);
+    let before = serde_json::to_value(&e.scene).unwrap();
+    e.budgets.max_texture_bytes = 4 * 32 * 32 - 1;
+    assert!(!e.execute(serde_json::from_value(cmd).unwrap()).ok);
+    assert_eq!(serde_json::to_value(&e.scene).unwrap(), before);
+}
+
+#[test]
+fn generated_material_detail_respects_quality_style_and_limits() {
+    for (quality, style, optimization, ceiling, side) in [
+        ("standard", "natural", "balanced", 4096, 128),
+        ("high", "natural", "balanced", 4096, 256),
+        ("studio", "natural", "balanced", 4096, 512),
+        ("studio", "natural", "balanced", 128, 128),
+        ("studio", "natural", "memory", 4096, 64),
+        ("lightweight", "natural", "balanced", 4096, 32),
+        ("draft", "natural", "balanced", 4096, 0),
+        ("studio", "indie", "balanced", 4096, 0),
+        ("studio", "retro", "balanced", 4096, 0),
+    ] {
+        let mut e = CommandEngine::new("detail", Default::default());
+        e.budgets.max_texture_dimension = ceiling;
+        run(
+            &mut e,
+            json!({"op":"generate", "intent":"oak chair", "quality":quality,
+            "style":style, "optimization":optimization, "seed":42}),
+        );
+        let textures = &e.scene.textures;
+        if side == 0 {
+            assert!(textures.is_empty(), "{style} {quality}");
+        } else {
+            assert_eq!(textures.len(), 1, "parts should share one grain texture");
+            let texture = textures.values().next().unwrap();
+            assert_eq!(
+                (texture.width, texture.height),
+                (side, side),
+                "{quality} {optimization}"
+            );
+        }
+    }
+}
+
+#[test]
 fn creative_presets_are_discoverable_and_respect_explicit_settings() {
     let mut e = CommandEngine::new("looks", Default::default());
     let profiles = run(&mut e, json!({"op":"generation_profiles","detailed":true}));

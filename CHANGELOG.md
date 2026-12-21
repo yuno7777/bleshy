@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Improve generated surface detail in Standard, High and Studio. New material textures retain finer grain in exported assets. Studio aligns the viewport to physical pixels and the GPU filters textures along oblique surfaces.
+
 - Export static Godot props with up to three distance-based detail levels from Studio, Rust, CLI batches and MCP. One collision body stays active across all levels. The existing single-GLB export remains the default.
 
 - Fit generated chair and table legs to their feet and supports, seat instrument displays and handles, and align Studio power leads with their connectors. New assemblies retain editable surface contacts. Six-view regression tests cover five assets across all five quality profiles.

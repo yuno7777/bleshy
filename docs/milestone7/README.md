@@ -97,6 +97,14 @@ The check moves and rotates the chair, tests the seat and leg gap, then verifies
 
 Studio's interactive 3D viewport renders through the shared `bleshy-render` GPU pipeline with cached mesh/texture uploads, DPI-aware physical pixel resolution, 4x MSAA, PCF shadows, studio cyclorama backdrops, analytic 3D ground grid, SSAO, and smooth silhouette selection outlines. See the [dark studio viewport](viewport-gpu-dark.png) and [light studio viewport](viewport-gpu-light.png).
 
+### If the model looks soft
+
+- **While orbiting**, open the viewport **Quality** menu and disable **Adaptive resolution while moving**, or choose **Ultra**. This keeps the viewport at its resting resolution during camera movement and can cost more GPU time.
+- **While stationary**, compare **Solid** and **Material**. If only the material looks soft, use a higher generation quality for a new asset. Standard, High and Studio can generate 128, 256 and 512 pixel square textures respectively. Memory optimization caps them at 64 pixels. Draft skips textures, Lightweight uses 32 pixels, and the Indie and Retro styles keep flat finishes.
+- Opening a saved project preserves its existing maps. Changing viewport quality affects the preview only. Save a separate copy before regenerating a surface.
+
+The [previous view](surface-before.png) and [updated view](surface-after.png) show the same 1,800-triangle oak chair at 125% display scaling. Both use Standard generation and the Balanced viewport. Open at full size to compare the slats and seat. Higher resolution maps also increase memory and export size. A 128 by 128 RGBA texture uses 64 KiB before mipmaps, compared with 16 KiB at 64 by 64.
+
 ## Scene chat (experimental)
 
 Choose **Settings > AI provider**. Native generation remains offline. See the [provider settings](ai-provider.png) and [chat panel with sample messages](scene-chat.png). Press Enter or use the arrow to send. The stop button cancels a pending response.

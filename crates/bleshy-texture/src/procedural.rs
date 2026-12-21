@@ -94,6 +94,8 @@ pub fn generate_procedural_texture(
     let is_srgb = spec.role.expected_color_space() == bleshy_core::ColorSpace::Srgb;
     let scale = spec.scale.max(1.0).round(); // Integer period keeps noise seamless when tiled!
     let octaves = spec.octaves.clamp(1, 8);
+    // Leave at least two texels per fibre, including on small preview maps.
+    let fibre_repeats = (spec.width / 8).clamp(1, 64) as f32;
 
     let mut data = vec![0u8; w * h * 4];
     data.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
@@ -109,7 +111,8 @@ pub fn generate_procedural_texture(
                     (uv.y + wy * spec.domain_warp).rem_euclid(1.0),
                 );
             }
-            let val = eval_scalar(spec.kind, uv, scale, octaves, spec.seed).clamp(0.0, 1.0);
+            let val = eval_scalar(spec.kind, uv, scale, octaves, spec.seed, fibre_repeats)
+                .clamp(0.0, 1.0);
             let col = if let Some(ref ramp) = spec.ramp {
                 ramp.sample(val)
             } else {
@@ -145,7 +148,14 @@ pub fn generate_procedural_texture(
     )
 }
 
-fn eval_scalar(kind: ProceduralTextureKind, uv: Vec2, scale: f32, octaves: u32, seed: u64) -> f32 {
+fn eval_scalar(
+    kind: ProceduralTextureKind,
+    uv: Vec2,
+    scale: f32,
+    octaves: u32,
+    seed: u64,
+    fibre_repeats: f32,
+) -> f32 {
     match kind {
         ProceduralTextureKind::WhiteNoise => {
             hash2((uv.x * 4096.0) as i32, (uv.y * 4096.0) as i32, seed)
@@ -202,15 +212,20 @@ fn eval_scalar(kind: ProceduralTextureKind, uv: Vec2, scale: f32, octaves: u32, 
             vein.powf(0.55)
         }
         ProceduralTextureKind::WoodGrain => {
-            let warp = tile_fbm(uv, scale * 0.5, 4, seed) * 0.35;
-            let ring_coord = (uv.x * scale + warp * 4.0) * TAU;
-            let rings = (ring_coord.sin() * 0.5 + 0.5).powf(0.7);
-            let fine = tile_value_noise(
-                Vec2::new(uv.x, (uv.y * 4.0).fract()),
-                (scale * 4.0) as i32,
-                seed + 9,
+            // Growth bands and finer longitudinal fibres follow the same cut.
+            // Vary spacing across the board and let it drift slowly along it.
+            let bend = tile_gradient_noise(uv, 2, seed) - 0.5;
+            let variation = tile_value_noise(uv, 5, seed.wrapping_add(9)) - 0.5;
+            let cut = uv.x + bend * 0.14 + variation * 0.034;
+            let band = (cut * scale * TAU).sin() * 0.5 + 0.5;
+            // Integer periods keep both axes seamless under repeat sampling.
+            let fibre = tile_value_noise(
+                Vec2::new((cut * fibre_repeats).rem_euclid(1.0), uv.y),
+                4,
+                seed.wrapping_add(31),
             );
-            (rings * 0.78 + fine * 0.22).clamp(0.0, 1.0)
+            let latewood = (cut * (scale * 4.).min(fibre_repeats) * TAU).cos() * 0.5 + 0.5;
+            0.39 + 0.25 * band + 0.38 * fibre - 0.30 * latewood.powi(4) + 0.12 * variation
         }
         ProceduralTextureKind::FabricWeave => {
             let threads = (scale * 4.0).max(8.0);

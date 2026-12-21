@@ -4,6 +4,42 @@ use bleshy_material::{MaterialPresetKind, build_preset_material};
 use bleshy_texture::*;
 
 #[test]
+fn wood_grain_has_directional_fibres_and_wraps_cleanly() {
+    let wood = generate_procedural_texture(
+        &ProceduralTextureSpec {
+            kind: ProceduralTextureKind::WoodGrain,
+            role: TextureRole::Height,
+            width: 256,
+            height: 256,
+            scale: 5.,
+            seed: 42,
+            ..Default::default()
+        },
+        &ResourceBudgets::default(),
+    )
+    .unwrap();
+    let sample = |x: usize, y: usize| wood.data[((y % 256) * 256 + x % 256) * 4];
+    let (mut across, mut along, mut seam, mut ridges) = (0u32, 0u32, 0u32, 0u32);
+    for y in 0..256 {
+        for x in 0..256 {
+            let a = sample(x, y);
+            let b = sample(x + 1, y);
+            across += u32::from(a.abs_diff(b));
+            along += u32::from(a.abs_diff(sample(x, y + 1)));
+            ridges += u32::from(a > b && sample(x + 2, y) > b);
+        }
+        seam += u32::from(sample(255, y).abs_diff(sample(0, y)));
+    }
+    assert!(
+        ridges > 14 * 256,
+        "only {} distinct grain lines per row",
+        ridges / 256
+    );
+    assert!(across > 2 * along, "grain should run along the board");
+    assert!(seam * 256 < 2 * across, "visible wrap seam");
+}
+
+#[test]
 fn procedural_textures_mipmaps_and_baking_pipeline() {
     let budgets = ResourceBudgets::default();
     let cancel = CancellationToken::new();
