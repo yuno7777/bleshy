@@ -51,20 +51,30 @@ impl CpuRasterRenderer {
         scene: &mut Scene,
         config: &RenderConfig,
     ) -> BleshyResult<(RgbaImage, RenderMetadata)> {
+        scene.update_world_transforms();
+        let cam = scene
+            .cameras
+            .get(&scene.active_camera)
+            .cloned()
+            .unwrap_or_default();
+        self.render_scene_with_camera(scene, &cam, config)
+    }
+
+    /// Render `scene` (assuming `update_world_transforms()` has already run) from an explicit
+    /// `cam` without mutating or cloning `scene`. Safe to invoke concurrently across views.
+    pub fn render_scene_with_camera(
+        &self,
+        scene: &Scene,
+        cam: &bleshy_scene::Camera,
+        config: &RenderConfig,
+    ) -> BleshyResult<(RgbaImage, RenderMetadata)> {
         let t_total = Instant::now();
         let w = config.width.max(1);
         let h = config.height.max(1);
         self.budgets.check_texture_dimensions(w, h, 4)?;
 
         let t_prep = Instant::now();
-        scene.update_world_transforms();
-
         let aspect = w as f32 / h as f32;
-        let cam = scene
-            .cameras
-            .get(&scene.active_camera)
-            .cloned()
-            .unwrap_or_default();
         let view_proj = cam.projection_matrix(aspect) * cam.view_matrix();
         let cam_pos = cam.position;
         let cam_target = cam.target;
@@ -165,10 +175,13 @@ impl CpuRasterRenderer {
             let obj_hash = obj_counter;
             obj_counter = obj_counter.wrapping_add(1).max(1);
 
-            let mut transforms: Vec<Mat4> = Vec::with_capacity(1 + obj.instances.len());
-            transforms.push(obj.world_matrix);
-            for inst in &obj.instances {
-                transforms.push(obj.world_matrix * inst.to_matrix());
+            let mut transforms: Vec<Mat4> = Vec::with_capacity(obj.instances.len().max(1));
+            if obj.instances.is_empty() {
+                transforms.push(obj.world_matrix);
+            } else {
+                for inst in &obj.instances {
+                    transforms.push(obj.world_matrix * inst.to_matrix());
+                }
             }
             total_instances += transforms.len();
 
@@ -612,6 +625,25 @@ impl CpuRasterRenderer {
             contact_sheet_path: sheet_path,
             total_duration_ms: t0.elapsed().as_secs_f64() * 1000.0,
         })
+    }
+
+    /// Render multiple independent camera viewpoints of `scene` concurrently across CPU cores
+    /// without mutating or cloning `scene` (caller must have run `scene.update_world_transforms()`).
+    pub fn render_views_parallel(
+        &self,
+        scene: &Scene,
+        cameras: &[(InspectionView, bleshy_scene::Camera)],
+        config: &RenderConfig,
+    ) -> BleshyResult<Vec<(InspectionView, RgbaImage, f64)>> {
+        cameras
+            .par_iter()
+            .map(|(view, cam)| {
+                let t = Instant::now();
+                let (img, _meta) = self.render_scene_with_camera(scene, cam, config)?;
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                Ok((*view, img, ms))
+            })
+            .collect()
     }
 }
 

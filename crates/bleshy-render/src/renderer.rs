@@ -133,6 +133,7 @@ struct GpuMesh {
     index_count: u32,
     wire_index_count: u32,
     bytes: usize,
+    last_used_frame: u64,
 }
 
 struct GpuTex {
@@ -219,6 +220,8 @@ pub struct HeadlessRenderer {
 
     mesh_cache: HashMap<(MeshId, Option<ObjectId>), GpuMesh>,
     tex_cache: HashMap<TextureId, GpuTex>,
+    tex_cache_budget_bytes: usize,
+    mesh_cache_budget_bytes: usize,
     frame_counter: u64,
     cached_targets: Vec<CachedTargets>,
     shadow_map: Option<CachedShadowMap>,
@@ -509,12 +512,20 @@ impl HeadlessRenderer {
             black_tex_view: black_tex.create_view(&Default::default()),
             mesh_cache: HashMap::new(),
             tex_cache: HashMap::new(),
+            tex_cache_budget_bytes: 256 * 1024 * 1024,
+            mesh_cache_budget_bytes: 256 * 1024 * 1024,
             frame_counter: 0,
             cached_targets: Vec::with_capacity(2),
             shadow_map: None,
             shadow_cache_hits: 0,
             target_allocations: 0,
         })
+    }
+
+    /// Configure soft LRU VRAM eviction caps for cached GPU textures and meshes.
+    pub fn set_cache_budgets(&mut self, max_tex_bytes: usize, max_mesh_bytes: usize) {
+        self.tex_cache_budget_bytes = max_tex_bytes;
+        self.mesh_cache_budget_bytes = max_mesh_bytes;
     }
 
     /// Release all cached GPU meshes, textures, shadow map, and offscreen targets to bound VRAM usage.
@@ -691,12 +702,33 @@ impl HeadlessRenderer {
         // Prune stale GPU cache entries from previous scenes BEFORE collecting draws
         // so active entries in the current frame are never evicted mid-frame.
         self.frame_counter = self.frame_counter.wrapping_add(1);
-        if self.mesh_cache.len() > 2048 {
+        let mesh_cap = self.mesh_cache_budget_bytes;
+        if self.mesh_cache.len() > 2048 || self.cached_mesh_bytes() > mesh_cap {
             self.mesh_cache
                 .retain(|(mid, _), _| scene.meshes.contains_key(mid));
+            while self.cached_mesh_bytes() > mesh_cap && !self.mesh_cache.is_empty() {
+                let oldest = self
+                    .mesh_cache
+                    .iter()
+                    .filter(|((mid, _), _)| !scene.meshes.contains_key(mid))
+                    .min_by_key(|(_, gm)| gm.last_used_frame)
+                    .or_else(|| {
+                        self.mesh_cache
+                            .iter()
+                            .min_by_key(|(_, gm)| gm.last_used_frame)
+                    })
+                    .map(|(k, _)| *k);
+                if let Some(mk) = oldest {
+                    self.mesh_cache.remove(&mk);
+                } else {
+                    break;
+                }
+            }
         }
-        // Bounded 256 MiB soft LRU GPU texture eviction (evicts least-recently-used textures first).
-        let soft_cap = budgets.max_scene_texture_bytes.min(256 * 1024 * 1024);
+        // Bounded soft LRU GPU texture eviction (evicts least-recently-used textures first).
+        let soft_cap = budgets
+            .max_scene_texture_bytes
+            .min(self.tex_cache_budget_bytes);
         if self.cached_texture_bytes() > soft_cap {
             self.tex_cache
                 .retain(|tid, _| scene.textures.contains_key(tid));
@@ -2413,6 +2445,7 @@ impl HeadlessRenderer {
             && gm.revision == mesh.revision
             && gm.index_count == mesh.indices.len() as u32
         {
+            gm.last_used_frame = self.frame_counter;
             if need_wireframe && gm.wire_ibuf.is_none() {
                 let wire_indices = build_wireframe_indices(&mesh.indices);
                 gm.wire_index_count = wire_indices.len() as u32;
@@ -2459,6 +2492,7 @@ impl HeadlessRenderer {
             (None, 0)
         };
         let bytes = verts.len() * std::mem::size_of::<GpuVertex>() + mesh.indices.len() * 4;
+        let frame = self.frame_counter;
         self.mesh_cache.insert(
             key,
             GpuMesh {
@@ -2469,6 +2503,7 @@ impl HeadlessRenderer {
                 index_count: mesh.indices.len() as u32,
                 wire_index_count,
                 bytes,
+                last_used_frame: frame,
             },
         );
     }

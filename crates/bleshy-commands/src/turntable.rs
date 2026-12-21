@@ -35,7 +35,7 @@ pub struct Turntable {
     pub transparent_bg: bool,
 }
 
-fn prepare_subject(scene: &mut Scene, budgets: &ResourceBudgets, cpu: bool) -> BleshyResult<Aabb> {
+fn prepare_subject(scene: &mut Scene, budgets: &ResourceBudgets) -> BleshyResult<Aabb> {
     scene.validate_hierarchy(budgets)?;
     if scene.total_texture_bytes() > budgets.max_scene_texture_bytes {
         return Err(BleshyError::budget_exceeded(
@@ -71,9 +71,9 @@ fn prepare_subject(scene: &mut Scene, budgets: &ResourceBudgets, cpu: bool) -> B
             .ok_or_else(|| BleshyError::not_found("mesh", id))?;
         mesh.validate_basic(budgets)?;
         let node = scene.objects.get_mut(&id).unwrap();
-        // Match each renderer's draw list. CPU also draws the base transform for
-        // instanced nodes. Include it in both framing and resource accounting.
-        let draw_base = cpu || node.instances.is_empty();
+        // Both CPU and GPU draw the base transform only when `instances` is empty;
+        // otherwise they draw `world_matrix * instance` for each entry in `instances`.
+        let draw_base = node.instances.is_empty();
         let copies = node.instances.len() + usize::from(draw_base);
         triangles = triangles.saturating_add(mesh.triangle_count().saturating_mul(copies));
         vertices = vertices.saturating_add(mesh.vertex_count().saturating_mul(copies));
@@ -157,7 +157,7 @@ impl Turntable {
         if gpu.is_some() {
             budgets.check_texture_dimensions(width, height, 8)?;
         }
-        let bounds = prepare_subject(&mut scene, &budgets, gpu.is_none())?;
+        let bounds = prepare_subject(&mut scene, &budgets)?;
         let mut start = Camera::default();
         let view = self.view.unwrap_or(InspectionView::ThreeQuarter);
         // Constrain the sphere to the narrower axis, including portrait output.

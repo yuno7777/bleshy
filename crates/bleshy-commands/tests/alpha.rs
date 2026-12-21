@@ -68,8 +68,9 @@ fn turntable_honors_hidden_groups_and_charges_instances_against_the_frame_budget
             obj.instances = vec![bleshy_math::Transform::IDENTITY; 2];
         }
     }
-    // The CPU renderer draws the base mesh in addition to both instances.
-    e.budgets.max_triangles = 2 * total;
+    // Both CPU and GPU draw each entry in `instances` (2 copies total); a budget of
+    // `2 * total - 1` must therefore reject the shot before writing any frame.
+    e.budgets.max_triangles = 2 * total - 1;
     let response = e.execute(cmd);
     if response.ok {
         std::fs::remove_dir_all(&dir).unwrap();

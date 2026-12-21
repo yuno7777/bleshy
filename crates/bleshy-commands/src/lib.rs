@@ -900,6 +900,9 @@ impl CommandEngine {
             Command::CreateScene { name } => {
                 self.history.record_snapshot("create_scene", &self.scene);
                 self.scene = Scene::new(&name);
+                if let Some(ref mut r) = self.renderer {
+                    r.clear_caches();
+                }
                 Ok((
                     format!("Created scene '{name}'"),
                     json!({ "scene_id": self.scene.id, "name": name }),
@@ -1284,6 +1287,9 @@ impl CommandEngine {
                 let loaded = load_native_scene(&path, &self.budgets)?;
                 self.history.record_snapshot("load_scene", &self.scene);
                 self.scene = loaded;
+                if let Some(ref mut r) = self.renderer {
+                    r.clear_caches();
+                }
                 Ok((
                     format!("Loaded scene '{}' from {}", self.scene.name, path.display()),
                     json!({ "scene_id": self.scene.id, "objects": self.scene.objects.len() }),
@@ -3083,29 +3089,31 @@ impl CommandEngine {
                     cfg.background = BackgroundMode::Transparent;
                 }
                 let budgets = self.budgets.clone();
-                let mut scene_clone = self.scene.clone();
                 let (_, meta) = match backend {
                     RenderBackend::CpuOnly => {
                         let cpu = CpuRasterRenderer::new(budgets);
-                        cpu.render_to_png(&mut scene_clone, &cfg, &output_path)?
+                        cpu.render_to_png(&mut self.scene, &cfg, &output_path)?
                     }
-                    RenderBackend::Gpu => self.renderer_mut()?.render_to_png(
-                        &mut scene_clone,
-                        &cfg,
-                        &budgets,
-                        &output_path,
-                    )?,
-                    RenderBackend::Auto => match self.renderer_mut() {
-                        Ok(gpu) => {
-                            gpu.render_to_png(&mut scene_clone, &cfg, &budgets, &output_path)?
-                        }
-                        Err(_) => {
+                    RenderBackend::Gpu => {
+                        let _ = self.renderer_mut()?;
+                        let mut gpu = self.renderer.take().unwrap();
+                        let res = gpu.render_to_png(&mut self.scene, &cfg, &budgets, &output_path);
+                        self.renderer = Some(gpu);
+                        res?
+                    }
+                    RenderBackend::Auto => {
+                        if self.renderer_mut().is_ok() {
+                            let mut gpu = self.renderer.take().unwrap();
+                            let res =
+                                gpu.render_to_png(&mut self.scene, &cfg, &budgets, &output_path);
+                            self.renderer = Some(gpu);
+                            res?
+                        } else {
                             let cpu = CpuRasterRenderer::new(budgets);
-                            cpu.render_to_png(&mut scene_clone, &cfg, &output_path)?
+                            cpu.render_to_png(&mut self.scene, &cfg, &output_path)?
                         }
-                    },
+                    }
                 };
-                self.scene = scene_clone;
                 Ok((
                     format!(
                         "Rendered {pass:?} ({width}x{height}) via {} in {:.1}ms -> {}",
@@ -3130,17 +3138,19 @@ impl CommandEngine {
                 cfg.width = resolution;
                 cfg.height = resolution;
                 let budgets = self.budgets.clone();
-                let mut scene_clone = self.scene.clone();
-                let report = self.renderer_mut()?.render_multi_angle(
-                    &mut scene_clone,
+                let _ = self.renderer_mut()?;
+                let mut gpu = self.renderer.take().unwrap();
+                let res = gpu.render_multi_angle(
+                    &mut self.scene,
                     InspectionView::all_standard(),
                     &cfg,
                     &budgets,
                     &output_dir,
                     &prefix,
                     contact_sheet,
-                )?;
-                self.scene = scene_clone;
+                );
+                self.renderer = Some(gpu);
+                let report = res?;
                 Ok((
                     format!(
                         "Rendered {} viewpoints in {:.1}ms",
@@ -3153,8 +3163,30 @@ impl CommandEngine {
                 ))
             }
             Command::ValidateMultiView(config) => {
-                let report =
-                    multiview_eval::evaluate_scene_multiview(&self.scene, &self.budgets, &config)?;
+                let mut pooled_gpu = match config.backend {
+                    RenderBackend::CpuOnly => None,
+                    RenderBackend::Gpu => {
+                        let _ = self.renderer_mut()?;
+                        self.renderer.take()
+                    }
+                    RenderBackend::Auto => {
+                        if self.renderer_mut().is_ok() {
+                            self.renderer.take()
+                        } else {
+                            None
+                        }
+                    }
+                };
+                let res = multiview_eval::evaluate_scene_multiview_with_gpu(
+                    &self.scene,
+                    &self.budgets,
+                    &config,
+                    pooled_gpu.as_mut(),
+                );
+                if let Some(gpu) = pooled_gpu {
+                    self.renderer = Some(gpu);
+                }
+                let report = res?;
                 let warnings: Vec<String> = report
                     .defects
                     .iter()

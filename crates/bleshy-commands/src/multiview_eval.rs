@@ -15,8 +15,8 @@ use bleshy_geometry::{
 use bleshy_io::validate_safe_path;
 use bleshy_math::{Aabb, LinearColor, Vec3, normalize_safe};
 use bleshy_render::{
-    BackgroundMode, RenderBackend, RenderConfig, RenderPassKind, UnifiedRenderer,
-    compose_contact_sheet,
+    BackgroundMode, CpuRasterRenderer, HeadlessRenderer, RenderBackend, RenderConfig,
+    RenderPassKind, UnifiedRenderer, compose_contact_sheet,
 };
 use bleshy_scene::{
     Camera, CameraProjection, ContactSolveReport, InspectionView, Light, LightKind, LightingPreset,
@@ -278,6 +278,18 @@ pub fn evaluate_scene_multiview(
     source_scene: &Scene,
     budgets: &ResourceBudgets,
     config: &MultiViewEvalConfig,
+) -> BleshyResult<MultiViewEvalReport> {
+    evaluate_scene_multiview_with_gpu(source_scene, budgets, config, None)
+}
+
+/// Run the standardized multi-view generation validation pipeline, reusing an already-initialized
+/// persistent `HeadlessRenderer` when `config.backend` requests GPU/Auto execution (avoiding
+/// ~250ms per-call Vulkan initialization overhead) and rendering all CPU views in parallel via `rayon`.
+pub fn evaluate_scene_multiview_with_gpu(
+    source_scene: &Scene,
+    budgets: &ResourceBudgets,
+    config: &MultiViewEvalConfig,
+    gpu_renderer: Option<&mut HeadlessRenderer>,
 ) -> BleshyResult<MultiViewEvalReport> {
     config.validate()?;
     let t_total = Instant::now();
@@ -715,13 +727,10 @@ pub fn evaluate_scene_multiview(
         });
     }
 
-    // 7. Standardized multi-view rendering (CPU-first default, optional GPU acceleration).
+    // 7. Standardized multi-view rendering (parallel CPU-first default, or persistent GPU pool).
     if config.normalize_lighting {
         apply_multiview_inspection_lighting(&mut eval_scene);
     }
-    let mut renderer = UnifiedRenderer::new(config.backend, budgets.clone())?;
-    let backend_label = renderer.backend_label().to_string();
-    let adapter_name = renderer.adapter_name().to_string();
 
     let mut rcfg = RenderConfig::from_preset(QualityPreset::Preview);
     rcfg.width = config.resolution;
@@ -729,18 +738,61 @@ pub fn evaluate_scene_multiview(
     rcfg.pass = RenderPassKind::FinalColor;
     rcfg.background = BackgroundMode::Transparent;
 
-    let mut rendered_views = Vec::with_capacity(config.views.len());
-
-    for &(view, ref cam) in &view_cameras {
-        eval_scene
-            .cameras
-            .insert(eval_scene.active_camera.clone(), cam.clone());
-        let t_view = Instant::now();
-        let (img, _meta) = renderer.render_scene_rgba(&mut eval_scene, &rcfg, budgets)?;
-        let metrics = analyze_view_image(&img);
-        let render_ms = t_view.elapsed().as_secs_f64() * 1000.0;
-        rendered_views.push((view, img, metrics, render_ms));
-    }
+    let (backend_label, adapter_name, rendered_views) = match config.backend {
+        RenderBackend::CpuOnly => {
+            let cpu = CpuRasterRenderer::new(budgets.clone());
+            let raw_views = cpu.render_views_parallel(&eval_scene, &view_cameras, &rcfg)?;
+            let views: Vec<_> = raw_views
+                .into_iter()
+                .map(|(view, img, render_ms)| {
+                    let metrics = analyze_view_image(&img);
+                    (view, img, metrics, render_ms)
+                })
+                .collect();
+            (
+                "cpu_tile_raster".to_string(),
+                cpu.adapter_name().to_string(),
+                views,
+            )
+        }
+        RenderBackend::Gpu | RenderBackend::Auto => {
+            if let Some(gpu) = gpu_renderer {
+                let mut views = Vec::with_capacity(config.views.len());
+                for &(view, ref cam) in &view_cameras {
+                    eval_scene
+                        .cameras
+                        .insert(eval_scene.active_camera.clone(), cam.clone());
+                    let t_view = Instant::now();
+                    let (img, _meta) = gpu.render_scene(&mut eval_scene, &rcfg, budgets)?;
+                    let metrics = analyze_view_image(&img);
+                    let render_ms = t_view.elapsed().as_secs_f64() * 1000.0;
+                    views.push((view, img, metrics, render_ms));
+                }
+                (
+                    "gpu_wgpu".to_string(),
+                    gpu.ctx.adapter_info.name.clone(),
+                    views,
+                )
+            } else {
+                let mut renderer = UnifiedRenderer::new(config.backend, budgets.clone())?;
+                let label = renderer.backend_label().to_string();
+                let adapter = renderer.adapter_name().to_string();
+                let mut views = Vec::with_capacity(config.views.len());
+                for &(view, ref cam) in &view_cameras {
+                    eval_scene
+                        .cameras
+                        .insert(eval_scene.active_camera.clone(), cam.clone());
+                    let t_view = Instant::now();
+                    let (img, _meta) =
+                        renderer.render_scene_rgba(&mut eval_scene, &rcfg, budgets)?;
+                    let metrics = analyze_view_image(&img);
+                    let render_ms = t_view.elapsed().as_secs_f64() * 1000.0;
+                    views.push((view, img, metrics, render_ms));
+                }
+                (label, adapter, views)
+            }
+        }
+    };
 
     // 8. Cross-view visual consistency & hidden visual defect diagnostics.
     let front_cov = rendered_views
