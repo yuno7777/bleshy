@@ -430,6 +430,111 @@ impl MeshBvh {
         pairs
     }
 
+    /// Return `true` if any triangle in `self` strictly crosses any triangle in
+    /// `(other_positions, other_indices)` or if a sample point of `other` lies strictly inside `self`.
+    /// Touching-only coplanar faces and grazing vertices return `false`.
+    #[must_use]
+    pub fn intersects_mesh(&self, other_positions: &[Vec3], other_indices: &[u32]) -> bool {
+        if self.nodes.is_empty() || other_positions.is_empty() || other_indices.len() < 3 {
+            return false;
+        }
+        let self_bb = self.bounds();
+        let other_bb = Aabb::from_points(other_positions.iter().copied());
+        if !self_bb.intersects_aabb(&other_bb) {
+            return false;
+        }
+        let other_tris = other_indices.len() / 3;
+        let eps = 1e-4_f32;
+        let inner_min = self_bb.min + Vec3::splat(eps);
+        let inner_max = self_bb.max - Vec3::splat(eps);
+        let mut interior_probes: Vec<Vec3> = Vec::new();
+        for t in 0..other_tris {
+            let (Some(&b0), Some(&b1), Some(&b2)) = (
+                other_positions.get(other_indices[t * 3] as usize),
+                other_positions.get(other_indices[t * 3 + 1] as usize),
+                other_positions.get(other_indices[t * 3 + 2] as usize),
+            ) else {
+                continue;
+            };
+            let centroid = (b0 + b1 + b2) * (1.0 / 3.0);
+            if interior_probes.len() < 64
+                && centroid.x > inner_min.x
+                && centroid.x < inner_max.x
+                && centroid.y > inner_min.y
+                && centroid.y < inner_max.y
+                && centroid.z > inner_min.z
+                && centroid.z < inner_max.z
+            {
+                interior_probes.push(centroid);
+            }
+            let mut tb = Aabb::EMPTY;
+            tb.expand_point(b0);
+            tb.expand_point(b1);
+            tb.expand_point(b2);
+            if !self_bb.intersects_aabb(&tb) {
+                continue;
+            }
+            for cand in self.query_aabb(&tb) {
+                let (a0, a1, a2) = tri_verts(&self.positions, &self.indices, cand);
+                if triangles_strictly_intersect(a0, a1, a2, b0, b1, b2) {
+                    return true;
+                }
+            }
+        }
+        // Check interior penetration / full containment using actual surface centroids of `other`
+        // that lie strictly inside `self`'s bounding box (never `other`'s AABB center, which can
+        // fall in empty air for concave meshes, and never boundary-coplanar flush faces).
+        interior_probes
+            .into_iter()
+            .any(|probe| self.contains_point_parity(probe))
+    }
+
+    /// Odd-even ray-crossing test for whether `point` lies strictly inside a closed mesh.
+    #[must_use]
+    pub fn contains_point_parity(&self, point: Vec3) -> bool {
+        if self.nodes.is_empty() || !self.bounds().contains_point(point) {
+            return false;
+        }
+        let dir = Vec3::new(0.577_350_3, 0.713_124_1, 0.397_782_2).normalize();
+        let ray = Ray::new(point, dir);
+        let mut hit_ts: Vec<f32> = Vec::new();
+        let mut stack = [0u32; 64];
+        let mut sp = 1usize;
+        stack[0] = 0;
+        while sp > 0 {
+            sp -= 1;
+            let node = &self.nodes[stack[sp] as usize];
+            if node.bounds.intersect_ray(&ray, 1e-4, 1e6).is_none() {
+                continue;
+            }
+            if node.count > 0 {
+                let start = node.left_or_first as usize;
+                let end = start + node.count as usize;
+                for &tri_idx in &self.tri_order[start..end] {
+                    let (a, b, c) = tri_verts(&self.positions, &self.indices, tri_idx as usize);
+                    if let Some(hit) = ray.intersect_triangle(a, b, c, 1e-4, 1e6, false) {
+                        hit_ts.push(hit.t);
+                    }
+                }
+            } else if sp + 2 <= stack.len() {
+                stack[sp] = node.left_or_first;
+                stack[sp + 1] = node.left_or_first + 1;
+                sp += 2;
+            }
+        }
+        hit_ts.sort_by(|a, b| a.total_cmp(b));
+        // Deduplicate shared-edge hits within epsilon.
+        let mut unique_hits = 0usize;
+        let mut last_t = -1.0_f32;
+        for t in hit_ts {
+            if (t - last_t).abs() > 1e-4 {
+                unique_hits += 1;
+                last_t = t;
+            }
+        }
+        unique_hits % 2 == 1
+    }
+
     /// Deterministically sample `count` area-weighted points across the mesh surface.
     #[must_use]
     pub fn sample_surface(&self, count: usize, seed: u64) -> Vec<SurfaceSample> {
@@ -675,5 +780,55 @@ mod tests {
         let bvh = MeshBvh::build(&positions, &indices);
         let pairs = bvh.detect_self_intersections(8);
         assert_eq!(pairs, vec![(0, 1)]);
+    }
+
+    fn unit_cube_mesh(offset: Vec3, scale: f32) -> (Vec<Vec3>, Vec<u32>) {
+        let h = 0.5 * scale;
+        let pos = vec![
+            offset + Vec3::new(-h, -h, -h),
+            offset + Vec3::new(h, -h, -h),
+            offset + Vec3::new(h, h, -h),
+            offset + Vec3::new(-h, h, -h),
+            offset + Vec3::new(-h, -h, h),
+            offset + Vec3::new(h, -h, h),
+            offset + Vec3::new(h, h, h),
+            offset + Vec3::new(-h, h, h),
+        ];
+        let idx = vec![
+            4, 5, 6, 4, 6, 7, // front
+            1, 0, 3, 1, 3, 2, // back
+            5, 1, 2, 5, 2, 6, // right
+            0, 4, 7, 0, 7, 3, // left
+            3, 7, 6, 3, 6, 2, // top
+            0, 1, 5, 0, 5, 4, // bottom
+        ];
+        (pos, idx)
+    }
+
+    #[test]
+    fn bvh_intersects_mesh_distinguishes_penetration_containment_and_flush_contact() {
+        let (p_a, i_a) = unit_cube_mesh(Vec3::ZERO, 1.0);
+        let bvh_a = MeshBvh::build(&p_a, &i_a);
+
+        // Flush touching at x = 0.5 -> must NOT intersect.
+        let (p_touch, i_touch) = unit_cube_mesh(Vec3::new(1.0, 0.0, 0.0), 1.0);
+        assert!(!bvh_a.intersects_mesh(&p_touch, &i_touch));
+
+        // Overlapping penetration -> must intersect.
+        let (p_hit, i_hit) = unit_cube_mesh(Vec3::new(0.4, 0.0, 0.0), 1.0);
+        assert!(bvh_a.intersects_mesh(&p_hit, &i_hit));
+
+        // Strictly nested inner cube -> containment must be detected.
+        let (p_inner, i_inner) = unit_cube_mesh(Vec3::ZERO, 0.3);
+        assert!(bvh_a.intersects_mesh(&p_inner, &i_inner));
+
+        // Concave two-arm mesh whose AABB center (0,0,0) sits inside `bvh_a`, yet all
+        // actual geometry sits strictly outside `bvh_a` -> must NOT false-positive!
+        let (mut p_arms, mut i_arms) = unit_cube_mesh(Vec3::new(-1.5, 0.0, 0.0), 0.4);
+        let (p_arm2, i_arm2) = unit_cube_mesh(Vec3::new(1.5, 0.0, 0.0), 0.4);
+        let base = p_arms.len() as u32;
+        p_arms.extend(p_arm2);
+        i_arms.extend(i_arm2.into_iter().map(|i| base + i));
+        assert!(!bvh_a.intersects_mesh(&p_arms, &i_arms));
     }
 }

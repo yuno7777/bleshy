@@ -142,6 +142,19 @@ Attach lightweight deterministic contacts to scene objects so resizing, transfor
 - Constraints are persisted in `.bscene.json`, included in undo/redo and transactions, and automatically re-solved on transforms, parent changes, mesh edits, quality updates and `replace_component`. Unaffected objects and constraints already within tolerance are not moved.
 - Tune tolerances, iteration caps, `auto_resolve` and `conflict_policy` (`preserve_conflicting` or `reject`) via `configure_contact_solver`, or run `solve_contact_constraints` explicitly. Inspect live residuals and conflicts in MCP with `bleshy_inspect` using `{"mode":"contacts"}`, or declare contacts in pipe DSL using `| rests_on <target|ground>` and `| flush_to <target> <side> [against|coplanar] [offset]`.
 
+## Multi-view generation validation
+
+Evaluate generated or edited assemblies from six standardized viewpoints (`three_quarter`, `front`, `back`, `left`, `right`, and `bottom`) under consistent framing and lighting, combining per-view visual analysis with 3D geometric, connectivity, intersection, and surface-contact validation. Try the [multi-view validation example](../examples/multiview-validation.json) with `bleshy batch examples/multiview-validation.json`.
+
+```json
+{"op":"validate_multi_view","resolution":256,"backend":"cpu_only","output_dir":"out/check","contact_sheet":true}
+```
+
+- Runs efficiently on CPU-only systems by default (`"backend": "cpu_only"`) with optional GPU acceleration (`"auto"` or `"gpu"`). Evaluation operates on a read-only clone and leaves the live scene, lighting, cameras and undo history untouched.
+- Combines image-space silhouette cohesion, framing, exposure, contrast and edge-density metrics with 3D manifold/boundary-hole clustering, assembly connectivity BFS (detached/floating parts), AABB+BVH narrow-phase intersection detection, surface-contact constraint validation and primary-camera occlusion raycasting to flag defects hidden from the primary view (such as incomplete backs or unsealed undersides).
+- Returns an aggregate `0..=100` score broken down across `visual_score`, `geometry_score`, `assembly_score`, `intersection_score` and `contact_score`, along with structured per-defect diagnostics and optional per-view PNGs, status-annotated contact sheets and JSON reports.
+- Invoke via CLI (`bleshy validate asset.bscene.json --multiview --out out/check --resolution 256 --backend cpu`), MCP (`bleshy_inspect` with `{"mode":"multiview","resolution":192,"backend":"cpu"}`), or pipe DSL (`validate_multiview 192 cpu`).
+
 ## Rust and architecture
 
 Use the workspace path dependencies bleshy-commands and serde_json. The [native command tests](../crates/bleshy-commands/tests/alpha.rs) demonstrate the Rust interface and rollback. Run `cargo test --locked -p bleshy-commands --test alpha`. The desktop delegates commands to isolated workers. The CLI and MCP use the same dispatcher without requiring a GUI. Scene objects refer to mesh and material IDs and carry local transforms.

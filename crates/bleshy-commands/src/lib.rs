@@ -8,6 +8,7 @@ pub mod character;
 pub mod dsl;
 pub mod generation;
 pub mod mcp;
+pub mod multiview_eval;
 pub mod neural_worker;
 pub mod quality_engine;
 mod region;
@@ -573,6 +574,8 @@ pub enum Command {
         #[serde(default = "default_true")]
         contact_sheet: bool,
     },
+    #[serde(alias = "validate_multiview")]
+    ValidateMultiView(multiview_eval::MultiViewEvalConfig),
     CompareReference {
         rendered_path: PathBuf,
         reference_path: PathBuf,
@@ -3144,6 +3147,31 @@ impl CommandEngine {
                     json!({ "report": report }),
                     vec![],
                     None,
+                ))
+            }
+            Command::ValidateMultiView(config) => {
+                let report =
+                    multiview_eval::evaluate_scene_multiview(&self.scene, &self.budgets, &config)?;
+                let warnings: Vec<String> = report
+                    .defects
+                    .iter()
+                    .take(12)
+                    .map(|d| d.detail.clone())
+                    .collect();
+                Ok((
+                    format!(
+                        "Multi-view validation: passed={}, score={:.1}/100 ({} views, {} defects, {} hidden) in {:.1}ms [{}]",
+                        report.passed,
+                        report.aggregate_score,
+                        report.views.len(),
+                        report.defects.len(),
+                        report.hidden_defect_count,
+                        report.elapsed_ms,
+                        report.backend
+                    ),
+                    json!(report),
+                    warnings,
+                    Some(report.total_triangles),
                 ))
             }
             Command::CompareReference {

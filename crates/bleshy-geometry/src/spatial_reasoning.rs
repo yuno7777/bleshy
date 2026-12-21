@@ -2,11 +2,11 @@
 //! AABB/OBB estimation, raycast, clearance, collision, planar cross-sections, contact graph,
 //! floating-part detection, bilateral symmetry scoring, wall thickness, curvature, and proportions.
 
-use bleshy_math::{Aabb, Ray, Vec3, triangle_normal};
+use bleshy_math::{Aabb, Mat4, Ray, Vec3, triangle_normal};
 use bleshy_mesh::RenderMesh;
 use bleshy_spatial::MeshBvh;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 /// Oriented Bounding Box (principal axes via 3x3 covariance Jacobi eigendecomposition).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -370,4 +370,191 @@ pub fn analyze_assembly_craftsmanship(
         contact_graph,
         diagnostics,
     }
+}
+
+/// Connected cluster of open boundary edges (`edge_use_count == 1`) in world space.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoundaryHoleCluster {
+    pub edge_count: usize,
+    pub centroid: Vec3,
+    pub outward_hint: Vec3,
+    pub bounds: Aabb,
+}
+
+/// Confirm strict mesh-mesh geometric penetration (crossing triangles or full containment)
+/// using binned-SAH BVHs. Touching-only coplanar surfaces return `false`.
+#[must_use]
+pub fn meshes_strictly_intersect(
+    pos_a: &[Vec3],
+    idx_a: &[u32],
+    pos_b: &[Vec3],
+    idx_b: &[u32],
+) -> bool {
+    if pos_a.is_empty() || idx_a.len() < 3 || pos_b.is_empty() || idx_b.len() < 3 {
+        return false;
+    }
+    let bvh_a = MeshBvh::build(pos_a, idx_a);
+    if bvh_a.intersects_mesh(pos_b, idx_b) {
+        return true;
+    }
+    // Check reverse containment (mesh A strictly buried inside mesh B) using actual
+    // triangle centroids of mesh A strictly inside B's bounds (avoids concave AABB false positives).
+    let bvh_b = MeshBvh::build(pos_b, idx_b);
+    let b_bb = bvh_b.bounds();
+    let eps = 1e-4_f32;
+    let b_min = b_bb.min + Vec3::splat(eps);
+    let b_max = b_bb.max - Vec3::splat(eps);
+    let mut checked = 0usize;
+    for tri in idx_a.chunks_exact(3) {
+        let (Some(&a0), Some(&a1), Some(&a2)) = (
+            pos_a.get(tri[0] as usize),
+            pos_a.get(tri[1] as usize),
+            pos_a.get(tri[2] as usize),
+        ) else {
+            continue;
+        };
+        let c = (a0 + a1 + a2) * (1.0 / 3.0);
+        if c.x > b_min.x
+            && c.x < b_max.x
+            && c.y > b_min.y
+            && c.y < b_max.y
+            && c.z > b_min.z
+            && c.z < b_max.z
+        {
+            if bvh_b.contains_point_parity(c) {
+                return true;
+            }
+            checked += 1;
+            if checked >= 64 {
+                break;
+            }
+        }
+    }
+    false
+}
+
+/// Detect open boundary-edge loops in world space, returning each loop's edge count, centroid,
+/// bounding box, and outward facing direction hint from the mesh center.
+#[must_use]
+pub fn detect_world_boundary_holes(
+    positions: &[Vec3],
+    indices: &[u32],
+    world_matrix: Mat4,
+) -> Vec<BoundaryHoleCluster> {
+    if positions.is_empty() || indices.len() < 3 {
+        return Vec::new();
+    }
+    let mut edge_counts: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+    for tri in indices.chunks_exact(3) {
+        let (a, b, c) = (tri[0], tri[1], tri[2]);
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            if u == v {
+                continue;
+            }
+            let key = if u < v { (u, v) } else { (v, u) };
+            *edge_counts.entry(key).or_insert(0) += 1;
+        }
+    }
+    let boundary_edges: Vec<(u32, u32)> = edge_counts
+        .into_iter()
+        .filter_map(|(edge, cnt)| (cnt == 1).then_some(edge))
+        .collect();
+    if boundary_edges.is_empty() {
+        return Vec::new();
+    }
+
+    let mut mesh_bb = Aabb::EMPTY;
+    let world_pts: Vec<Vec3> = positions
+        .iter()
+        .map(|&p| {
+            let wp = world_matrix.transform_point3(p);
+            mesh_bb.expand_point(wp);
+            wp
+        })
+        .collect();
+    let mesh_center = mesh_bb.center();
+
+    // Group boundary edges into connected loops via vertex adjacency.
+    let mut vert_to_edges: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (ei, &(u, v)) in boundary_edges.iter().enumerate() {
+        vert_to_edges.entry(u).or_default().push(ei);
+        vert_to_edges.entry(v).or_default().push(ei);
+    }
+
+    let mut visited = vec![false; boundary_edges.len()];
+    let mut clusters = Vec::new();
+    let mut queue = VecDeque::new();
+
+    for start in 0..boundary_edges.len() {
+        if visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        queue.push_back(start);
+        let mut edge_count = 0usize;
+        let mut sum = Vec3::ZERO;
+        let mut bb = Aabb::EMPTY;
+
+        while let Some(ei) = queue.pop_front() {
+            let (u, v) = boundary_edges[ei];
+            edge_count += 1;
+            if let (Some(&pu), Some(&pv)) = (world_pts.get(u as usize), world_pts.get(v as usize)) {
+                sum += (pu + pv) * 0.5;
+                bb.expand_point(pu);
+                bb.expand_point(pv);
+            }
+            for vert in [u, v] {
+                if let Some(adj) = vert_to_edges.get(&vert) {
+                    for &nei in adj {
+                        if !visited[nei] {
+                            visited[nei] = true;
+                            queue.push_back(nei);
+                        }
+                    }
+                }
+            }
+        }
+        if edge_count > 0 {
+            let centroid = sum / edge_count as f32;
+            let outward_hint = (centroid - mesh_center).normalize_or_zero();
+            clusters.push(BoundaryHoleCluster {
+                edge_count,
+                centroid,
+                outward_hint,
+                bounds: bb,
+            });
+        }
+    }
+    clusters
+}
+
+/// Build a world-space `MeshBvh` for occlusion/visibility queries across combined scene geometry.
+#[must_use]
+pub fn build_world_visibility_bvh(positions: &[Vec3], indices: &[u32]) -> MeshBvh {
+    MeshBvh::build(positions, indices)
+}
+
+/// Test whether `target_point` (with optional outward surface direction `outward_hint`)
+/// is occluded or back-facing from `cam_pos` against `scene_bvh`.
+#[must_use]
+pub fn is_point_occluded_from_camera(
+    scene_bvh: &MeshBvh,
+    cam_pos: Vec3,
+    target_point: Vec3,
+    outward_hint: Option<Vec3>,
+) -> bool {
+    let to_cam = cam_pos - target_point;
+    let dist = to_cam.length();
+    if dist < 1e-4 {
+        return false;
+    }
+    let dir_to_cam = to_cam / dist;
+    if let Some(hint) = outward_hint
+        && hint.length_squared() > 0.25
+        && hint.normalize().dot(dir_to_cam) < 0.08
+    {
+        return true;
+    }
+    let ray = Ray::new(cam_pos, -dir_to_cam);
+    scene_bvh.ray_occluded(&ray, 1e-3, dist * 0.92)
 }
