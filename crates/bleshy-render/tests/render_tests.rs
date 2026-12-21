@@ -547,3 +547,83 @@ fn shadow_cache_skips_redundant_passes_preserves_pixels_and_two_slot_targets_avo
         "rotating shadow-casting light must invalidate cached shadow map"
     );
 }
+
+#[test]
+fn cpu_and_gpu_instance_rendering_parity_and_bounded_lru_cache_eviction() {
+    let budgets = ResourceBudgets::default();
+    let mut scene = Scene::new("instanced_parity");
+    scene.apply_lighting_preset(LightingPreset::StudioProduct);
+    let cube = generate_primitive(
+        &PrimitiveSpec::Cube { size: 0.4 },
+        &PrimitiveOptions::default(),
+        &budgets,
+    )
+    .unwrap();
+    let mid = scene.add_mesh(MeshAsset::from_editable("cube", cube));
+    let oid = scene
+        .create_object("inst_cube", Some(mid), Transform::IDENTITY, None, &budgets)
+        .unwrap();
+    // Place 3 instances strictly offset away from the origin so any erroneous base-mesh draw
+    // at the origin would show up immediately in instance_count and triangle_count.
+    scene.objects.get_mut(&oid).unwrap().instances = vec![
+        Transform::from_translation(Vec3::new(-1.0, 0.2, 0.0)),
+        Transform::from_translation(Vec3::new(0.0, 0.2, 0.0)),
+        Transform::from_translation(Vec3::new(1.0, 0.2, 0.0)),
+    ];
+    let bounds = scene.subject_bounds();
+    scene
+        .cameras
+        .get_mut(&scene.active_camera)
+        .unwrap()
+        .frame_aabb(&bounds, bleshy_scene::InspectionView::Front, 1.5);
+
+    let mut cfg = RenderConfig::from_preset(QualityPreset::Preview);
+    cfg.width = 128;
+    cfg.height = 128;
+    cfg.shadows_enabled = false;
+
+    let cpu = bleshy_render::CpuRasterRenderer::new(budgets.clone());
+    let (_, cpu_meta) = cpu.render_scene_rgba(&mut scene, &cfg).unwrap();
+    assert_eq!(
+        cpu_meta.instance_count, 3,
+        "CPU rasterizer must draw exactly N instances (not N+1)"
+    );
+    assert_eq!(cpu_meta.triangle_count, 3 * 12);
+
+    if let Ok(mut gpu) = HeadlessRenderer::new() {
+        let (_, gpu_meta) = gpu.render_scene(&mut scene, &cfg, &budgets).unwrap();
+        assert_eq!(gpu_meta.instance_count, cpu_meta.instance_count);
+        assert_eq!(gpu_meta.triangle_count, cpu_meta.triangle_count);
+
+        // Verify configurable soft LRU budget evicts stale meshes/textures across scene switches.
+        gpu.set_cache_budgets(128 * 1024, 4 * 1024);
+        for i in 0..5 {
+            let mut s = Scene::new(format!("lru_{i}"));
+            s.apply_lighting_preset(LightingPreset::StudioProduct);
+            let sp = generate_primitive(
+                &PrimitiveSpec::UvSphere {
+                    radius: 0.4,
+                    segments: 20,
+                    rings: 14,
+                },
+                &PrimitiveOptions::default(),
+                &budgets,
+            )
+            .unwrap();
+            let sm = s.add_mesh(MeshAsset::from_editable(format!("sp_{i}"), sp));
+            let _ = s.create_object(
+                format!("o_{i}"),
+                Some(sm),
+                Transform::IDENTITY,
+                None,
+                &budgets,
+            );
+            let _ = gpu.render_scene(&mut s, &cfg, &budgets).unwrap();
+        }
+        assert_eq!(
+            gpu.cached_mesh_count(),
+            1,
+            "LRU mesh eviction must prune prior disposed scenes when exceeding soft budget"
+        );
+    }
+}
