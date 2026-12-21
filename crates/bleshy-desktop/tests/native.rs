@@ -61,6 +61,24 @@ fn godot_export_reads_a_revision_without_publishing_an_edit() {
     };
     assert!(has_proxy(&export));
     assert!(!has_proxy(&model));
+    let bundle = dst.path().join("lods");
+    let reply = worker(
+        dst.path(),
+        json!({"ExportGodot":{"object_id":group,"path":bundle,"lods":true,"collision":"part_boxes",
+            "hidden":[original["Scene"]["parts"][0]["id"]]}}),
+        Some(src.path()),
+    );
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(bundle.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(
+        reply["GodotLods"]["levels"],
+        manifest["levels"].as_array().unwrap().len()
+    );
+    assert_eq!(
+        manifest["visual_nodes"],
+        original["Scene"]["parts"].as_array().unwrap().len() - 1
+    );
+    assert!(bundle.join("prop.tscn").is_file());
     assert!(!dst.path().join("scene.bscene.json").exists());
     assert_eq!(
         fs::read(src.path().join("scene.bscene.json")).unwrap(),

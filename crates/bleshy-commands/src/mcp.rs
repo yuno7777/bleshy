@@ -137,14 +137,18 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "bleshy_export",
-            "description": "Export a scene to GLB, glTF or native JSON, or a mesh to OBJ or STL. Set godot_collision for a bottom-centered static GLB prop. Only the Godot GLB mode supports object_id for a subtree.",
+            "description": "Export GLB, glTF, native JSON, OBJ or STL. For a static Godot prop set godot_collision (GLB) or godot_lods=true (new folder with prop.tscn and up to 3 GLBs). Both Godot modes accept a subtree object_id.",
             "inputSchema": {
                 "type": "object",
                 "required": ["path"],
                 "properties": {
                     "path": { "type": "string" },
                     "object_id": { "type": "string" },
-                    "godot_collision": { "enum": ["box", "part_boxes"] }
+                    "godot_collision": { "enum": ["box", "part_boxes"] },
+                    "godot_lods": { "type": "boolean" },
+                    "distances": { "type":"array", "minItems":2, "maxItems":2,
+                        "items":{"type":"number","exclusiveMinimum":0},
+                        "description":"Godot LOD switch distances in increasing world units." }
                 }
             }
         },
@@ -612,14 +616,39 @@ fn dispatch_tool(session: &mut McpSession, name: &str, args: &Value) -> Result<V
                 .transpose()
                 .map_err(|e| format!("invalid object_id: {e}"))?;
             let path = PathBuf::from(path);
-            let command = match args.get("godot_collision") {
-                Some(mode) => Command::ExportGodotProp {
+            let lods = match args.get("godot_lods") {
+                Some(Value::Bool(value)) => *value,
+                Some(_) => return Err("godot_lods must be a boolean".into()),
+                None => false,
+            };
+            let collision = args
+                .get("godot_collision")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| format!("invalid godot_collision: {e}"))?;
+            let command = if lods {
+                Command::ExportGodotLods {
+                    output_dir: path,
+                    object_id,
+                    collision: collision.unwrap_or_default(),
+                    distances: args
+                        .get("distances")
+                        .cloned()
+                        .map(serde_json::from_value)
+                        .transpose()
+                        .map_err(|e| format!("invalid distances: {e}"))?,
+                }
+            } else if args.get("distances").is_some() {
+                return Err("distances requires godot_lods=true".into());
+            } else if let Some(collision) = collision {
+                Command::ExportGodotProp {
                     path,
                     object_id,
-                    collision: serde_json::from_value(mode.clone())
-                        .map_err(|e| format!("invalid godot_collision: {e}"))?,
-                },
-                None => Command::ExportAsset { path, object_id },
+                    collision,
+                }
+            } else {
+                Command::ExportAsset { path, object_id }
             };
             let resp = session.engine.execute(command);
             Ok(serde_json::to_value(resp).unwrap_or(Value::Null))

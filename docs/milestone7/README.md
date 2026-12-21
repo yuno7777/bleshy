@@ -59,9 +59,17 @@ In **Create → Game**, generate an **oak chair**. Open **Export for Godot** and
 ![Studio Game workspace with a generated chair and the Export for Godot control](godot-chair.png)
 
 - **One box** is useful for solid props such as crates. It fills in the space between chair legs.
-- **Box per part** preserves gaps between separate parts. The boxes follow world axes, so rotated pieces and curved surfaces can have extra collision area. This mode creates one static triangle mesh for the whole prop.
+- **Box per part** preserves gaps between separate parts. The boxes follow world axes, so rotated pieces and curved surfaces can have extra collision area. The single-GLB export combines them into one static triangle mesh.
 
 Import the GLB with Godot's default scene import settings. For general viewers, use the regular **Export GLB** button. [See limits and agent commands](../INTEGRATION.md#static-props-for-godot).
+
+### Distance-based detail
+
+Enable **Distance-based detail** in **Export for Godot** and choose what to export. Pick a parent folder. Studio creates a new numbered folder such as `Godot prop 01` and reports how many detail levels it saved. Turn the option off to return to a single GLB.
+
+![Studio's Game export menu with Box per part and Distance-based detail selected](godot-lods.png)
+
+Copy the entire folder into a Godot 4 project, wait for import and drag **prop.tscn** into your scene. Move the camera away to switch to simpler geometry. One static body keeps the same collision shapes at every distance. A simple prop may have just one level. See [switch distances and limits](../INTEGRATION.md#distance-based-detail-in-godot-4).
 
 ### Optional Godot smoke test
 
@@ -74,6 +82,16 @@ godot --headless --script check_godot.gd
 ```
 
 Both files should import with a static body and a seat that stops a downward ray. A horizontal ray below the seat should pass only in the per-part version. Tested with Godot 4.7.2 on Windows x64. Running Studio or exporting a prop does not require Godot.
+
+To check the distance-based version, copy [godot-lods.json](../../examples/godot-lods.json) and [check_godot_lods.gd](check_godot_lods.gd) to the project root. Use a project without an existing `chair` folder.
+
+```sh
+bleshy batch godot-lods.json
+godot --headless --import
+godot --headless --script check_godot_lods.gd
+```
+
+The check moves and rotates the chair, tests the seat and leg gap, then verifies three decreasing triangle counts and matching switch points for every part.
 
 ## GPU PBR viewport
 

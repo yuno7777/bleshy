@@ -102,6 +102,7 @@ pub struct Preferences {
     pub density: u8,
     pub widescreen: bool,
     pub godot_collision: Collision,
+    pub godot_lods: bool,
 }
 impl Preferences {
     fn apply(&mut self, preset: CreativePreset) {
@@ -395,6 +396,9 @@ impl Studio {
                         )
                         .on_hover_text("Keeps gaps between parts. Up to 256 visible mesh nodes.");
                         ui.separator();
+                        ui.checkbox(&mut prefs.godot_lods, "Distance-based detail")
+                            .on_hover_text("Save a Godot scene with up to three detail levels and shared collision in a new folder.");
+                        ui.separator();
                         if ui.button("Export visible scene").clicked() {
                             export = Some(None);
                             ui.close();
@@ -503,19 +507,41 @@ impl Studio {
                 frames: self.turntable_frames,
                 hidden: hidden(),
             });
-        } else if let Some(object_id) = export
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Godot prop", &["glb"])
-                .set_file_name("prop.glb")
-                .save_file()
-        {
-            let collision = prefs.godot_collision;
-            self.start(Action::ExportGodot {
+        } else if let Some(object_id) = export {
+            let dialog = rfd::FileDialog::new();
+            let path = if prefs.godot_lods {
+                let Some(folder) = dialog
+                    .set_title("Choose where to save the Godot prop folder")
+                    .pick_folder()
+                else {
+                    return;
+                };
+                let Some(path) = (1..=100)
+                    .map(|i| folder.join(format!("Godot prop {i:02}")))
+                    .find(|p| !p.exists())
+                else {
+                    self.status = "Choose a folder with fewer Godot props.".into();
+                    return;
+                };
+                path
+            } else {
+                let Some(path) = dialog
+                    .add_filter("Godot prop", &["glb"])
+                    .set_file_name("prop.glb")
+                    .save_file()
+                else {
+                    return;
+                };
+                path
+            };
+            let action = Action::ExportGodot {
                 path,
                 object_id,
-                collision,
+                collision: prefs.godot_collision,
+                lods: prefs.godot_lods,
                 hidden: hidden(),
-            });
+            };
+            self.start(action);
         }
     }
     pub fn quality_override(&mut self, ui: &mut Ui) {

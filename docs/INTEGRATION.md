@@ -142,6 +142,27 @@ Bounds are world-axis aligned. Each box adds 12 triangles. The engine counts exp
 
 The file uses [Godot's collision import hints](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html). Other viewers can display the collision mesh as solid geometry. Use ordinary `export_asset` for a visual-only GLB. See the [Studio guide](milestone7/README.md#export-a-static-prop-for-godot) for a physics check.
 
+### Distance-based detail in Godot 4
+
+For a prop that appears at different distances, give `bleshy_export` a **new directory**. Add `object_id` to restrict the export to one part or group.
+
+```json
+{"path":"props/chair","godot_lods":true,"godot_collision":"part_boxes","distances":[5,15]}
+```
+
+In CLI batches, workflows and `bleshy_exec`, use the [example command](../examples/godot-lods.json). Rust callers can use [export_godot_lods](../crates/bleshy-io/src/godot/lod.rs).
+
+```json
+{"op":"export_godot_lods","output_dir":"props/chair","collision":"part_boxes","distances":[5,15]}
+```
+
+Keep the folder together and instance **prop.tscn** in Godot. The scene switches all parts together based on camera distance from the prop center. It uses one persistent static body with one box shape or a box per part. The GLBs contain only the visuals. Keep the default GLB node names and hierarchy when importing so the scene can apply the visibility ranges.
+
+- Supply two positive, increasing switch distances in world units or omit them for 6 and 16 times the longest prop dimension. Revisit these values if you rescale the scene in Godot.
+- `manifest.json` records the pivot, size, collision mode and each file's visual triangles including instances, with `begin` and `end` distances. An end of zero means unlimited range. `collision_triangles` counts the equivalent 12 triangles per box for budget checks.
+- Each reduced level targets half or a quarter of the original triangle count per mesh. Simple parts and reductions that lose a material region or move a bound by more than 8% of its axis span retain the original mesh. Levels with no overall reduction are omitted.
+- This trades more export time, disk space and resident meshes for fewer visible triangles at distance. Textures can repeat across files. The switch is abrupt. Check fine edges and joins in your game. The [single-GLB limits](#static-props-for-godot) also apply here.
+
 ## Surface-contact constraints
 
 New seating and table assemblies attach each leg to the underside of its support and each foot to its leg. On oscilloscopes and patient monitors, the interface moves as a unit with the faceplate. Portable instruments also attach the handle posts to the housing and the grip to a post. These contacts use the target's local axes. They preserve alignment along the contact normal and allow sideways movement.

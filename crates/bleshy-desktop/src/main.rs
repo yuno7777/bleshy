@@ -474,6 +474,18 @@ impl Studio {
                 self.status = format!("Saved {frames} PNGs in {}", output_dir.display());
                 let _ = fs::remove_dir(dir);
             }
+            Reply::GodotLods { output_dir, levels } => {
+                let detail = if levels == 1 {
+                    "1 detail level".to_owned()
+                } else {
+                    format!("{levels} detail levels")
+                };
+                self.status = format!(
+                    "Saved Godot scene with {detail} in {}",
+                    output_dir.display()
+                );
+                let _ = fs::remove_dir(dir);
+            }
             Reply::Exported => {
                 self.status = "Saved Godot prop with static collision".into();
                 let _ = fs::remove_dir(dir);
