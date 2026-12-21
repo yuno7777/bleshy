@@ -114,6 +114,90 @@ fn turntable_refuses_empty_scenes_bad_orbits_and_excessive_work_before_writing()
 }
 
 #[test]
+fn mcp_lod_options_are_validated_before_writing_and_recover_in_session() {
+    use bleshy_commands::mcp::{McpSession, handle_mcp_request};
+    let mut session = McpSession::new(Default::default());
+    let root = call(
+        &mut session.engine,
+        json!({"op":"generate","intent":"oak chair"}),
+    );
+    let dir = std::env::temp_dir().join(format!("lod-mcp-{}", session.engine.scene.id));
+    let mut export = |mut options: Value| {
+        options["path"] = json!(dir);
+        options["object_id"] = root["root_id"].clone();
+        handle_mcp_request(
+            &mut session,
+            &json!({
+                "jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params":{"name":"bleshy_export","arguments":options}
+            }),
+        )
+        .unwrap()["result"]
+            .clone()
+    };
+    for invalid in [
+        json!({"godot_lods":"true"}),
+        json!({"distances":[2,8]}),
+        json!({"godot_lods":true,"distances":[4]}),
+        json!({"godot_lods":true,"distances":[8,2]}),
+    ] {
+        assert_eq!(export(invalid)["isError"], true);
+        assert!(!dir.exists());
+    }
+    let result =
+        export(json!({"godot_lods":true,"distances":[2,8],"godot_collision":"part_boxes"}));
+    assert_eq!(result["isError"], false);
+    let data: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(data["data"]["levels"][0]["end"], 2.0);
+    assert_eq!(data["data"]["collision"], "part_boxes");
+    assert!(dir.join("prop.tscn").is_file());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn godot_lods_scope_each_level_and_leave_the_scene_editable() {
+    let mut e = CommandEngine::new("lod", Default::default());
+    let root = call(
+        &mut e,
+        json!({"op":"generate","intent":"oak chair","preset":"indie_game"}),
+    );
+    call(
+        &mut e,
+        json!({"op":"generate","name":"Other","intent":"oak bookshelf","preset":"product"}),
+    );
+    let before = serde_json::to_value(&e.scene).unwrap();
+    let dir = std::env::temp_dir().join(format!("lod-{}", e.scene.id));
+    let cmd = json!({"op":"export_godot_lods","object_id":root["root_id"],"output_dir":dir});
+    let result = call(&mut e, cmd.clone());
+    assert_eq!(result["visual_nodes"], root["part_count"]);
+    assert_eq!(result["collision"], "box");
+    let levels = result["levels"].as_array().unwrap();
+    assert!(levels.len() > 1);
+    let repeat = dir.join("repeat");
+    let mut again = cmd.clone();
+    again["output_dir"] = json!(repeat);
+    call(&mut e, again);
+    for level in levels {
+        let name = level["file"].as_str().unwrap();
+        let bytes = std::fs::read(dir.join(name)).unwrap();
+        assert!(
+            bytes == std::fs::read(repeat.join(name)).unwrap(),
+            "non-repeatable {name}"
+        );
+        let size = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let doc: Value = serde_json::from_slice(&bytes[20..20 + size]).unwrap();
+        assert!(doc.get("images").is_none());
+        assert_eq!(
+            doc["nodes"].as_array().unwrap().len() as u64,
+            root["part_count"].as_u64().unwrap()
+        );
+    }
+    assert!(!e.execute(serde_json::from_value(cmd).unwrap()).ok);
+    assert_eq!(serde_json::to_value(&e.scene).unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn godot_prop_export_is_scoped_and_preserves_the_source_and_destination_on_error() {
     let mut e = CommandEngine::new("props", Default::default());
     let root = call(

@@ -1,0 +1,4 @@
+[
+  {"op":"generate","intent":"oak chair","preset":"indie_game","quality":"standard","seed":42},
+  {"op":"export_godot_lods","output_dir":"chair","collision":"part_boxes","distances":[5,15]}
+]

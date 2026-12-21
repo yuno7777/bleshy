@@ -266,8 +266,12 @@ pub fn decimate_qem(mesh: &RenderMesh, options: DecimateOptions) -> (RenderMesh,
             }
         }
     }
+    // Stable accumulation and heap insertion order matter when several edges
+    // have the same cost (for example, a prop with flat panels).
+    let mut edges: Vec<_> = edge_counts.into_iter().collect();
+    edges.sort_unstable_by_key(|&(edge, _)| edge);
     if options.preserve_boundaries {
-        for (&(u, v), &cnt) in &edge_counts {
+        for &((u, v), cnt) in &edges {
             let mat_seam = is_mat_border[u] && is_mat_border[v];
             if cnt == 1 || mat_seam {
                 is_boundary[u] = true;
@@ -319,7 +323,7 @@ pub fn decimate_qem(mesh: &RenderMesh, options: DecimateOptions) -> (RenderMesh,
         });
     };
 
-    for &(u, v) in edge_counts.keys() {
+    for ((u, v), _) in edges {
         push_edge(
             u,
             v,

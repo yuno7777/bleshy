@@ -38,6 +38,8 @@ pub enum Action {
         path: PathBuf,
         object_id: Option<String>,
         collision: bleshy_io::godot::Collision,
+        #[serde(default)]
+        lods: bool,
         hidden: Vec<String>,
     },
     Edit {
@@ -89,6 +91,7 @@ pub struct Revision {
 pub enum Reply {
     Scene(Revision),
     Exported,
+    GodotLods { output_dir: PathBuf, levels: usize },
     Turntable { output_dir: PathBuf, frames: u32 },
     Message(String),
     Analysis(String),
@@ -175,12 +178,12 @@ fn request_chat(
     Ok(text.to_owned())
 }
 
-fn exec(e: &mut CommandEngine, cmd: Value) -> Result<()> {
+fn exec(e: &mut CommandEngine, cmd: Value) -> Result<Value> {
     let r = e.execute(serde_json::from_value(cmd)?);
     if !r.ok {
         return Err(r.error.map_or(r.summary, |e| e.to_string()).into());
     }
-    Ok(())
+    Ok(r.data.unwrap_or_default())
 }
 
 /// Reusable in-memory worker session keeping the latest `CommandEngine` warm across edits
@@ -307,8 +310,29 @@ fn run_on_engine(
             path,
             object_id,
             collision,
+            lods,
             ..
         } => {
+            if lods {
+                let data = exec(
+                    e,
+                    json!({
+                        "op":"export_godot_lods", "object_id":object_id, "output_dir":path, "collision":collision
+                    }),
+                )?;
+                let levels = data["levels"]
+                    .as_array()
+                    .ok_or("Missing Godot detail levels")?
+                    .len();
+                return Ok((
+                    Reply::GodotLods {
+                        output_dir: path,
+                        levels,
+                    },
+                    label,
+                    false,
+                ));
+            }
             exec(
                 e,
                 json!({

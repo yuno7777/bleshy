@@ -8,6 +8,9 @@ use bleshy_scene::{MeshAsset, Scene};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+mod lod;
+pub use lod::{LodLevel, LodReport, export_godot_lods};
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Collision {
@@ -38,6 +41,24 @@ pub fn export_godot_prop(
     if AssetFormat::from_path(path)? != AssetFormat::Glb {
         return Err(BleshyError::invalid_param("path", "Choose a .glb file"));
     }
+    let (mut prop, boxes, report) = prepare_prop(source, root, collision, budgets)?;
+    let proxy = collision_mesh(&boxes, report.pivot.into());
+    let name = match collision {
+        Collision::Box => "Collision-convcolonly",
+        Collision::PartBoxes => "Collision-colonly",
+    };
+    let mid = prop.add_mesh(MeshAsset::from_render(name, proxy));
+    prop.create_object(name, Some(mid), Transform::IDENTITY, None, budgets)?;
+    export_glb(&mut prop, path)?;
+    Ok(report)
+}
+
+fn prepare_prop(
+    source: &Scene,
+    root: Option<ObjectId>,
+    collision: Collision,
+    budgets: &ResourceBudgets,
+) -> BleshyResult<(Scene, Vec<Aabb>, PropReport)> {
     let (mut prop, visuals, count) = select_visible(source, root, collision, budgets)?;
     let mut bounds = Aabb::EMPTY;
     let mut boxes = Vec::new();
@@ -121,23 +142,25 @@ pub fn export_godot_prop(
         node.local_transform.translation -= pivot;
         node.world_dirty = true;
     }
-    let proxy = collision_mesh(&boxes, pivot)?;
-    let collision_triangles = proxy.triangle_count();
+    if boxes.iter().any(|part| part.size().min_element() <= 0.) {
+        return Err(BleshyError::invalid_param(
+            "collision",
+            "Flat collision box. Add thickness or use one box for the prop",
+        ));
+    }
+    let collision_triangles = boxes.len() * 12;
     budgets.check_triangles(triangles + collision_triangles)?;
-    budgets.check_vertices(vertices + proxy.vertex_count())?;
-    let name = match collision {
-        Collision::Box => "Collision-convcolonly",
-        Collision::PartBoxes => "Collision-colonly",
-    };
-    let mid = prop.add_mesh(MeshAsset::from_render(name, proxy));
-    prop.create_object(name, Some(mid), Transform::IDENTITY, None, budgets)?;
-    export_glb(&mut prop, path)?;
-    Ok(PropReport {
-        visual_nodes: count,
-        collision_triangles,
-        pivot: pivot.to_array(),
-        size: bounds.size().to_array(),
-    })
+    budgets.check_vertices(vertices + boxes.len() * 8)?;
+    Ok((
+        prop,
+        boxes,
+        PropReport {
+            visual_nodes: count,
+            collision_triangles,
+            pivot: pivot.to_array(),
+            size: bounds.size().to_array(),
+        },
+    ))
 }
 
 fn select_visible(
@@ -284,15 +307,9 @@ fn copy_materials(
     Ok(())
 }
 
-fn collision_mesh(boxes: &[Aabb], pivot: Vec3) -> BleshyResult<RenderMesh> {
+fn collision_mesh(boxes: &[Aabb], pivot: Vec3) -> RenderMesh {
     let mut mesh = RenderMesh::empty();
     for part in boxes {
-        if part.size().min_element() <= 0. {
-            return Err(BleshyError::invalid_param(
-                "collision",
-                "Flat collision box. Add thickness or use one box for the prop",
-            ));
-        }
         let start = mesh.positions.len() as u32;
         for z in [part.min.z, part.max.z] {
             for y in [part.min.y, part.max.y] {
@@ -313,5 +330,5 @@ fn collision_mesh(boxes: &[Aabb], pivot: Vec3) -> BleshyResult<RenderMesh> {
         }
     }
     mesh.ensure_consistent_attributes();
-    Ok(mesh)
+    mesh
 }
