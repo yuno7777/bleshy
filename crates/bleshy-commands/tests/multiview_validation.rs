@@ -551,41 +551,220 @@ fn integrates_surface_contact_validation_and_mcp_multiview_inspect() {
     );
 }
 
+fn assert_fitted(engine: &mut CommandEngine, count: usize) {
+    let report = engine
+        .scene
+        .evaluate_contact_constraints(&engine.budgets, Some(1e-5))
+        .unwrap();
+    assert_eq!(report.statuses.len(), count);
+    assert!(
+        report.converged
+            && report
+                .statuses
+                .iter()
+                .all(|s| s.satisfied && s.has_footprint_overlap != Some(false)),
+        "{report:?}"
+    );
+}
+
 #[test]
-fn regression_benchmark_validates_procedural_furniture_equipment_and_architecture() {
-    for intent in ["wooden chair", "retro oscilloscope", "wooden cabinet"] {
-        let mut engine = CommandEngine::new(intent, ResourceBudgets::default());
+fn chair_posts_keep_flat_caps_and_splay_when_retessellated() {
+    let mut engine = CommandEngine::new("caps", Default::default());
+    exec_ok(
+        &mut engine,
+        serde_json::from_value(json!({
+            "op":"generate", "intent":"wooden chair", "quality":"standard"
+        }))
+        .unwrap(),
+    );
+    let leg = engine
+        .scene
+        .objects
+        .values()
+        .find(|o| o.name.ends_with("/leg_1"))
+        .unwrap()
+        .id;
+    for quality in ["lightweight", "studio"] {
         exec_ok(
             &mut engine,
             serde_json::from_value(json!({
-                "op": "generate",
-                "intent": intent,
-                "quality": "standard",
-                "seed": 42
+                "op":"set_generation_profile", "object_id":leg, "quality":quality
             }))
             .unwrap(),
         );
-        let data = exec_ok(
+        engine.scene.update_world_transforms();
+        let world = engine.scene.objects[&leg].world_matrix;
+        let mesh = engine
+            .scene
+            .resolve_object_render_mesh(leg, &engine.budgets)
+            .unwrap()
+            .unwrap();
+        // Every vertex belongs to a level ring. Their centres must still be
+        // offset horizontally even after rebuilding only this leg.
+        let mut ends = [Vec::new(), Vec::new()];
+        for &p in &mesh.positions {
+            let p = world.transform_point3(p);
+            let end = usize::from(p.y > 0.2);
+            let plane = [0.3875 * 0.15, 0.3875][end];
+            assert!((p.y - plane).abs() < 1e-5, "{p:?}");
+            ends[end].push(p);
+        }
+        let [bottom, top] = ends.map(|ring| {
+            assert!(ring.len() >= 3);
+            ring.iter().sum::<Vec3>() / ring.len() as f32
+        });
+        assert!((top - bottom).with_y(0.).length() > 0.075);
+        assert_fitted(&mut engine, 8);
+    }
+
+    let before = engine.scene.objects[&leg].mesh;
+    for bad in ["invalid", "NaN", "1e20", "-2"] {
+        engine
+            .scene
+            .objects
+            .get_mut(&leg)
+            .unwrap()
+            .metadata
+            .insert("post_rake".into(), bad.into());
+        let response = engine.execute(
+            serde_json::from_value(json!({
+                "op":"set_generation_profile", "object_id":leg, "quality":"standard"
+            }))
+            .unwrap(),
+        );
+        assert!(!response.ok);
+        assert_eq!(engine.scene.objects[&leg].mesh, before);
+    }
+}
+
+#[test]
+fn generated_joints_survive_quality_changes_and_repeated_support_edits() {
+    for (intent, support, count) in [
+        ("wooden chair", "apron", 8),
+        ("round table", "top", 8),
+        ("modern desk", "top", 8),
+        ("retro oscilloscope", "faceplate", 1),
+        ("patient monitor", "housing", 4),
+    ] {
+        let mut engine = CommandEngine::new(intent, Default::default());
+        let root = exec_ok(
             &mut engine,
-            Command::ValidateMultiView(MultiViewEvalConfig {
-                resolution: 128,
-                backend: RenderBackend::CpuOnly,
-                ..Default::default()
-            }),
+            serde_json::from_value(json!({
+                "op":"generate", "intent":intent, "quality":"draft"
+            }))
+            .unwrap(),
+        )["root_id"]
+            .clone();
+        assert_fitted(&mut engine, count);
+        let joints = engine.scene.contact_constraints.clone();
+        exec_ok(
+            &mut engine,
+            serde_json::from_value(json!({
+                "op":"set_generation_profile", "object_id":root, "quality":"high"
+            }))
+            .unwrap(),
         );
-        let report: MultiViewEvalReport = serde_json::from_value(data).unwrap();
-        assert_eq!(report.views.len(), 6);
-        assert!(
-            report.aggregate_score >= 65.0,
-            "procedural '{intent}' scored unexpectedly low ({:.1}): {:?}",
-            report.aggregate_score,
-            report.defects
-        );
-        assert!(
-            report.elapsed_ms < 10_000.0,
-            "CPU multi-view eval on '{intent}' should stay fast (took {:.1}ms)",
-            report.elapsed_ms
-        );
+        assert_eq!(engine.scene.contact_constraints, joints);
+        assert_fitted(&mut engine, count);
+        let id = engine
+            .scene
+            .objects
+            .values()
+            .find(|o| o.name.ends_with(&format!("/{support}_1")))
+            .unwrap()
+            .id;
+        let original = engine.scene.objects[&id].local_transform;
+        let child = joints
+            .iter()
+            .find(|j| j.target == bleshy_scene::ContactTarget::Object { object_id: id })
+            .unwrap()
+            .subject;
+        let before = engine.scene.objects[&child].local_transform;
+        for scale in [1.3, 0.8, 1.] {
+            let mut transform = original;
+            if support == "faceplate" {
+                transform.scale.z = scale;
+            } else {
+                transform.scale.y = scale;
+            }
+            exec_ok(
+                &mut engine,
+                Command::TransformObject {
+                    object_id: id,
+                    transform,
+                },
+            );
+            assert_fitted(&mut engine, count);
+            let moved = engine.scene.objects[&child]
+                .local_transform
+                .translation
+                .distance(before.translation);
+            assert_eq!(moved > 1e-5, scale != 1., "{intent} at scale {scale}");
+        }
+    }
+}
+
+#[test]
+fn regression_benchmark_validates_procedural_furniture_and_equipment() {
+    for intent in [
+        "wooden chair",
+        "retro oscilloscope",
+        "wooden cabinet",
+        "modern desk",
+        "patient monitor",
+    ] {
+        for quality in ["draft", "lightweight", "standard", "high", "studio"] {
+            let mut engine = CommandEngine::new(intent, ResourceBudgets::default());
+            exec_ok(
+                &mut engine,
+                serde_json::from_value(json!({
+                    "op": "generate",
+                    "intent": intent,
+                    "quality": quality,
+                    "seed": 42
+                }))
+                .unwrap(),
+            );
+            let data = exec_ok(
+                &mut engine,
+                Command::ValidateMultiView(MultiViewEvalConfig {
+                    resolution: 128,
+                    backend: RenderBackend::CpuOnly,
+                    ..Default::default()
+                }),
+            );
+            let report: MultiViewEvalReport = serde_json::from_value(data).unwrap();
+            assert_eq!(report.views.len(), 6);
+            assert!(
+                report.passed && report.aggregate_score >= 95.0,
+                "procedural '{intent}' at {quality} must pass multi-view gate >= 95.0 (got {:.1}): {:?}",
+                report.aggregate_score,
+                report.defects
+            );
+            assert!(
+                report.detached_components.is_empty(),
+                "procedural '{intent}' must have zero detached components: {:?}",
+                report.detached_components
+            );
+            assert!(
+                report.unintended_intersections.is_empty(),
+                "procedural '{intent}' must have zero unintended intersections: {:?}",
+                report.unintended_intersections
+            );
+            assert!(
+                !report
+                    .defects
+                    .iter()
+                    .any(|d| d.severity == MultiViewDefectSeverity::Critical),
+                "procedural '{intent}' must have zero critical defects: {:?}",
+                report.defects
+            );
+            assert!(
+                report.elapsed_ms < 10_000.0,
+                "CPU multi-view eval on '{intent}' should stay fast (took {:.1}ms)",
+                report.elapsed_ms
+            );
+        }
     }
 }
 

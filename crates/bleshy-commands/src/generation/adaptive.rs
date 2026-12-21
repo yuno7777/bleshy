@@ -368,14 +368,18 @@ pub(crate) fn set_quality(
                 return Err(invalid("unsupported component"));
             }
             let spec = detail(orig, q, o.metadata.contains_key("compact"));
-            let key = format!("{spec:?}");
+            let rake = o
+                .metadata
+                .get("post_rake")
+                .map(|s| s.parse::<f32>())
+                .transpose()
+                .map_err(|_| invalid("invalid post rake"))?
+                .unwrap_or(0.);
+            let key = format!("{spec:?}/{rake}");
             let mesh = if let Some(&m) = cache.get(&key) {
                 m
             } else {
-                let asset = MeshAsset::from_editable(
-                    &o.name,
-                    generate_primitive(&spec, &Default::default(), b)?,
-                );
+                let asset = MeshAsset::from_editable(&o.name, construction_mesh(&spec, rake, b)?);
                 let m = s.add_mesh(asset);
                 cache.insert(key, m);
                 m
@@ -524,7 +528,7 @@ fn restore_detail(
                 }
                 let old = s.objects.get_mut(&id).unwrap();
                 if untouched {
-                    for key in ["construction", "generated_pose"] {
+                    for key in ["construction", "post_rake", "generated_pose"] {
                         if let Some(value) = node.metadata.get(key) {
                             old.metadata.insert(key.into(), value.clone());
                         }

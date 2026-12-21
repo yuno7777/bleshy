@@ -91,8 +91,10 @@ impl Builder<'_> {
         } else {
             c
         };
+        let mut faceplate = None;
         self.group("enclosure", [0., y, 0.], 0., 1., |g| {
             g.panel("housing", [0., h * 0.5, 0.], [w, h, d], panel)?;
+            let housing = g.last_child();
             g.panel(
                 "gasket",
                 [0., h * 0.5, z],
@@ -105,22 +107,35 @@ impl Builder<'_> {
                 [w - 0.078, h - 0.085, 0.022],
                 if face == Face::Sound { STEEL } else { panel },
             )?;
+            faceplate = Some(g.last_child());
             if !station {
                 for x in [-w * 0.36, w * 0.36] {
                     g.panel("grip", [x, -y * 0.5, 0.], [w * 0.13, y, d * 0.7], INK)?;
                 }
             }
             if portable {
+                let grip_y = h + 0.146;
+                let grip_radius = 0.043;
+                let post_radius = 0.029;
                 for x in [-w * 0.27, w * 0.27] {
-                    g.span("hinge", [x, h - 0.03, 0.], [x, h + 0.146, 0.], 0.029, STEEL)?;
+                    g.span(
+                        "hinge",
+                        [x, h, 0.],
+                        [x, grip_y - grip_radius, 0.],
+                        post_radius,
+                        STEEL,
+                    )?;
+                    g.attach(g.last_child(), housing, SurfaceSide::PosY)?;
                 }
+                let hinge = g.last_child();
                 g.span(
                     "grip",
-                    [-w * 0.27, h + 0.146, 0.],
-                    [w * 0.27, h + 0.146, 0.],
-                    0.043,
+                    [-w * 0.27 - post_radius, grip_y, 0.],
+                    [w * 0.27 + post_radius, grip_y, 0.],
+                    grip_radius,
                     INK,
                 )?;
+                g.attach(g.last_child(), hinge, SurfaceSide::PosY)?;
             }
             if g.plan.current >= Quality::High {
                 for x in [-1., 1.] {
@@ -153,18 +168,24 @@ impl Builder<'_> {
         self.group("interface", [0., y, z + 0.035], 0., 1., |g| {
             match face {
                 Face::Vitals | Face::Trace => {
+                    // Move the entire interface with its mounting face, including controls and traces.
+                    g.attach(
+                        g.root,
+                        faceplate.ok_or_else(|| invalid("missing faceplate"))?,
+                        SurfaceSide::PosZ,
+                    )?;
                     let med = face == Face::Vitals;
                     let x = if med { -0.071 } else { -0.25 };
                     let width = if med { 0.737 } else { 0.83 };
                     let height = h * 0.69;
-                    g.panel("bezel", [x, h * 0.57, 0.], [width, height, 0.048], INK)?;
+                    g.panel("bezel", [x, h * 0.57, 0.022], [width, height, 0.048], INK)?;
                     g.block(
                         "display",
-                        [x, h * 0.57, 0.026],
+                        [x, h * 0.57, 0.050],
                         [width * 0.926, height * 0.879, 0.008],
                         "#092737",
                     )?;
-                    g.wave([x, h * 0.57, 0.036], width * 0.84, height * 0.68, med)?;
+                    g.wave([x, h * 0.57, 0.060], width * 0.84, height * 0.68, med)?;
                     if med {
                         for j in 0..3 {
                             g.disc(
@@ -253,19 +274,23 @@ impl Builder<'_> {
         }
         if self.plan.current == Quality::Studio {
             self.group("power lead", [0., y + h * 0.28, -z], 0., 1., |g| {
-                g.panel("plug", [0., 0., -0.058], [0.164, 0.089, 0.109], INK)?;
-                let mut last = [0., 0., -0.102];
+                let plug_depth = 0.109;
+                let connector = [0.124, 0.064, 0.067];
+                g.panel("plug", [0., 0., -0.058], [0.164, 0.089, plug_depth], INK)?;
+                let exit = -0.058 - plug_depth * 0.5;
+                let drop = y + h * 0.28 - connector[1] * 0.5;
+                let mut last = [0., 0., exit];
                 for j in 1..=12 {
-                    let a = j as f32 / 12.;
-                    let pt = [
-                        a * a * 0.48,
-                        -(y + h * 0.28 - 0.014) * a * a * (3. - 2. * a),
-                        -0.102 - 0.48 * a,
-                    ];
+                    // Leave the plug along -Z and enter the grounded connector along +X.
+                    let u = (j - 1) as f32 / 11.;
+                    let v = j.min(11) as f32 / 11.;
+                    let a = (j - 1).min(10) as f32 / 10.;
+                    let pt = [u * u * 0.48, -drop * a * a * (3. - 2. * a), exit - 0.48 * v];
                     g.span("hose", last, pt, 0.014, INK)?;
                     last = pt;
                 }
-                g.panel("connector", last, [0.124, 0.064, 0.067], DARK)
+                last[0] += connector[0] * 0.5;
+                g.panel("connector", last, connector, DARK)
             })?;
         }
         Ok(())
