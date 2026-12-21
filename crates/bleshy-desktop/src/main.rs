@@ -99,6 +99,9 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         Some("--worker") => {
             return worker::worker(Path::new(&args.next().ok_or("Missing job directory")?));
         }
+        Some("--worker-daemon") => {
+            return worker::worker_daemon();
+        }
         Some("--mcp") => return Ok(bleshy_commands::mcp::serve_stdio(worker::limits())?),
         _ => {}
     }
@@ -458,7 +461,7 @@ impl Studio {
         let dir = t.dir.clone();
         let reply = match t.poll() {
             Ok(None) => {
-                ctx.request_repaint_after(Duration::from_millis(65));
+                ctx.request_repaint_after(Duration::from_millis(8));
                 return;
             }
             Ok(Some(reply)) => reply,

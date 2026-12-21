@@ -516,6 +516,7 @@ dependencies = [
  "bleshy-mesh",
  "bleshy-render",
  "bleshy-scene",
+ "bleshy-spatial",
  "eframe",
  "image",
  "rfd",

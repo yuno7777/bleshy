@@ -432,3 +432,118 @@ fn gpu_viewport_ground_grid_shadow_catcher_clay_wire_and_selection_outline() {
         "orthographic SSAO render must remain brightly shaded, got {center_px:?}"
     );
 }
+
+#[test]
+fn shadow_cache_skips_redundant_passes_preserves_pixels_and_two_slot_targets_avoid_thrash() {
+    let Ok(mut renderer) = HeadlessRenderer::new() else {
+        return;
+    };
+    let budgets = ResourceBudgets::default();
+    let mut scene = Scene::new("shadow_cache_test");
+    scene.apply_lighting_preset(LightingPreset::StudioProduct);
+    let cube = generate_primitive(
+        &PrimitiveSpec::Cube { size: 0.6 },
+        &PrimitiveOptions::default(),
+        &budgets,
+    )
+    .unwrap();
+    let mid = scene.add_mesh(MeshAsset::from_editable("cube", cube));
+    let oid = scene
+        .create_object(
+            "cube",
+            Some(mid),
+            Transform::from_translation(Vec3::new(0.0, 0.3, 0.0)),
+            None,
+            &budgets,
+        )
+        .unwrap();
+    let bounds = scene.subject_bounds();
+    scene
+        .cameras
+        .get_mut(&scene.active_camera)
+        .unwrap()
+        .frame_aabb(&bounds, bleshy_scene::InspectionView::ThreeQuarter, 1.35);
+
+    let mut settled = RenderConfig::from_preset(QualityPreset::Standard);
+    settled.width = 256;
+    settled.height = 192;
+    settled.msaa_samples = 4;
+    settled.shadows_enabled = true;
+
+    let mut interactive = settled.clone();
+    interactive.width = 192;
+    interactive.height = 144;
+    interactive.msaa_samples = 1;
+
+    // First settled render: builds shadow map + allocates slot 1.
+    let (img_first, _) = renderer
+        .render_scene(&mut scene, &settled, &budgets)
+        .unwrap();
+    assert_eq!(renderer.shadow_cache_hits(), 0);
+    assert_eq!(renderer.target_allocations(), 1);
+
+    // Alternating interactive <-> settled across 6 frames allocates only 2 target slots total
+    // and hits the decoupled shadow cache on every single frame!
+    for i in 0..3 {
+        if let Some(cam) = scene.cameras.get_mut(&scene.active_camera) {
+            cam.position.x += 0.08 * (i as f32 + 1.0);
+        }
+        let _ = renderer
+            .render_scene(&mut scene, &interactive, &budgets)
+            .unwrap();
+        let _ = renderer
+            .render_scene(&mut scene, &settled, &budgets)
+            .unwrap();
+    }
+    assert_eq!(
+        renderer.target_allocations(),
+        2,
+        "2-slot target pool must keep both interactive and settled targets alive without thrashing"
+    );
+    assert_eq!(
+        renderer.shadow_cache_hits(),
+        6,
+        "camera orbits and MSAA switches must reuse cached shadow map"
+    );
+
+    // Move camera back to initial angle -> cached shadow render must be pixel-identical to fresh render.
+    scene
+        .cameras
+        .get_mut(&scene.active_camera)
+        .unwrap()
+        .frame_aabb(&bounds, bleshy_scene::InspectionView::ThreeQuarter, 1.35);
+    let (img_cached, _) = renderer
+        .render_scene(&mut scene, &settled, &budgets)
+        .unwrap();
+    assert_eq!(img_cached.as_raw(), img_first.as_raw());
+
+    // Mutate object transform -> shadow cache must invalidate (no increment in hits).
+    let hits_before = renderer.shadow_cache_hits();
+    scene
+        .set_transform(oid, Transform::from_translation(Vec3::new(0.35, 0.3, 0.0)))
+        .unwrap();
+    let _ = renderer
+        .render_scene(&mut scene, &settled, &budgets)
+        .unwrap();
+    assert_eq!(
+        renderer.shadow_cache_hits(),
+        hits_before,
+        "transforming a shadow caster must invalidate cached shadow map"
+    );
+
+    // Mutate directional light direction -> shadow cache must also invalidate.
+    let hits_after_move = renderer.shadow_cache_hits();
+    if let Some(l) = scene.lights.iter_mut().find(|l| l.casts_shadows) {
+        l.kind = bleshy_scene::LightKind::Directional {
+            direction: Vec3::new(0.6, -0.7, 0.3).normalize(),
+        };
+    }
+    let _ = renderer
+        .render_scene(&mut scene, &settled, &budgets)
+        .unwrap();
+    assert_eq!(
+        renderer.shadow_cache_hits(),
+        hits_after_move,
+        "rotating shadow-casting light must invalidate cached shadow map"
+    );
+}

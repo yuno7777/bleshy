@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 bleshy-scene.workspace = true
 bleshy-math.workspace = true
+bleshy-spatial.workspace = true
 bleshy-io.workspace = true
 bleshy-mesh.workspace = true
 bleshy-material.workspace = true

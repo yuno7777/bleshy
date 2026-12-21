@@ -23,6 +23,7 @@ pub struct ViewportEngine {
     renderer: Option<UnifiedRenderer>,
     requested_cpu: bool,
     last_error: Option<String>,
+    pixel_scratch: Vec<u8>,
 }
 
 impl std::fmt::Debug for ViewportEngine {
@@ -105,7 +106,8 @@ impl ViewportEngine {
         b
     }
 
-    /// Render `scene` with `config` and convert the output pixels into an `egui::ColorImage`.
+    /// Render `scene` with `config` and convert the output pixels into an `egui::ColorImage`,
+    /// reusing an internal pixel scratch buffer to avoid multi-megabyte heap churn per frame.
     pub fn render(
         &mut self,
         scene: &mut Scene,
@@ -113,17 +115,18 @@ impl ViewportEngine {
         force_cpu: bool,
     ) -> Result<ViewportFrame, String> {
         let budgets = Self::budgets();
-        let renderer = self.ensure_ready(force_cpu)?;
+        let _ = self.ensure_ready(force_cpu)?;
+        let renderer = self.renderer.as_mut().expect("renderer initialized");
         let is_cpu = renderer.is_cpu();
-        let (rgba, meta) = renderer
-            .render_scene_rgba(scene, config, &budgets)
+        let meta = renderer
+            .render_scene_rgba_into(scene, config, &budgets, &mut self.pixel_scratch)
             .map_err(|e| e.to_string())?;
-        let dims = [rgba.width() as usize, rgba.height() as usize];
+        let dims = [meta.width as usize, meta.height as usize];
         let image = if matches!(config.background, BackgroundMode::Transparent) {
-            egui::ColorImage::from_rgba_unmultiplied(dims, rgba.as_raw())
+            egui::ColorImage::from_rgba_unmultiplied(dims, &self.pixel_scratch)
         } else {
             // Opaque frames have alpha == 255 everywhere, avoiding per-pixel premultiply overhead.
-            egui::ColorImage::from_rgba_premultiplied(dims, rgba.as_raw())
+            egui::ColorImage::from_rgba_premultiplied(dims, &self.pixel_scratch)
         };
         Ok(ViewportFrame {
             image,
