@@ -4,8 +4,8 @@
 
 ## Subcommands
 
-### `bleshy info`
-Prints engine version, Apache-2.0 license metadata, detected GPU adapters/backends (`Vulkan`, `Dx12`, `Metal`), supported asset formats, and all 22 starter material preset slugs.
+### `bleshy info [--probe-gpu]`
+Prints engine version, Apache-2.0 license metadata, supported asset formats (`.glb`, `.gltf`, `.obj`, `.stl`, `.bscene`, `.bscene.json`), and all 22 starter material preset slugs without waking GPU drivers. Pass `--probe-gpu` to enumerate hardware GPU adapters/backends (`Vulkan`, `Dx12`, `Metal`).
 
 ### `bleshy exec <command.json | '{...}'>`
 Executes one typed JSON `Command` (either a file path or inline JSON) through `CommandEngine` and prints a `CommandResponse` JSON envelope with `operation_id`, `revision`, `summary`, `data`, `warnings`, `error`, and `metrics`.

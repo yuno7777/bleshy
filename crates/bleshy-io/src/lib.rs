@@ -106,7 +106,7 @@ impl AssetFormat {
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if name.ends_with(".bscene.json") {
+        if name.ends_with(".bscene.json") || ext == "bscene" {
             return Ok(Self::NativeScene);
         }
         if name.ends_with(".basset.json") {
