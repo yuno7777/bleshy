@@ -8,11 +8,15 @@ pub use adaptive::*;
 pub use bleshy_core::GenerationProfile as Quality;
 use bleshy_core::{BleshyError, BleshyResult, ObjectId, ResourceBudgets};
 use bleshy_geometry::{
-    PrimitiveSpec as P, generate_primitive, organic::build_outward_ellipsoid, validate_mesh,
+    ContactFrame, FlushAlignment, PrimitiveSpec as P, SurfaceSide, generate_primitive,
+    organic::build_outward_ellipsoid, validate_mesh,
 };
 use bleshy_material::{MaterialPresetKind as Kind, build_preset_material};
 use bleshy_math::{LinearColor, Quat, Transform, Vec3};
-use bleshy_scene::{MeshAsset, Scene};
+use bleshy_scene::{
+    ContactConstraintKind, ContactTarget, MeshAsset, Scene, SurfaceContactConstraint,
+    next_constraint_id,
+};
 pub(crate) use composition::refine;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, f32::consts::TAU, path::PathBuf};
@@ -74,6 +78,31 @@ struct Builder<'a> {
     mats: BTreeMap<String, bleshy_core::MaterialId>,
 }
 type V = [f32; 3];
+
+// A post is sheared in local X before yawing it into place. Unlike tilting a
+// cylinder, this leaves both end rings parallel to the supporting surfaces.
+fn construction_mesh(
+    spec: &P,
+    rake: f32,
+    budgets: &ResourceBudgets,
+) -> BleshyResult<bleshy_mesh::EditableMesh> {
+    if rake != 0. && (!matches!(spec, P::Cylinder { .. }) || !(0.0..=1.0).contains(&rake)) {
+        return Err(invalid("invalid post rake"));
+    }
+    let mut mesh = generate_primitive(spec, &Default::default(), budgets)?;
+    if rake != 0. {
+        for v in &mut mesh.vertices {
+            v.position.x += rake * v.position.y;
+            if let Some(n) = &mut v.normal {
+                // Apply the inverse transpose of the shear to the normal.
+                n.y -= rake * n.x;
+                *n = n.normalize_or_zero();
+            }
+        }
+    }
+    Ok(mesh)
+}
+
 fn invalid(msg: &str) -> BleshyError {
     BleshyError::invalid_param("intent", msg)
 }
@@ -156,6 +185,17 @@ impl Builder<'_> {
         Ok(())
     }
     fn part(&mut self, label: &str, spec: P, pos: V, rot: Quat, c: &str) -> BleshyResult<()> {
+        self.construct(label, spec, pos, rot, c, 0.)
+    }
+    fn construct(
+        &mut self,
+        label: &str,
+        spec: P,
+        pos: V,
+        rot: Quat,
+        c: &str,
+        rake: f32,
+    ) -> BleshyResult<()> {
         if self.plan.omit(label) {
             return Ok(());
         }
@@ -173,26 +213,79 @@ impl Builder<'_> {
             quality,
             self.compact && (self.plan.simple || quality <= Quality::Standard),
         );
-        let key = format!("{spec:?}");
+        let key = format!("{spec:?}/{rake}");
         let mesh = if let Some(&mid) = self.cache.get(&key) {
             mid
         } else {
             let mid = self.register(MeshAsset::from_editable(
                 label,
-                generate_primitive(&spec, &Default::default(), self.b)?,
+                construction_mesh(&spec, rake, self.b)?,
             ))?;
             self.cache.insert(key, mid);
             mid
         };
         self.place(label, mesh, pos, rot, c)?;
         self.plan.current = previous;
-        let id = *self.scene.objects[&self.root].children.last().unwrap();
+        let id = self.last_child();
+        let metadata = &mut self.scene.objects.get_mut(&id).unwrap().metadata;
+        metadata.insert("construction".into(), original);
+        if rake != 0. {
+            metadata.insert("post_rake".into(), rake.to_string());
+        }
+        Ok(())
+    }
+    fn last_child(&self) -> ObjectId {
+        *self.scene.objects[&self.root].children.last().unwrap()
+    }
+    fn post(
+        &mut self,
+        label: &str,
+        bottom: Vec3,
+        top: Vec3,
+        radius: f32,
+        color: &str,
+    ) -> BleshyResult<ObjectId> {
+        let d = top - bottom;
+        self.construct(
+            label,
+            P::Cylinder {
+                radius,
+                height: d.y,
+                segments: if self.compact { 10 } else { 20 },
+                capped: true,
+            },
+            ((bottom + top) * 0.5).into(),
+            Quat::from_rotation_y((-d.z).atan2(d.x)),
+            color,
+            d.x.hypot(d.z) / d.y,
+        )?;
+        Ok(self.last_child())
+    }
+    fn attach(
+        &mut self,
+        subject: ObjectId,
+        target: ObjectId,
+        side: SurfaceSide,
+    ) -> BleshyResult<()> {
+        let frame = ContactFrame::TargetLocal;
+        let constraint = match side {
+            SurfaceSide::PosY => ContactConstraintKind::RestsOn { frame, offset: 0. },
+            _ => ContactConstraintKind::FlushTo {
+                frame,
+                side,
+                alignment: FlushAlignment::Against,
+                offset: 0.,
+            },
+        };
         self.scene
-            .objects
-            .get_mut(&id)
-            .unwrap()
-            .metadata
-            .insert("construction".into(), original);
+            .add_contact_constraint(SurfaceContactConstraint {
+                id: next_constraint_id(self.scene, "generated"),
+                subject,
+                target: ContactTarget::Object { object_id: target },
+                constraint,
+                tolerance: None,
+                enabled: true,
+            })?;
         Ok(())
     }
     fn panel(&mut self, l: &str, p: V, [width, height, depth]: V, c: &str) -> BleshyResult<()> {
@@ -649,23 +742,18 @@ impl Builder<'_> {
     fn seating(&mut self, seats: usize, back: bool, padded: bool, color: &str) -> BleshyResult<()> {
         let w = seats as f32 * 0.57 + 0.13;
         let frame = if padded { WOOD } else { color };
-        self.panel("apron", [0., 0.43, 0.], [w, 0.085, 0.58], frame)?;
+        let apron_height = 0.085;
+        self.panel("apron", [0., 0.43, 0.], [w, apron_height, 0.58], frame)?;
+        let apron = self.last_child();
         for s in [-1., 1.] {
             for t in [-1., 1.] {
-                self.span(
-                    "leg",
-                    [s * (w * 0.5 - 0.04), 0.01, t * 0.28],
-                    [s * (w * 0.5 - 0.10), 0.44, t * 0.20],
-                    0.034,
-                    frame,
-                )?;
-                self.span(
-                    "foot",
-                    [s * (w * 0.5 - 0.04), 0., t * 0.28],
-                    [s * (w * 0.5 - 0.034), 0.058, t * 0.27],
-                    0.036,
-                    GOLD,
-                )?;
+                let bot = Vec3::new(s * (w * 0.5 - 0.04), 0., t * 0.28);
+                let top = Vec3::new(s * (w * 0.5 - 0.10), 0.43 - apron_height * 0.5, t * 0.20);
+                let joint = bot.lerp(top, 0.15);
+                let leg = self.post("leg", joint, top, 0.034, frame)?;
+                let foot = self.post("foot", bot, joint, 0.036, GOLD)?;
+                self.attach(leg, apron, SurfaceSide::NegY)?;
+                self.attach(foot, leg, SurfaceSide::NegY)?;
             }
             if back {
                 self.span(
@@ -1310,18 +1398,41 @@ impl Builder<'_> {
         }
     }
     fn casework(&mut self, shelf: bool, round: bool, c: &str) -> BleshyResult<()> {
+        let mut legs = Vec::with_capacity(4);
+        let foot_height = 0.09;
+        let top_height = 0.1;
         for x in [-0.69, 0.69] {
             for z in [-0.32, 0.32] {
                 let x = if round { x * 0.72 } else { x };
-                self.span("leg", [x, 0., z], [x * 0.88, 0.82, z * 0.88], 0.055, c)?;
-                self.taper("foot", [x, 0.045, z], 0.061, 0.061, 0.09, GOLD)?;
+                let leg = self.post(
+                    "leg",
+                    Vec3::new(x, foot_height, z),
+                    Vec3::new(x * 0.88, 0.84 - top_height * 0.5, z * 0.88),
+                    0.055,
+                    c,
+                )?;
+                legs.push(leg);
+                self.taper(
+                    "foot",
+                    [x, foot_height * 0.5, z],
+                    0.061,
+                    0.061,
+                    foot_height,
+                    GOLD,
+                )?;
+                self.attach(self.last_child(), leg, SurfaceSide::NegY)?;
             }
         }
         if round {
-            return self.taper("top", [0., 0.84, 0.], 0.9, 0.9, 0.1, c);
+            self.taper("top", [0., 0.84, 0.], 0.9, 0.9, top_height, c)?;
+        } else {
+            self.panel("top", [0., 0.84, 0.], [1.6, top_height, 0.91], c)?;
         }
-        self.panel("top", [0., 0.84, 0.], [1.6, 0.1, 0.91], c)?;
-        if shelf {
+        let top = self.last_child();
+        for leg in legs {
+            self.attach(leg, top, SurfaceSide::NegY)?;
+        }
+        if shelf && !round {
             for x in [-0.75, 0.75] {
                 self.panel("upright", [x, 1.47, 0.], [0.09, 1.26, 0.86], c)?;
             }

@@ -144,6 +144,10 @@ The file uses [Godot's collision import hints](https://docs.godotengine.org/en/s
 
 ## Surface-contact constraints
 
+New seating and table assemblies attach each leg to the underside of its support and each foot to its leg. On oscilloscopes and patient monitors, the interface moves as a unit with the faceplate. Portable instruments also attach the handle posts to the housing and the grip to a post. These contacts use the target's local axes. They preserve alignment along the contact normal and allow sideways movement.
+
+Run `list_contact_constraints` after generation. To detach a joint, pass its ID to `remove_contact_constraint` before moving the part. Opening an older project leaves its existing joints unchanged. GLB exports contain the fitted geometry. Save a Bleshy scene to retain the editable constraints.
+
 Attach lightweight deterministic contacts to scene objects so resizing, transforming, or replacing a component preserves physical alignment without leaving parts floating or clipping. Try the [surface-contacts batch example](../examples/surface-contacts.json) with `bleshy batch examples/surface-contacts.json`.
 
 ```json
@@ -165,6 +169,12 @@ Evaluate generated or edited assemblies from six standardized viewpoints (`three
 ```json
 {"op":"validate_multi_view","resolution":256,"backend":"cpu_only","output_dir":"out/check","contact_sheet":true}
 ```
+
+For example, the same `wooden chair` at Standard quality and seed 42 has 1,800 triangles in both runs. The old legs extended into the gold feet. The fitted legs end on the same plane where the feet begin. Compare the side views and the underside in these CPU renders.
+
+| Before · four intersections | Fitted · zero flagged intersections |
+| --- | --- |
+| ![Six views of the original chair with overlapping legs and feet](milestone7/chair-before.png) | ![Six views of the chair with fitted legs and feet](milestone7/chair-fitted.png) |
 
 - Runs efficiently on CPU-only systems by default (`"backend": "cpu_only"`) with optional GPU acceleration (`"auto"` or `"gpu"`). Evaluation operates on a read-only clone and leaves the live scene, lighting, cameras and undo history untouched.
 - Combines image-space silhouette cohesion, framing, exposure, contrast and edge-density metrics with 3D manifold/boundary-hole clustering, assembly connectivity BFS (detached/floating parts), AABB+BVH narrow-phase intersection detection, surface-contact constraint validation and primary-camera occlusion raycasting to flag defects hidden from the primary view (such as incomplete backs or unsealed undersides).

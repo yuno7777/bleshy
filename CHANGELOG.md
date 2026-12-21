@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fit generated chair and table legs to their feet and supports, seat instrument displays and handles, and align Studio power leads with their connectors. New assemblies retain editable surface contacts. Six-view regression tests cover five assets across all five quality profiles.
+
 - Improve storage, memory, texture, and CLI efficiency: compact little-endian binary `.bscene` scene format (auto-detected alongside backwards-compatible `.bscene.json`), copy-on-write `Arc<Scene>` snapshots in `SceneHistory`, LUT-accelerated gradient noise + `rayon`-parallel mipmap & height-to-normal synthesis, and lazy `--probe-gpu` adapter enumeration in `bleshy info`.
 
 - Improve rendering and multi-view throughput: reuse `CommandEngine`'s persistent `HeadlessRenderer` across `validate_multi_view` and avoid full-scene clones in `render_view`/`render_multi_angle`, parallelize 6-view CPU rasterization with `rayon`, add configurable LRU mesh & texture VRAM cache caps, and align CPU/GPU instance draw parity.
