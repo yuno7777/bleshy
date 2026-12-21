@@ -5,7 +5,7 @@ use bleshy_core::{ColorSpace, ErrorCode, ResourceBudgets, TextureRole};
 use bleshy_geometry::primitives::{PrimitiveOptions, PrimitiveSpec, generate_primitive};
 use bleshy_io::{
     export_glb, import_gltf_from_bytes, import_gltf_or_glb, import_stl_from_bytes,
-    load_native_scene_from_bytes, parse_obj_str,
+    load_native_scene, load_native_scene_from_bytes, parse_obj_str, save_native_scene,
 };
 use bleshy_material::MaterialDefinition;
 use bleshy_math::{Transform, Vec3};
@@ -180,4 +180,77 @@ fn native_scene_rejects_malformed_contact_constraints_and_duplicate_ids() {
             .code,
         ErrorCode::InvalidParameter
     );
+}
+
+#[test]
+fn binary_bscene_roundtrip_is_bit_exact_compact_and_rejects_malformed_chunks() {
+    let budgets = ResourceBudgets::default();
+    let mut scene = Scene::new("binary_roundtrip");
+    let sphere = generate_primitive(
+        &PrimitiveSpec::UvSphere {
+            radius: 0.6,
+            segments: 24,
+            rings: 16,
+        },
+        &PrimitiveOptions::default(),
+        &budgets,
+    )
+    .unwrap();
+    let mid = scene.add_mesh(MeshAsset::from_editable("sphere", sphere));
+    let _oid = scene
+        .create_object("sphere", Some(mid), Transform::IDENTITY, None, &budgets)
+        .unwrap();
+
+    let mut tex = bleshy_texture::Texture::solid_1x1(
+        "albedo",
+        bleshy_core::TextureRole::BaseColor,
+        [200, 120, 80, 255],
+    );
+    tex.generate_mipmaps();
+    let tid = scene.add_texture(tex);
+
+    let dir = std::env::temp_dir().join(format!("bleshy_bin_scene_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let bin_path = dir.join("test.bscene");
+    let json_path = dir.join("test.bscene.json");
+    save_native_scene(&scene, &bin_path).unwrap();
+    save_native_scene(&scene, &json_path).unwrap();
+
+    let bin_bytes = std::fs::read(&bin_path).unwrap();
+    let json_bytes = std::fs::read(&json_path).unwrap();
+    assert!(
+        bin_bytes.len() < json_bytes.len(),
+        "binary .bscene ({}) must be smaller than JSON ({})",
+        bin_bytes.len(),
+        json_bytes.len()
+    );
+
+    let loaded = load_native_scene(&bin_path, &budgets).unwrap();
+    assert_eq!(loaded.objects.len(), scene.objects.len());
+    assert_eq!(
+        loaded.meshes[&mid].render.positions,
+        scene.meshes[&mid].render.positions
+    );
+    assert_eq!(
+        loaded.meshes[&mid].render.indices,
+        scene.meshes[&mid].render.indices
+    );
+    assert_eq!(loaded.textures[&tid].data, scene.textures[&tid].data);
+
+    // Truncated binary payload must return structured SerializationError (never panic).
+    let truncated = &bin_bytes[..bin_bytes.len() - 10];
+    assert_eq!(
+        load_native_scene_from_bytes(truncated, &budgets)
+            .unwrap_err()
+            .code,
+        ErrorCode::SerializationError
+    );
+    assert_eq!(
+        load_native_scene_from_bytes(b"BLSH\x01\x00\x00\x00\xff\xff", &budgets)
+            .unwrap_err()
+            .code,
+        ErrorCode::SerializationError
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

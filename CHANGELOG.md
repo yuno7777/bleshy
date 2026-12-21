@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Improve storage, memory, texture, and CLI efficiency: compact little-endian binary `.bscene` scene format (auto-detected alongside backwards-compatible `.bscene.json`), copy-on-write `Arc<Scene>` snapshots in `SceneHistory`, LUT-accelerated gradient noise + `rayon`-parallel mipmap & height-to-normal synthesis, and lazy `--probe-gpu` adapter enumeration in `bleshy info`.
+
 - Improve rendering and multi-view throughput: reuse `CommandEngine`'s persistent `HeadlessRenderer` across `validate_multi_view` and avoid full-scene clones in `render_view`/`render_multi_angle`, parallelize 6-view CPU rasterization with `rayon`, add configurable LRU mesh & texture VRAM cache caps, and align CPU/GPU instance draw parity.
 
 - Improve Studio responsiveness and viewport smoothness: persistent resident worker daemon (`--worker-daemon`) with warm in-memory scene reuse and rollback-on-error, dirty-keyed GPU shadow-map caching, 2-slot interactive/settled render target pooling with reusable RGBA readback buffers, and BVH-accelerated sub-pixel viewport picking.

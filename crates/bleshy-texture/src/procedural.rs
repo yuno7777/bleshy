@@ -1,13 +1,33 @@
 //! 16 deterministic, seamless-tileable procedural texture primitives (Section 50)
 //! parallelized with `rayon` and bounded by `ResourceBudgets`.
 
-use crate::texture::Texture;
+use crate::texture::{Texture, linear_to_srgb_u8_lut};
 use bleshy_core::{BleshyResult, ResourceBudgets, TextureRole};
 use bleshy_material::ColorRamp;
 use bleshy_math::{LinearColor, Vec2};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
+
+/// 16 canonical unit-circle gradient directions eliminating per-corner `sin`/`cos` calls in noise.
+const GRAD16: [(f32, f32); 16] = [
+    (1.0, 0.0),
+    (0.923_879_5, 0.382_683_43),
+    (0.707_106_77, 0.707_106_77),
+    (0.382_683_43, 0.923_879_5),
+    (0.0, 1.0),
+    (-0.382_683_43, 0.923_879_5),
+    (-0.707_106_77, 0.707_106_77),
+    (-0.923_879_5, 0.382_683_43),
+    (-1.0, 0.0),
+    (-0.923_879_5, -0.382_683_43),
+    (-0.707_106_77, -0.707_106_77),
+    (-0.382_683_43, -0.923_879_5),
+    (0.0, -1.0),
+    (0.382_683_43, -0.923_879_5),
+    (0.707_106_77, -0.707_106_77),
+    (0.923_879_5, -0.382_683_43),
+];
 
 /// All 16 Section 50 deterministic procedural texture generators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,8 +116,12 @@ pub fn generate_procedural_texture(
                 LinearColor::rgb(val, val, val)
             };
             let px = if is_srgb {
-                let s = col.to_srgb_u8();
-                [s.r, s.g, s.b, s.a]
+                [
+                    linear_to_srgb_u8_lut(col.r),
+                    linear_to_srgb_u8_lut(col.g),
+                    linear_to_srgb_u8_lut(col.b),
+                    (col.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+                ]
             } else {
                 [
                     (col.r.clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -228,7 +252,7 @@ fn eval_scalar(kind: ProceduralTextureKind, uv: Vec2, scale: f32, octaves: u32, 
 }
 
 #[inline]
-fn hash2(x: i32, y: i32, seed: u64) -> f32 {
+fn hash2_u64(x: i32, y: i32, seed: u64) -> u64 {
     let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (y as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
         ^ seed.wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -236,10 +260,15 @@ fn hash2(x: i32, y: i32, seed: u64) -> f32 {
     h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     h ^= h >> 27;
     h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
-    h ^= h >> 31;
-    ((h >> 40) as f32) / ((1u32 << 24) as f32)
+    h ^ (h >> 31)
 }
 
+#[inline]
+fn hash2(x: i32, y: i32, seed: u64) -> f32 {
+    ((hash2_u64(x, y, seed) >> 40) as f32) * (1.0 / ((1u32 << 24) as f32))
+}
+
+#[inline]
 fn tile_value_noise(uv: Vec2, period: i32, seed: u64) -> f32 {
     let p = period.max(1);
     let x = uv.x * p as f32;
@@ -252,8 +281,8 @@ fn tile_value_noise(uv: Vec2, period: i32, seed: u64) -> f32 {
     let uy = fy * fy * (3.0 - 2.0 * fy);
     let x0 = ix.rem_euclid(p);
     let y0 = iy.rem_euclid(p);
-    let x1 = (x0 + 1) % p;
-    let y1 = (y0 + 1) % p;
+    let x1 = if x0 + 1 == p { 0 } else { x0 + 1 };
+    let y1 = if y0 + 1 == p { 0 } else { y0 + 1 };
     let a = hash2(x0, y0, seed);
     let b = hash2(x1, y0, seed);
     let c = hash2(x0, y1, seed);
@@ -261,6 +290,7 @@ fn tile_value_noise(uv: Vec2, period: i32, seed: u64) -> f32 {
     (a + (b - a) * ux) * (1.0 - uy) + (c + (d - c) * ux) * uy
 }
 
+#[inline]
 fn tile_gradient_noise(uv: Vec2, period: i32, seed: u64) -> f32 {
     let p = period.max(1);
     let x = uv.x * p as f32;
@@ -269,17 +299,21 @@ fn tile_gradient_noise(uv: Vec2, period: i32, seed: u64) -> f32 {
     let iy = y.floor() as i32;
     let fx = x - ix as f32;
     let fy = y - iy as f32;
-    let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-    let ux = fade(fx);
-    let uy = fade(fy);
-    let grad = |gx: i32, gy: i32, dx: f32, dy: f32| -> f32 {
-        let ang = hash2(gx.rem_euclid(p), gy.rem_euclid(p), seed) * TAU;
-        ang.cos() * dx + ang.sin() * dy
-    };
-    let n00 = grad(ix, iy, fx, fy);
-    let n10 = grad(ix + 1, iy, fx - 1.0, fy);
-    let n01 = grad(ix, iy + 1, fx, fy - 1.0);
-    let n11 = grad(ix + 1, iy + 1, fx - 1.0, fy - 1.0);
+    let ux = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0);
+    let uy = fy * fy * fy * (fy * (fy * 6.0 - 15.0) + 10.0);
+    let x0 = ix.rem_euclid(p);
+    let y0 = iy.rem_euclid(p);
+    let x1 = if x0 + 1 == p { 0 } else { x0 + 1 };
+    let y1 = if y0 + 1 == p { 0 } else { y0 + 1 };
+    #[inline]
+    fn grad(gx: i32, gy: i32, dx: f32, dy: f32, seed: u64) -> f32 {
+        let (cx, cy) = GRAD16[(hash2_u64(gx, gy, seed) >> 60) as usize];
+        cx * dx + cy * dy
+    }
+    let n00 = grad(x0, y0, fx, fy, seed);
+    let n10 = grad(x1, y0, fx - 1.0, fy, seed);
+    let n01 = grad(x0, y1, fx, fy - 1.0, seed);
+    let n11 = grad(x1, y1, fx - 1.0, fy - 1.0, seed);
     let nx0 = n00 + (n10 - n00) * ux;
     let nx1 = n01 + (n11 - n01) * ux;
     ((nx0 + (nx1 - nx0) * uy) * 0.7 + 0.5).clamp(0.0, 1.0)

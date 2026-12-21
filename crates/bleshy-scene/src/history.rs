@@ -5,6 +5,7 @@ use crate::scene::{Scene, SceneObject};
 use bleshy_core::{BleshyError, BleshyResult, CheckpointId, ErrorCode, RevisionId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Compact summary of one history revision (for inspection without dumping scene geometry).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,8 +20,8 @@ pub struct HistoryEntry {
 #[derive(Debug, Clone)]
 struct Snapshot {
     label: String,
-    /// Structural clone shares `Arc<RenderMesh>`, `Arc<EditableMesh>`, and `Arc<Texture>` in O(1).
-    scene: Scene,
+    /// Shared copy-on-write snapshot avoiding redundant full-scene clones across history & branches.
+    scene: Arc<Scene>,
 }
 
 /// Compact structural diff between two scene states (computed in O(objects + meshes + materials)).
@@ -138,12 +139,12 @@ impl SceneDelta {
 pub struct SceneHistory {
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
-    checkpoints: BTreeMap<CheckpointId, (String, Scene)>,
+    checkpoints: BTreeMap<CheckpointId, (String, Arc<Scene>)>,
     checkpoint_order: Vec<CheckpointId>,
-    branches: BTreeMap<String, Scene>,
+    branches: BTreeMap<String, Arc<Scene>>,
     active_branch: String,
-    active_tx: Option<(String, Scene)>,
-    best_candidate: Option<(f64, String, Scene)>,
+    active_tx: Option<(String, Arc<Scene>)>,
+    best_candidate: Option<(f64, String, Arc<Scene>)>,
     max_history: usize,
     max_checkpoints: usize,
 }
@@ -177,11 +178,11 @@ impl SceneHistory {
             // Inside an explicit multi-step transaction, wait for commit.
             return;
         }
-        self.push_undo(label.into(), scene.clone());
+        self.push_undo(label.into(), Arc::new(scene.clone()));
         self.redo_stack.clear();
     }
 
-    fn push_undo(&mut self, label: String, scene: Scene) {
+    fn push_undo(&mut self, label: String, scene: Arc<Scene>) {
         if self.undo_stack.len() >= self.max_history {
             self.undo_stack.remove(0);
         }
@@ -201,7 +202,7 @@ impl SceneHistory {
             )
             .with_remediation("commit or rollback the active transaction first"));
         }
-        self.active_tx = Some((label.into(), scene.clone()));
+        self.active_tx = Some((label.into(), Arc::new(scene.clone())));
         Ok(())
     }
 
@@ -226,7 +227,7 @@ impl SceneHistory {
                 "no active transaction to rollback",
             )
         })?;
-        *scene = pre_state;
+        *scene = Arc::unwrap_or_clone(pre_state);
         Ok(label)
     }
 
@@ -250,11 +251,11 @@ impl SceneHistory {
             .pop()
             .ok_or_else(|| BleshyError::new(ErrorCode::TransactionError, "undo stack is empty"))?;
         let label = snap.label.clone();
+        let prev = std::mem::replace(scene, Arc::unwrap_or_clone(snap.scene));
         self.redo_stack.push(Snapshot {
             label: label.clone(),
-            scene: scene.clone(),
+            scene: Arc::new(prev),
         });
-        *scene = snap.scene;
         Ok(label)
     }
 
@@ -266,8 +267,8 @@ impl SceneHistory {
             .pop()
             .ok_or_else(|| BleshyError::new(ErrorCode::TransactionError, "redo stack is empty"))?;
         let label = snap.label.clone();
-        self.push_undo(label.clone(), scene.clone());
-        *scene = snap.scene;
+        let prev = std::mem::replace(scene, Arc::unwrap_or_clone(snap.scene));
+        self.push_undo(label.clone(), Arc::new(prev));
         Ok(label)
     }
 
@@ -279,7 +280,8 @@ impl SceneHistory {
             self.checkpoints.remove(&oldest);
         }
         let id = CheckpointId::new();
-        self.checkpoints.insert(id, (label.into(), scene.clone()));
+        self.checkpoints
+            .insert(id, (label.into(), Arc::new(scene.clone())));
         self.checkpoint_order.push(id);
         id
     }
@@ -311,7 +313,7 @@ impl SceneHistory {
             .cloned()
             .ok_or_else(|| BleshyError::not_found("checkpoint", id))?;
         self.record_snapshot(format!("before restore '{label}'"), scene);
-        *scene = saved;
+        *scene = (*saved).clone();
         Ok(label)
     }
 
@@ -327,7 +329,7 @@ impl SceneHistory {
             .as_ref()
             .is_none_or(|(best, _, _)| score > *best)
         {
-            self.best_candidate = Some((score, label.into(), scene.clone()));
+            self.best_candidate = Some((score, label.into(), Arc::new(scene.clone())));
             true
         } else {
             false
@@ -339,7 +341,7 @@ impl SceneHistory {
             BleshyError::new(ErrorCode::NotFound, "no evaluated candidates recorded yet")
         })?;
         self.record_snapshot(format!("before best candidate '{label}'"), scene);
-        *scene = best;
+        *scene = (*best).clone();
         Ok((score, label))
     }
 
@@ -372,7 +374,7 @@ impl SceneHistory {
                 "branch name cannot be empty",
             ));
         }
-        self.branches.insert(name, scene.clone());
+        self.branches.insert(name, Arc::new(scene.clone()));
         Ok(())
     }
 
@@ -385,11 +387,11 @@ impl SceneHistory {
             .cloned()
             .ok_or_else(|| BleshyError::not_found("branch", name))?;
         let delta = SceneDelta::compute(scene, &target);
+        let prev = Arc::new(std::mem::replace(scene, (*target).clone()));
         self.branches
-            .insert(self.active_branch.clone(), scene.clone());
-        self.push_undo(format!("switch branch -> {name}"), scene.clone());
+            .insert(self.active_branch.clone(), Arc::clone(&prev));
+        self.push_undo(format!("switch branch -> {name}"), prev);
         self.redo_stack.clear();
-        *scene = target;
         self.active_branch = name.to_string();
         Ok(delta)
     }

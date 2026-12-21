@@ -96,3 +96,31 @@ fn procedural_textures_mipmaps_and_baking_pipeline() {
     let set = bake_material_maps(&low, &mat, &opts, &budgets, &cancel).unwrap();
     assert_eq!(set.base_color.width, 64);
 }
+
+#[test]
+#[ignore = "opt-in release benchmark for 4K procedural texture synthesis and mipmaps"]
+fn bench_procedural_texture_4k_and_mipmaps() {
+    let budgets = ResourceBudgets::default();
+    let spec = ProceduralTextureSpec {
+        name: "bench_4k".into(),
+        kind: ProceduralTextureKind::FractalNoise,
+        role: TextureRole::BaseColor,
+        width: 4096,
+        height: 4096,
+        seed: 42,
+        scale: 8.0,
+        octaves: 5,
+        domain_warp: 0.0,
+        ramp: None,
+    };
+    let t0 = std::time::Instant::now();
+    let mut tex = generate_procedural_texture(&spec, &budgets).unwrap();
+    let gen_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let t1 = std::time::Instant::now();
+    tex.generate_mipmaps();
+    let mip_ms = t1.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "TEX_4K: gen_ms={gen_ms:.2} mipmaps_ms={mip_ms:.2} levels={}",
+        tex.mipmaps.len()
+    );
+}

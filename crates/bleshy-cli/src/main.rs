@@ -48,8 +48,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum CliCmd {
-    /// Display engine version, GPU adapters, supported primitives, and material presets.
-    Info,
+    /// Display engine version, supported formats, and material presets (pass `--probe-gpu` for hardware adapters).
+    Info {
+        /// Probe hardware Vulkan/DX12/Metal adapters (skipped by default for fast CLI startup).
+        #[arg(long)]
+        probe_gpu: bool,
+    },
     /// Execute a single structured JSON command file (or inline JSON) and output CommandResponse JSON.
     Exec {
         /// Path to command JSON file or raw JSON string starting with '{'.
@@ -153,18 +157,23 @@ fn main() {
 fn run(cli: Cli) -> bleshy_core::BleshyResult<Value> {
     let budgets = ResourceBudgets::default();
     match cli.cmd {
-        CliCmd::Info => {
-            let adapters = GpuContext::probe_adapters();
+        CliCmd::Info { probe_gpu } => {
+            let adapters = if probe_gpu {
+                GpuContext::probe_adapters()
+            } else {
+                Vec::new()
+            };
             let presets: Vec<&str> = list_presets().into_iter().map(|p| p.slug).collect();
             Ok(json!({
                 "engine": "bleshy",
                 "version": env!("CARGO_PKG_VERSION"),
                 "milestone": "Milestone IV (Native Artistic Intelligence)",
                 "license": "Apache-2.0",
+                "gpu_probed": probe_gpu,
                 "gpu_adapters": adapters,
                 "material_preset_count": presets.len(),
                 "material_presets": presets,
-                "supported_formats": ["glb", "gltf", "obj", "stl", "bscene.json"],
+                "supported_formats": ["glb", "gltf", "obj", "stl", "bscene", "bscene.json"],
             }))
         }
         CliCmd::Exec { input } => {
