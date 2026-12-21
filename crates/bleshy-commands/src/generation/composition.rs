@@ -41,15 +41,15 @@ impl Builder<'_> {
             _ => Kind::Plastic,
         };
         let quality = self.plan.current;
-        let side =
-            quality
-                .limits()
-                .texture_side
-                .min(if self.plan.optimization == Optimization::Memory {
-                    64
-                } else {
-                    256
-                });
+        let mut side = quality.limits().texture_side;
+        if self.plan.optimization == Optimization::Memory {
+            side = side.min(64);
+        }
+        // Retain a smaller shared map if the requested level exceeds the
+        // caller's per-texture budget. The allocator still enforces all limits.
+        while side > 32 && self.b.check_texture_dimensions(side, side, 4).is_err() {
+            side /= 2;
+        }
         let key = format!("{kind:?}/{c}/{lit}/{side}");
         if let Some(&id) = self.mats.get(&key) {
             return Ok(id);

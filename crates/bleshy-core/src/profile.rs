@@ -43,7 +43,7 @@ impl GenerationProfile {
         ProfileLimits {
             triangles: [12000, 30000, 100000, 180000, 300000][i],
             parts: [320, 512, 768, 896, 1024][i],
-            texture_side: [0, 32, 64, 128, 256][i],
+            texture_side: [0, 32, 128, 256, 512][i],
             bevel_segments: [0, 1, 2, 3, 4][i],
             passes: [0, 0, 1, 2, 3][i],
             time_ms: [2000, 4000, 8000, 15000, 30000][i],

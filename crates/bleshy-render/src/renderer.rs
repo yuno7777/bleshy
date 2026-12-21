@@ -426,6 +426,8 @@ impl HeadlessRenderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            // Preserve the narrow axis of a texel footprint on oblique surfaces.
+            anisotropy_clamp: 4,
             ..Default::default()
         });
         let shadow_sampler = dev.create_sampler(&wgpu::SamplerDescriptor {
