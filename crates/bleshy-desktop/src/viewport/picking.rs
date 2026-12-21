@@ -1,8 +1,9 @@
 //! Exact 3D raycast picking and world-to-screen projection matching `bleshy_scene::Camera`.
 
 use bleshy_core::ObjectId;
-use bleshy_math::{Aabb, Mat4, Transform, Vec3};
+use bleshy_math::{Aabb, Mat4, Ray, Transform, Vec3};
 use bleshy_scene::Camera;
+use bleshy_spatial::MeshBvh;
 use eframe::egui::{self, Pos2, Rect, vec2};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -18,6 +19,8 @@ pub struct PickMesh {
     pub aabb: Aabb,
     pub center: Vec3,
     pub editable: bool,
+    pub(super) tri_to_face: Vec<usize>,
+    pub(super) bvh: Option<MeshBvh>,
 }
 
 impl PickMesh {
@@ -31,6 +34,39 @@ impl PickMesh {
             Vec3::ZERO
         } else {
             aabb.center()
+        };
+        self.rebuild_bvh();
+    }
+
+    /// Build a binned-SAH `MeshBvh` over triangulated face fans for O(log N) viewport picking.
+    pub fn rebuild_bvh(&mut self) {
+        let mut tri_indices: Vec<u32> = Vec::new();
+        let mut tri_to_face: Vec<usize> = Vec::new();
+        let n_pts = self.points.len();
+        for (face_idx, face) in self.faces.iter().enumerate() {
+            if face.len() < 3 {
+                continue;
+            }
+            let i0 = face[0];
+            if i0 as usize >= n_pts {
+                continue;
+            }
+            for k in 2..face.len() {
+                let i1 = face[k - 1];
+                let i2 = face[k];
+                if (i1 as usize) < n_pts && (i2 as usize) < n_pts {
+                    tri_indices.push(i0);
+                    tri_indices.push(i1);
+                    tri_indices.push(i2);
+                    tri_to_face.push(face_idx);
+                }
+            }
+        }
+        self.tri_to_face = tri_to_face;
+        self.bvh = if tri_indices.len() >= 3 {
+            Some(MeshBvh::build(&self.points, &tri_indices))
+        } else {
+            None
         };
     }
 }
@@ -154,12 +190,23 @@ pub fn pick_scene(
 
     let mut best_t = f32::INFINITY;
     let mut best_hit: Option<(usize, usize)> = None;
+    let ray = Ray::new(origin, dir);
 
     for (t_box, i) in candidates {
         if t_box > best_t {
             break;
         }
         let m = &meshes[i];
+        if let Some(ref bvh) = m.bvh {
+            if let Some(hit) = bvh.ray_intersect(&ray, 1e-5, best_t, false)
+                && hit.t < best_t
+                && let Some(&face_idx) = m.tri_to_face.get(hit.tri_index)
+            {
+                best_t = hit.t;
+                best_hit = Some((i, face_idx));
+            }
+            continue;
+        }
         for (face_idx, face) in m.faces.iter().enumerate() {
             if face.len() < 3 {
                 continue;
@@ -234,4 +281,104 @@ pub fn pick_component(
         }
     }
     picked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grid_pick_mesh(nx: u32, ny: u32, z: f32) -> PickMesh {
+        let mut points = Vec::with_capacity(((nx + 1) * (ny + 1)) as usize);
+        for y in 0..=ny {
+            for x in 0..=nx {
+                points.push(Vec3::new(
+                    (x as f32 / nx as f32) * 2.0 - 1.0,
+                    (y as f32 / ny as f32) * 2.0 - 1.0,
+                    z,
+                ));
+            }
+        }
+        let mut faces = Vec::with_capacity((nx * ny) as usize);
+        let stride = nx + 1;
+        for y in 0..ny {
+            for x in 0..nx {
+                let a = y * stride + x;
+                faces.push(vec![a, a + 1, a + stride + 1, a + stride]);
+            }
+        }
+        let mut m = PickMesh {
+            points,
+            faces,
+            editable: true,
+            ..Default::default()
+        };
+        m.recompute_bounds();
+        m
+    }
+
+    #[test]
+    fn bvh_picking_matches_linear_scan_exactly() {
+        let m_bvh = grid_pick_mesh(32, 32, 0.0);
+        let mut m_linear = PickMesh {
+            points: m_bvh.points.clone(),
+            faces: m_bvh.faces.clone(),
+            aabb: m_bvh.aabb,
+            center: m_bvh.center,
+            editable: true,
+            ..Default::default()
+        };
+        m_linear.bvh = None;
+
+        let hidden = HashSet::new();
+        for ix in -4..=4 {
+            for iy in -4..=4 {
+                let origin = Vec3::new(ix as f32 * 0.21, iy as f32 * 0.21, 3.0);
+                let dir = Vec3::NEG_Z;
+                let h1 = pick_scene(std::slice::from_ref(&m_bvh), &hidden, origin, dir);
+                let h2 = pick_scene(std::slice::from_ref(&m_linear), &hidden, origin, dir);
+                assert_eq!(h1.map(|x| (x.0, x.1)), h2.map(|x| (x.0, x.1)));
+                if let (Some((_, _, p1)), Some((_, _, p2))) = (h1, h2) {
+                    assert!((p1 - p2).length() < 1e-4);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "opt-in release benchmark for BVH vs linear picking"]
+    fn bench_bvh_vs_linear_picking_80k_tris() {
+        let m_bvh = grid_pick_mesh(200, 200, 0.0); // 40,000 quads = 80,000 triangles
+        let mut m_linear = PickMesh {
+            points: m_bvh.points.clone(),
+            faces: m_bvh.faces.clone(),
+            aabb: m_bvh.aabb,
+            center: m_bvh.center,
+            editable: true,
+            ..Default::default()
+        };
+        m_linear.bvh = None;
+        let hidden = HashSet::new();
+        let rays: Vec<Vec3> = (-10..=10)
+            .flat_map(|ix| {
+                (-10..=10).map(move |iy| Vec3::new(ix as f32 * 0.09, iy as f32 * 0.09, 3.0))
+            })
+            .collect();
+
+        let t_lin = std::time::Instant::now();
+        for &o in &rays {
+            assert!(pick_scene(std::slice::from_ref(&m_linear), &hidden, o, Vec3::NEG_Z).is_some());
+        }
+        let lin_us = t_lin.elapsed().as_secs_f64() * 1e6 / rays.len() as f64;
+
+        let t_bvh = std::time::Instant::now();
+        for &o in &rays {
+            assert!(pick_scene(std::slice::from_ref(&m_bvh), &hidden, o, Vec3::NEG_Z).is_some());
+        }
+        let bvh_us = t_bvh.elapsed().as_secs_f64() * 1e6 / rays.len() as f64;
+
+        println!(
+            "PICK_80K_TRIS: linear={lin_us:.2}us bvh={bvh_us:.2}us speedup={:.1}x",
+            lin_us / bvh_us.max(0.01)
+        );
+    }
 }

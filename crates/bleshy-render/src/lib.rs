@@ -84,6 +84,22 @@ impl UnifiedRenderer {
         }
     }
 
+    #[must_use]
+    pub fn shadow_cache_hits(&self) -> u64 {
+        match self {
+            Self::Gpu(r) => r.shadow_cache_hits(),
+            Self::Cpu(_) => 0,
+        }
+    }
+
+    #[must_use]
+    pub fn target_allocations(&self) -> u64 {
+        match self {
+            Self::Gpu(r) => r.target_allocations(),
+            Self::Cpu(_) => 0,
+        }
+    }
+
     pub fn render_scene_rgba(
         &mut self,
         scene: &mut bleshy_scene::Scene,
@@ -93,6 +109,26 @@ impl UnifiedRenderer {
         match self {
             Self::Gpu(r) => r.render_scene(scene, config, budgets),
             Self::Cpu(r) => r.render_scene_rgba(scene, config),
+        }
+    }
+
+    /// Render `scene` writing tight RGBA8 pixels directly into `out_pixels` (reusing its allocation).
+    pub fn render_scene_rgba_into(
+        &mut self,
+        scene: &mut bleshy_scene::Scene,
+        config: &RenderConfig,
+        budgets: &bleshy_core::ResourceBudgets,
+        out_pixels: &mut Vec<u8>,
+    ) -> bleshy_core::BleshyResult<RenderMetadata> {
+        match self {
+            Self::Gpu(r) => r.render_scene_rgba_into(scene, config, budgets, out_pixels),
+            Self::Cpu(r) => {
+                let (img, meta) = r.render_scene_rgba(scene, config)?;
+                let raw = img.into_raw();
+                out_pixels.clear();
+                out_pixels.extend_from_slice(&raw);
+                Ok(meta)
+            }
         }
     }
 

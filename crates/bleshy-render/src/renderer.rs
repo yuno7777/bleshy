@@ -148,13 +148,17 @@ struct TargetKey {
     width: u32,
     height: u32,
     msaa: u32,
-    shadow_res: u32,
+}
+
+struct CachedShadowMap {
+    resolution: u32,
+    _tex: wgpu::Texture,
+    view: wgpu::TextureView,
+    scene_hash: Option<u64>,
 }
 
 struct CachedTargets {
     key: TargetKey,
-    _shadow_tex: wgpu::Texture,
-    shadow_view: wgpu::TextureView,
     hdr_tex: wgpu::Texture,
     hdr_view: wgpu::TextureView,
     _msaa_tex: Option<wgpu::Texture>,
@@ -216,7 +220,10 @@ pub struct HeadlessRenderer {
     mesh_cache: HashMap<(MeshId, Option<ObjectId>), GpuMesh>,
     tex_cache: HashMap<TextureId, GpuTex>,
     frame_counter: u64,
-    cached_targets: Option<CachedTargets>,
+    cached_targets: Vec<CachedTargets>,
+    shadow_map: Option<CachedShadowMap>,
+    shadow_cache_hits: u64,
+    target_allocations: u64,
 }
 
 impl std::fmt::Debug for HeadlessRenderer {
@@ -503,16 +510,32 @@ impl HeadlessRenderer {
             mesh_cache: HashMap::new(),
             tex_cache: HashMap::new(),
             frame_counter: 0,
-            cached_targets: None,
+            cached_targets: Vec::with_capacity(2),
+            shadow_map: None,
+            shadow_cache_hits: 0,
+            target_allocations: 0,
         })
     }
 
-    /// Release all cached GPU meshes, textures, and offscreen targets to bound VRAM usage.
+    /// Release all cached GPU meshes, textures, shadow map, and offscreen targets to bound VRAM usage.
     pub fn clear_caches(&mut self) {
         self.mesh_cache.clear();
         self.tex_cache.clear();
         self.graph_pipelines.clear();
-        self.cached_targets = None;
+        self.cached_targets.clear();
+        self.shadow_map = None;
+    }
+
+    /// Number of frames where the directional shadow pass was skipped via dirty-keyed caching.
+    #[must_use]
+    pub fn shadow_cache_hits(&self) -> u64 {
+        self.shadow_cache_hits
+    }
+
+    /// Total number of offscreen render-target sets allocated over this renderer's lifetime.
+    #[must_use]
+    pub fn target_allocations(&self) -> u64 {
+        self.target_allocations
     }
 
     /// Number of runtime-compiled `MaterialGraph` GPU pipelines currently cached.
@@ -594,6 +617,26 @@ impl HeadlessRenderer {
         config: &RenderConfig,
         budgets: &ResourceBudgets,
     ) -> BleshyResult<(RgbaImage, RenderMetadata)> {
+        let mut pixels = Vec::with_capacity((config.width * config.height * 4) as usize);
+        let meta = self.render_scene_rgba_into(scene, config, budgets, &mut pixels)?;
+        let img = RgbaImage::from_raw(config.width, config.height, pixels).ok_or_else(|| {
+            BleshyError::new(
+                ErrorCode::InternalError,
+                "failed to construct RgbaImage from GPU buffer",
+            )
+        })?;
+        Ok((img, meta))
+    }
+
+    /// Render the active camera of `scene` offscreen and copy tight RGBA8 pixels directly into
+    /// `out_pixels` (reusing the caller's heap buffer across frames).
+    pub fn render_scene_rgba_into(
+        &mut self,
+        scene: &mut Scene,
+        config: &RenderConfig,
+        budgets: &ResourceBudgets,
+        out_pixels: &mut Vec<u8>,
+    ) -> BleshyResult<RenderMetadata> {
         let t0 = Instant::now();
         budgets.check_texture_dimensions(config.width, config.height, 8)?;
         scene.update_world_transforms();
@@ -685,7 +728,16 @@ impl HeadlessRenderer {
             is_transparent: bool,
         }
 
+        struct ShadowCasterItem {
+            mesh_key: (MeshId, Option<ObjectId>),
+            mesh_revision: RevisionId,
+            index_offset: u32,
+            index_count: u32,
+            instances: Vec<InstanceGpu>,
+        }
+
         let mut draws: Vec<DrawItem> = Vec::new();
+        let mut shadow_casters: Vec<ShadowCasterItem> = Vec::new();
         let mut total_tris = 0usize;
         let mut total_instances = 0usize;
         let need_wireframe = config.pass == RenderPassKind::Wireframe || config.wireframe_overlay;
@@ -705,35 +757,47 @@ impl HeadlessRenderer {
                 (mesh_id, Some(*oid))
             };
             self.ensure_gpu_mesh(mesh_key, &rm, need_wireframe);
+            let mesh_rev = rm.revision;
 
             let local_bb = rm.aabb();
             let mut inst_buf = Vec::new();
-            let push_inst = |m: Mat4, list: &mut Vec<InstanceGpu>| {
+            let mut shadow_inst_buf = Vec::new();
+            let make_inst = |m: Mat4| {
+                let m3 = Mat3::from_mat4(m);
+                let nm = if m3.determinant().abs() > 1e-10 {
+                    m3.inverse().transpose()
+                } else {
+                    Mat3::IDENTITY
+                };
+                InstanceGpu {
+                    model: m.to_cols_array_2d(),
+                    norm_0: nm.x_axis.to_array(),
+                    norm_1: nm.y_axis.to_array(),
+                    norm_2: nm.z_axis.to_array(),
+                }
+            };
+            let mut push_inst = |m: Mat4| {
                 let wb = local_bb.transformed(m);
-                if frustum.intersects_aabb(&wb) {
-                    let m3 = Mat3::from_mat4(m);
-                    let nm = if m3.determinant().abs() > 1e-10 {
-                        m3.inverse().transpose()
-                    } else {
-                        Mat3::IDENTITY
-                    };
-                    list.push(InstanceGpu {
-                        model: m.to_cols_array_2d(),
-                        norm_0: nm.x_axis.to_array(),
-                        norm_1: nm.y_axis.to_array(),
-                        norm_2: nm.z_axis.to_array(),
-                    });
+                let in_frustum = frustum.intersects_aabb(&wb);
+                if in_frustum || shadows_active {
+                    let ig = make_inst(m);
+                    if in_frustum {
+                        inst_buf.push(ig);
+                    }
+                    if shadows_active {
+                        shadow_inst_buf.push(ig);
+                    }
                 }
             };
 
             if obj.instances.is_empty() {
-                push_inst(obj.world_matrix, &mut inst_buf);
+                push_inst(obj.world_matrix);
             } else {
                 for inst_tf in &obj.instances {
-                    push_inst(obj.world_matrix * inst_tf.to_matrix(), &mut inst_buf);
+                    push_inst(obj.world_matrix * inst_tf.to_matrix());
                 }
             }
-            if inst_buf.is_empty() {
+            if inst_buf.is_empty() && shadow_inst_buf.is_empty() {
                 continue;
             }
 
@@ -764,6 +828,21 @@ impl HeadlessRenderer {
                         .and_then(|mid| scene.materials.resolve(mid).ok())
                         .unwrap_or_else(|| MaterialDefinition::new("default"))
                 };
+                let is_transparent = mat.alpha_mode == AlphaMode::Blend || mat.opacity < 0.99;
+
+                if shadows_active && !is_transparent && !shadow_inst_buf.is_empty() {
+                    shadow_casters.push(ShadowCasterItem {
+                        mesh_key,
+                        mesh_revision: mesh_rev,
+                        index_offset: sub.index_offset,
+                        index_count: sub.index_count,
+                        instances: shadow_inst_buf.clone(),
+                    });
+                }
+
+                if inst_buf.is_empty() {
+                    continue;
+                }
 
                 // Upload referenced textures if present in scene (including emissive maps + full mipmaps).
                 for tid in [
@@ -795,7 +874,7 @@ impl HeadlessRenderer {
                     mesh_key,
                     index_offset: sub.index_offset,
                     index_count: sub.index_count,
-                    is_transparent: mat.alpha_mode == AlphaMode::Blend || mat.opacity < 0.99,
+                    is_transparent,
                     mat,
                     object_slot: obj_idx as u32 + 1,
                     mat_slot_id,
@@ -805,17 +884,46 @@ impl HeadlessRenderer {
             }
         }
 
+        // Compute deterministic shadow-scene hash independent of camera frustum/MSAA/exposure.
+        let shadow_hash = if shadows_active {
+            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+            let mix = |h: &mut u64, bytes: &[u8]| {
+                for &b in bytes {
+                    *h ^= u64::from(b);
+                    *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            };
+            mix(&mut h, &shadow_res.to_le_bytes());
+            for f in light_vp.to_cols_array() {
+                mix(&mut h, &f.to_bits().to_le_bytes());
+            }
+            mix(&mut h, &(shadow_casters.len() as u64).to_le_bytes());
+            for sc in &shadow_casters {
+                mix(&mut h, sc.mesh_key.0.as_uuid().as_bytes());
+                if let Some(oid) = sc.mesh_key.1 {
+                    mix(&mut h, oid.as_uuid().as_bytes());
+                }
+                mix(&mut h, &sc.mesh_revision.0.to_le_bytes());
+                mix(&mut h, &sc.index_offset.to_le_bytes());
+                mix(&mut h, &sc.index_count.to_le_bytes());
+                mix(&mut h, bytemuck::cast_slice(&sc.instances));
+            }
+            Some(h)
+        } else {
+            None
+        };
+
         // Partition opaque vs transparent (sorted back-to-front per Section 35).
         let (mut transparent_draws, opaque_draws): (Vec<_>, Vec<_>) =
             draws.into_iter().partition(|d| d.is_transparent);
         transparent_draws.sort_by(|a, b| b.distance_sq.total_cmp(&a.distance_sq));
 
-        // Reuse cached offscreen shadow, HDR, depth, output, and staging resources across frames.
+        // Reuse cached offscreen HDR, depth, output, and staging resources across 2-slot LRU targets
+        // (holds interactive + settled targets simultaneously) and a decoupled dirty-keyed shadow map.
         let target_key = TargetKey {
             width: config.width,
             height: config.height,
             msaa,
-            shadow_res,
         };
         // Upload optional equirectangular HDRI environment texture and pre-compile any MaterialGraph GPU pipelines.
         let mut has_hdri = false;
@@ -846,7 +954,14 @@ impl HeadlessRenderer {
         let mut gkey_iter = draw_graph_keys.into_iter();
 
         self.ensure_targets(target_key);
-        let targets = self.cached_targets.as_ref().unwrap();
+        self.ensure_shadow_map(shadow_res);
+        let shadow_needs_render =
+            shadows_active && self.shadow_map.as_ref().and_then(|s| s.scene_hash) != shadow_hash;
+        if shadows_active && !shadow_needs_render {
+            self.shadow_cache_hits += 1;
+        }
+        let targets = self.cached_targets.last().unwrap();
+        let shadow_view_ref = &self.shadow_map.as_ref().unwrap().view;
         let dev = &self.ctx.device;
         let queue = &self.ctx.queue;
         let env_hdri_view = scene
@@ -956,7 +1071,7 @@ impl HeadlessRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&targets.shadow_view),
+                    resource: wgpu::BindingResource::TextureView(shadow_view_ref),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -1199,8 +1314,8 @@ impl HeadlessRenderer {
         });
         let mut draw_calls = 0usize;
 
-        // Pass 1: Directional Shadow Map
-        if shadows_active {
+        // Pass 1: Directional Shadow Map (skipped automatically when shadow_hash matches cached map)
+        if shadow_needs_render {
             let su = ShadowUniformGpu {
                 light_view_proj: light_vp.to_cols_array_2d(),
             };
@@ -1217,11 +1332,28 @@ impl HeadlessRenderer {
                     resource: sbuf.as_entire_binding(),
                 }],
             });
+            let prepared_shadow: Vec<_> = shadow_casters
+                .iter()
+                .map(|sc| {
+                    let ib = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("shadow_inst_buf"),
+                        contents: bytemuck::cast_slice(&sc.instances),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
+                    (
+                        sc.mesh_key,
+                        sc.index_offset,
+                        sc.index_count,
+                        sc.instances.len() as u32,
+                        ib,
+                    )
+                })
+                .collect();
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow_pass"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &targets.shadow_view,
+                    view: shadow_view_ref,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -1232,7 +1364,7 @@ impl HeadlessRenderer {
             });
             rpass.set_pipeline(&self.shadow_pipeline);
             rpass.set_bind_group(0, &sbg, &[]);
-            for (_, mkey, ioff, icnt, inst_cnt, _, ibuf, _, _, _) in &prepared_opaque {
+            for (mkey, ioff, icnt, inst_cnt, ibuf) in &prepared_shadow {
                 let gm = &self.mesh_cache[mkey];
                 rpass.set_vertex_buffer(0, gm.vbuf.slice(..));
                 rpass.set_vertex_buffer(1, ibuf.slice(..));
@@ -1873,21 +2005,26 @@ impl HeadlessRenderer {
                 format!("get_mapped_range failed: {e}"),
             )
         })?;
-        let mut pixels = Vec::with_capacity((unpadded_bpr * config.height) as usize);
-        for row in 0..config.height as usize {
-            let start = row * padded_bpr as usize;
-            pixels.extend_from_slice(&mapped[start..start + unpadded_bpr as usize]);
+        let total_bytes = (unpadded_bpr * config.height) as usize;
+        out_pixels.clear();
+        if out_pixels.capacity() < total_bytes {
+            out_pixels.reserve(total_bytes - out_pixels.capacity());
+        }
+        if padded_bpr == unpadded_bpr {
+            out_pixels.extend_from_slice(&mapped[..total_bytes]);
+        } else {
+            for row in 0..config.height as usize {
+                let start = row * padded_bpr as usize;
+                out_pixels.extend_from_slice(&mapped[start..start + unpadded_bpr as usize]);
+            }
         }
         drop(mapped);
         targets.staging.unmap();
         let readback_copy_ms = t_copy.elapsed().as_secs_f64() * 1000.0;
 
-        let img = RgbaImage::from_raw(config.width, config.height, pixels).ok_or_else(|| {
-            BleshyError::new(
-                ErrorCode::InternalError,
-                "failed to construct RgbaImage from GPU buffer",
-            )
-        })?;
+        if shadow_needs_render && let Some(ref mut sm) = self.shadow_map {
+            sm.scene_hash = shadow_hash;
+        }
 
         let tex_bytes: usize = self.tex_cache.values().map(|t| t.bytes).sum();
         let meta = RenderMetadata {
@@ -1911,7 +2048,7 @@ impl HeadlessRenderer {
             output_path: None,
             warnings: Vec::new(),
         };
-        Ok((img, meta))
+        Ok(meta)
     }
 
     /// Render directly to a PNG file on disk and populate `metadata.output_path` and `png_encode_ms`.
@@ -1945,7 +2082,7 @@ impl HeadlessRenderer {
         path: &Path,
     ) -> BleshyResult<RenderMetadata> {
         let (_, mut meta) = self.render_scene(scene, config, budgets)?;
-        let targets = self.cached_targets.as_ref().unwrap();
+        let targets = self.cached_targets.last().unwrap();
         let dev = &self.ctx.device;
         let unpadded = config.width * 8; // Rgba16Float = 8 bytes/pixel
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -2076,16 +2213,20 @@ impl HeadlessRenderer {
         })
     }
 
-    fn ensure_targets(&mut self, key: TargetKey) {
-        if self.cached_targets.as_ref().is_some_and(|t| t.key == key) {
+    fn ensure_shadow_map(&mut self, resolution: u32) {
+        if self
+            .shadow_map
+            .as_ref()
+            .is_some_and(|s| s.resolution == resolution)
+        {
             return;
         }
         let dev = &self.ctx.device;
         let shadow_tex = dev.create_texture(&wgpu::TextureDescriptor {
             label: Some("shadow_map"),
             size: wgpu::Extent3d {
-                width: key.shadow_res,
-                height: key.shadow_res,
+                width: resolution,
+                height: resolution,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -2096,7 +2237,28 @@ impl HeadlessRenderer {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let shadow_view = shadow_tex.create_view(&Default::default());
+        let view = shadow_tex.create_view(&Default::default());
+        self.shadow_map = Some(CachedShadowMap {
+            resolution,
+            _tex: shadow_tex,
+            view,
+            scene_hash: None,
+        });
+    }
+
+    fn ensure_targets(&mut self, key: TargetKey) {
+        if let Some(pos) = self.cached_targets.iter().position(|t| t.key == key) {
+            let last = self.cached_targets.len() - 1;
+            if pos != last {
+                let item = self.cached_targets.remove(pos);
+                self.cached_targets.push(item);
+            }
+            return;
+        }
+        if self.cached_targets.len() >= 2 {
+            self.cached_targets.remove(0);
+        }
+        let dev = &self.ctx.device;
 
         let hdr_tex = dev.create_texture(&wgpu::TextureDescriptor {
             label: Some("hdr_color"),
@@ -2221,10 +2383,9 @@ impl HeadlessRenderer {
             mapped_at_creation: false,
         });
 
-        self.cached_targets = Some(CachedTargets {
+        self.target_allocations += 1;
+        self.cached_targets.push(CachedTargets {
             key,
-            _shadow_tex: shadow_tex,
-            shadow_view,
             hdr_tex,
             hdr_view,
             _msaa_tex: msaa_tex,

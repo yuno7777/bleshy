@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Improve Studio responsiveness and viewport smoothness: persistent resident worker daemon (`--worker-daemon`) with warm in-memory scene reuse and rollback-on-error, dirty-keyed GPU shadow-map caching, 2-slot interactive/settled render target pooling with reusable RGBA readback buffers, and BVH-accelerated sub-pixel viewport picking.
+
 - Export a 360° PNG turntable from Studio's Cinema workspace or `render_turntable` in CLI batches and MCP. The camera circles the visible asset without changing your saved scene.
 
 - Add standardized multi-view generation validation (`validate_multi_view`, `bleshy validate --multiview`, `bleshy_inspect` `mode: "multiview"`, and DSL `validate_multiview`) combining 6-view visual metrics (front, rear, left/right side, three-quarter and underside) with 3D detached-component, BVH mesh-intersection, boundary-hole, surface-contact, and primary-camera hidden-defect detection, aggregate score breakdowns, optional contact sheets, and CPU-first execution with optional GPU acceleration.
