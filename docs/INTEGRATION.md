@@ -107,6 +107,22 @@ For a stylized outdoor scene with a repeatable layout, try this command.
 
 Explicit fields override the preset. Quality inheritance, generation route and resource ceilings stay independent. The result reports the resolved style, purpose and optimization. A version 1 `generate_variants` request accepts the same fields inside `request`. Presets affect native construction. They do not change a headless client's UI or set its output dimensions. For a wide still, set `width` and `height` on `render_view`.
 
+## PNG turntables
+
+Generate or load an asset, then pass this command to `bleshy_exec` as `command`. For a full CLI batch, run `bleshy batch examples/turntable.json` from the checkout. The [radio example](../examples/turntable.json) uses the CPU.
+
+```json
+{"op":"render_turntable","output_dir":"camera-loop","frames":48,"width":768,"height":432,"view":"three_quarter","backend":"auto","transparent_bg":true}
+```
+
+Choose a **new folder** inside an existing directory. The camera orbits the visible geometry around the vertical axis at a fixed distance. The first and last frames are one step apart across the loop. Scene lights, the active camera and undo history remain unchanged.
+
+- Set `frames` to 4–120. Width defaults to 768 and height defaults to width. Each side supports 64–2048 pixels, with at most 180 million pixels across the sequence. Scene texture limits, per-frame geometry limits including instances, and render texture limits also apply.
+- Choose `three_quarter` (default), `front`, `back`, `left` or `right` as the starting view. The default pass is `final_color`. Transparent backgrounds are optional and off by default in headless requests.
+- Choose `auto`, `gpu` or `cpu_only`. Auto chooses one backend for the entire sequence. Each frame is encoded before the next one starts.
+
+Read `sequence.json` after success for the frame count, angular step, resolution, starting pose and actual backend. Import `frame_0001.png` onward as an image sequence in a video editor. At 24 fps the example lasts two seconds. An interrupted export may leave partial files. Treat a missing or invalid manifest as incomplete and retry in a new folder.
+
 ## Static props for Godot
 
 Use `bleshy_export` with a GLB destination and `godot_collision`. For a single group, pass the `root_id` returned by generation as `object_id`. An individual mesh ID works too. Omitting the ID exports the visible scene.

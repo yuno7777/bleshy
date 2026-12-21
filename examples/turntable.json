@@ -1,0 +1,4 @@
+[
+  {"op":"generate","intent":"Teal tabletop radio with brass trim","preset":"cinematic","quality":"high","seed":42},
+  {"op":"render_turntable","output_dir":"radio-turntable","frames":48,"width":768,"height":432,"backend":"cpu_only","transparent_bg":true}
+]

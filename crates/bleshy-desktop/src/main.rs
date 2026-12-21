@@ -172,6 +172,7 @@ struct Studio {
     pass: String,
     cpu: bool,
     size: u32,
+    turntable_frames: u32,
     selected: usize,
     shift: [f32; 3],
     scale: f32,
@@ -233,6 +234,7 @@ impl Studio {
             pass: "final_color".into(),
             cpu: false,
             size: 768,
+            turntable_frames: 48,
             selected: 0,
             shift: [0.; 3],
             scale: 1.,
@@ -381,7 +383,10 @@ impl Studio {
         self.review = matches!(&action,Action::Command(v) if (v["op"]=="generate_asset" && self.concept)||self.pending.as_ref()==Some(v));
         let source = if matches!(
             action,
-            Action::View | Action::Edit { .. } | Action::ExportGodot { .. }
+            Action::View
+                | Action::Edit { .. }
+                | Action::ExportGodot { .. }
+                | Action::Turntable { .. }
         ) || matches!(&action,Action::Command(v) if v["op"]!="generate_asset" && v["op"]!="import_neural_draft")
         {
             self.dir.clone()
@@ -398,7 +403,12 @@ impl Studio {
             widescreen: self.prefs.widescreen,
         };
         match Task::start(&self.root, &req) {
-            Ok(task) => self.task = Some(task),
+            Ok(task) => {
+                if let Action::Turntable { frames, .. } = req.action {
+                    self.status = format!("Rendering {frames} turntable frames…");
+                }
+                self.task = Some(task);
+            }
             Err(e) => self.status = e.to_string(),
         }
     }
@@ -457,6 +467,10 @@ impl Studio {
         self.task = None;
         self.chat.sending = false;
         match reply {
+            Reply::Turntable { output_dir, frames } => {
+                self.status = format!("Saved {frames} PNGs in {}", output_dir.display());
+                let _ = fs::remove_dir(dir);
+            }
             Reply::Exported => {
                 self.status = "Saved Godot prop with static collision".into();
                 let _ = fs::remove_dir(dir);

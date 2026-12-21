@@ -8,6 +8,111 @@ fn call(e: &mut CommandEngine, v: Value) -> Value {
 }
 
 #[test]
+fn turntable_renders_distinct_quarter_views_without_changing_the_scene() {
+    let mut e = CommandEngine::new("cinema", Default::default());
+    call(
+        &mut e,
+        json!({"op":"generate","intent":"mint camera","preset":"cinematic"}),
+    );
+    let before = serde_json::to_vec(&e.scene).unwrap();
+    let dir = std::env::temp_dir().join(format!("orbit-{}", e.scene.id));
+    let cmd = json!({"op":"render_turntable","output_dir":dir,"frames":4,"width":192,
+        "height":108,"view":"front","backend":"cpu_only","transparent_bg":true});
+    let report = call(&mut e, cmd.clone());
+    assert_eq!(report["frames"], 4);
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("sequence.json")).unwrap()).unwrap();
+    assert_eq!(manifest["step_degrees"], 90.);
+    let mut images = Vec::new();
+    for n in 1..=4 {
+        let img = image::open(dir.join(format!("frame_{n:04}.png")))
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(img.dimensions(), (192, 108));
+        assert!(img.pixels().any(|p| p[3] > 0));
+        assert!(
+            img.enumerate_pixels()
+                .all(|(x, y, p)| (x > 0 && y > 0 && x < 191 && y < 107) || p[3] == 0)
+        );
+        assert!(!images.contains(&img), "duplicate view at frame {n}");
+        images.push(img);
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 5);
+    std::fs::write(dir.join("frame_0001.png"), "keep").unwrap();
+    assert!(!e.execute(serde_json::from_value(cmd).unwrap()).ok);
+    assert_eq!(std::fs::read(dir.join("frame_0001.png")).unwrap(), b"keep");
+    assert_eq!(serde_json::to_vec(&e.scene).unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn turntable_honors_hidden_groups_and_charges_instances_against_the_frame_budget() {
+    let mut e = CommandEngine::new("visibility", Default::default());
+    let root = call(&mut e, json!({"op":"generate","intent":"teal radio"}))["root_id"].clone();
+    let id = serde_json::from_value(root).unwrap();
+    let dir = std::env::temp_dir().join(format!("orbit-{}", e.scene.id));
+    let cmd: bleshy_commands::Command = serde_json::from_value(
+        json!({"op":"render_turntable","output_dir":dir,"frames":4,"width":96,"backend":"cpu_only"})
+    ).unwrap();
+    e.scene.objects.get_mut(&id).unwrap().visible = false;
+    assert!(
+        !e.execute(cmd.clone()).ok,
+        "hidden descendants must not appear"
+    );
+    assert!(!dir.exists());
+    e.scene.objects.get_mut(&id).unwrap().visible = true;
+    let mut total = 0;
+    for obj in e.scene.objects.values_mut() {
+        if let Some(mid) = obj.mesh {
+            total += e.scene.meshes[&mid].render.triangle_count();
+            obj.instances = vec![bleshy_math::Transform::IDENTITY; 2];
+        }
+    }
+    // The CPU renderer draws the base mesh in addition to both instances.
+    e.budgets.max_triangles = 2 * total;
+    let response = e.execute(cmd);
+    if response.ok {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    assert_eq!(
+        response.error.unwrap().code,
+        bleshy_core::ErrorCode::BudgetExceeded
+    );
+    assert!(!dir.exists());
+}
+
+#[test]
+fn turntable_refuses_empty_scenes_bad_orbits_and_excessive_work_before_writing() {
+    let mut e = CommandEngine::new("cinema", Default::default());
+    let dir = std::env::temp_dir().join(format!("orbit-{}", e.scene.id));
+    let cmd = json!({"op":"render_turntable","output_dir":dir,"frames":4,"width":96,"backend":"cpu_only"});
+    assert!(!e.execute(serde_json::from_value(cmd.clone()).unwrap()).ok);
+    call(&mut e, json!({"op":"generate","intent":"radio"}));
+    for edits in [
+        json!({"frames":0}),
+        json!({"frames":121}),
+        json!({"view":"top"}),
+        json!({"width":0}),
+        json!({"width":4096}),
+        json!({"height":0}),
+        json!({"frames":120,"width":2048,"height":2048}),
+    ] {
+        let mut bad = cmd.clone();
+        bad.as_object_mut()
+            .unwrap()
+            .extend(edits.as_object().unwrap().clone());
+        assert!(
+            !e.execute(serde_json::from_value(bad).unwrap()).ok,
+            "{edits}"
+        );
+        assert!(!dir.exists());
+    }
+    e.budgets.max_texture_dimension = 64;
+    assert!(!e.execute(serde_json::from_value(cmd).unwrap()).ok);
+    assert!(!dir.exists());
+}
+
+#[test]
 fn godot_prop_export_is_scoped_and_preserves_the_source_and_destination_on_error() {
     let mut e = CommandEngine::new("props", Default::default());
     let root = call(

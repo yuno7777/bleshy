@@ -70,6 +70,48 @@ fn godot_export_reads_a_revision_without_publishing_an_edit() {
 }
 
 #[test]
+fn cinema_turntable_is_a_wide_export_not_a_new_revision() {
+    let src = tempfile::tempdir().unwrap();
+    let revision = worker(src.path(), json!({"Generate":"teal radio"}), None);
+    let original = fs::read(src.path().join("scene.bscene.json")).unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let dir = dst.path().join("Turntable");
+    let hidden = &revision["Scene"]["parts"][0]["id"];
+    child(
+        &["--worker", dst.path().to_str().unwrap()],
+        json!({"action":{"Turntable":{"output_dir":dir,"frames":4,"hidden":[hidden]}},
+            "source":src.path(),"cpu":true,"view":"three_quarter","size":384,
+            "pass":"final_color","widescreen":true}),
+    );
+    let reply: Value =
+        serde_json::from_slice(&fs::read(dst.path().join("reply.json")).unwrap()).unwrap();
+    assert!(reply.get("Turntable").is_some(), "{reply}");
+    assert_eq!(
+        image::image_dimensions(dir.join("frame_0004.png")).unwrap(),
+        (384, 216)
+    );
+    assert!(!dst.path().join("scene.bscene.json").exists());
+    assert_eq!(
+        fs::read(src.path().join("scene.bscene.json")).unwrap(),
+        original
+    );
+    let all = revision["Scene"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["id"])
+        .collect::<Vec<_>>();
+    let empty = dst.path().join("all-hidden");
+    let result = worker(
+        dst.path(),
+        json!({"Turntable":{"output_dir":empty,"frames":4,"hidden":all}}),
+        Some(src.path()),
+    );
+    assert!(result.get("Failed").is_some());
+    assert!(!empty.exists());
+}
+
+#[test]
 fn cinematic_workflow_preserves_lighting_and_frames_wide_stills() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
