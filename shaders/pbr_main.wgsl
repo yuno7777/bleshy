@@ -246,6 +246,13 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
     var albedo_rgba = mat.base_color * tex_albedo * in.color;
     var alpha = albedo_rgba.a * mat.emissive_opacity.w;
 
+    // Screen-space geometric normal variance computed in uniform control flow
+    // (Tokuyoshi & Kaplanyan specular antialiasing for curved bevels and rims).
+    let n_unit = normalize(in.world_normal);
+    let dndx = dpdx(n_unit);
+    let dndy = dpdy(n_unit);
+    let geom_n_var = min(0.5 * (dot(dndx, dndx) + dot(dndy, dndy)), 0.16);
+
     // Alpha mask cutout
     let alpha_mode = i32(round(mat.mode_clearcoat.y));
     if (alpha_mode == 1 && alpha < mat.mode_clearcoat.z) {
@@ -253,7 +260,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
     }
 
     // Normal mapping with double-sided flip
-    var n_geom = normalize(in.world_normal);
+    var n_geom = n_unit;
     if (!is_front) {
         n_geom = -n_geom;
     }
@@ -397,12 +404,14 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
 
     // Physically Based Metallic-Roughness BRDF + Clearcoat + Anisotropy + Sheen + SSS
     let f0 = mix(vec3<f32>(0.04), albedo_rgba.rgb, metallic);
-    let alpha_r = max(roughness * roughness, 0.002);
+    let spec_roughness = sqrt(clamp(roughness * roughness + geom_n_var, 0.0016, 1.0));
+    let alpha_r = max(spec_roughness * spec_roughness, 0.002);
     let aniso = clamp(mat.ext_params.y, -0.95, 0.95);
     let ax = max(alpha_r * (1.0 + aniso), 0.002);
     let ay = max(alpha_r * (1.0 - aniso), 0.002);
     let clearcoat = clamp(mat.mode_clearcoat.w, 0.0, 1.0);
-    let cc_alpha = max(mat.ext_params.x * mat.ext_params.x, 0.004);
+    let cc_roughness = sqrt(clamp(mat.ext_params.x * mat.ext_params.x + geom_n_var, 0.0016, 1.0));
+    let cc_alpha = max(cc_roughness * cc_roughness, 0.004);
 
     var lo = vec3<f32>(0.0);
     for (var i: i32 = 0; i < light_count; i = i + 1) {
@@ -476,17 +485,17 @@ fn fs_main(in: VertexOut, @builtin(front_facing) is_front: bool) -> @location(0)
 
     // Image-Based Lighting (diffuse irradiance + roughness-modulated specular reflection)
     let r_dir = reflect(-v, n);
-    let f_ibl = f_schlick_roughness(n_dot_v, f0, roughness);
+    let f_ibl = f_schlick_roughness(n_dot_v, f0, spec_roughness);
     let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
     let irr = sample_environment_ibl(n, 0.92);
-    let prefiltered = sample_environment_ibl(r_dir, roughness);
+    let prefiltered = sample_environment_ibl(r_dir, spec_roughness);
     let env_diffuse = kd_ibl * albedo_rgba.rgb * irr * 0.65;
-    let env_spec = prefiltered * (f_ibl * (1.0 - roughness * 0.45));
+    let env_spec = prefiltered * (f_ibl * (1.0 - spec_roughness * 0.45));
     var ambient = (env_diffuse + env_spec + albedo_rgba.rgb * scene.sky_horizon.w * (1.0 - metallic)) * ao;
 
     if (clearcoat > 0.01) {
-        let cc_refl = sample_environment_ibl(r_dir, mat.ext_params.x);
-        let f_cc_ibl = f_schlick_roughness(n_dot_v, vec3<f32>(0.04), mat.ext_params.x) * clearcoat;
+        let cc_refl = sample_environment_ibl(r_dir, cc_roughness);
+        let f_cc_ibl = f_schlick_roughness(n_dot_v, vec3<f32>(0.04), cc_roughness) * clearcoat;
         ambient += cc_refl * f_cc_ibl * ao;
     }
 

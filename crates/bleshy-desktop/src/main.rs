@@ -110,11 +110,18 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     } else {
         [1220., 800.]
     };
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_icon(composer::mark())
+        .with_inner_size(size)
+        .with_min_inner_size([760., 540.]);
+    if std::env::var_os("BLESHY_STUDIO_SCREENSHOT").is_some() {
+        viewport = viewport
+            .with_position([-32000.0, -32000.0])
+            .with_active(false)
+            .with_taskbar(false);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_icon(composer::mark())
-            .with_inner_size(size)
-            .with_min_inner_size([760., 540.]),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

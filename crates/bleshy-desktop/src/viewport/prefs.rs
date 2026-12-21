@@ -229,7 +229,7 @@ impl ViewportPrefs {
         }
     }
 
-    /// Resolution scale factor applied while orbiting/panning/zooming when adaptive resolution is active.
+    /// Reduced resolution scale for interactive frames under load.
     #[must_use]
     pub const fn interactive_scale(&self, is_cpu: bool) -> f32 {
         if !self.adaptive_resolution {

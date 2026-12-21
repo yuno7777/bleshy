@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Eliminate viewport edge stair-stepping ("zig-zags") and motion softness across light and dark themes: resolve 4x MSAA per-sample after tone-mapping and sRGB encoding, add a post-tonemap display-sRGB FXAA 3.11 edge-span pass (zero-blur on 4x MSAA, crisp fallback on 1x), add geometric specular antialiasing and 16x anisotropic filtering, mask bloom and SSAO cleanly away from silhouettes and bright backdrops, keep 4x MSAA and native resolution active during Balanced GPU camera movement until rendering falls behind, present 1:1 physical-pixel frames without bilinear softening, and run automated screenshot captures off-screen without stealing focus.
+
 - Improve generated surface detail in Standard, High and Studio. New material textures retain finer grain in exported assets. Studio aligns the viewport to physical pixels and the GPU filters textures along oblique surfaces.
 
 - Export static Godot props with up to three distance-based detail levels from Studio, Rust, CLI batches and MCP. One collision body stays active across all levels. The existing single-GLB export remains the default.

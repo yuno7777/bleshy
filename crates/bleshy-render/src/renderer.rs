@@ -7,8 +7,8 @@ use crate::config::{
 };
 use crate::context::GpuContext;
 use crate::{
-    SHADER_GROUND, SHADER_MASK, SHADER_OUTLINE, SHADER_PBR_MAIN, SHADER_POSTPROCESS, SHADER_SHADOW,
-    SHADER_SKY,
+    SHADER_FXAA, SHADER_GROUND, SHADER_MASK, SHADER_OUTLINE, SHADER_PBR_MAIN, SHADER_POSTPROCESS,
+    SHADER_POSTPROCESS_MSAA, SHADER_SHADOW, SHADER_SKY,
 };
 use bleshy_core::{
     BleshyError, BleshyResult, ErrorCode, MeshId, ObjectId, ResourceBudgets, RevisionId, TextureId,
@@ -125,6 +125,15 @@ struct PostUniformGpu {
     hov_color: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct FxaaUniformGpu {
+    params: [f32; 4],
+    flags: [f32; 4],
+    sel_color: [f32; 4],
+    hov_color: [f32; 4],
+}
+
 struct GpuMesh {
     revision: RevisionId,
     vbuf: wgpu::Buffer,
@@ -170,6 +179,8 @@ struct CachedTargets {
     depth_1x_view: Option<wgpu::TextureView>,
     _sel_mask_tex: wgpu::Texture,
     sel_mask_view: wgpu::TextureView,
+    _aa_tex: wgpu::Texture,
+    aa_view: wgpu::TextureView,
     out_tex: wgpu::Texture,
     out_view: wgpu::TextureView,
     staging: wgpu::Buffer,
@@ -187,6 +198,8 @@ pub struct HeadlessRenderer {
     ground_bgl: wgpu::BindGroupLayout,
     sky_bgl: wgpu::BindGroupLayout,
     post_bgl: wgpu::BindGroupLayout,
+    post_msaa_bgl: wgpu::BindGroupLayout,
+    fxaa_bgl: wgpu::BindGroupLayout,
 
     pbr_layout: wgpu::PipelineLayout,
     pbr_opaque_1x: wgpu::RenderPipeline,
@@ -209,6 +222,8 @@ pub struct HeadlessRenderer {
     sky_1x: wgpu::RenderPipeline,
     sky_4x: wgpu::RenderPipeline,
     post_pipeline: wgpu::RenderPipeline,
+    post_pipeline_4x: wgpu::RenderPipeline,
+    fxaa_pipeline: wgpu::RenderPipeline,
 
     mat_sampler: wgpu::Sampler,
     shadow_sampler: wgpu::Sampler,
@@ -264,6 +279,14 @@ impl HeadlessRenderer {
         let post_sm = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("postprocess"),
             source: wgpu::ShaderSource::Wgsl(SHADER_POSTPROCESS.into()),
+        });
+        let post_msaa_sm = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("postprocess_msaa"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_POSTPROCESS_MSAA.into()),
+        });
+        let fxaa_sm = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("fxaa"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_FXAA.into()),
         });
         let ground_sm = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ground"),
@@ -366,6 +389,54 @@ impl HeadlessRenderer {
                 bgl_tex_2d(4),
             ],
         });
+        let post_msaa_bgl = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("post_msaa_bgl"),
+            entries: &[
+                bgl_uniform(0, wgpu::ShaderStages::FRAGMENT),
+                bgl_tex_2d(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                bgl_tex_2d(4),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: true,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let fxaa_bgl = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fxaa_bgl"),
+            entries: &[
+                bgl_uniform(0, wgpu::ShaderStages::FRAGMENT),
+                bgl_tex_2d(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                bgl_tex_2d(3),
+            ],
+        });
 
         let pbr_layout = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("pbr_layout"),
@@ -397,6 +468,16 @@ impl HeadlessRenderer {
             bind_group_layouts: &[Some(&post_bgl)],
             immediate_size: 0,
         });
+        let post_msaa_layout = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("post_msaa_layout"),
+            bind_group_layouts: &[Some(&post_msaa_bgl)],
+            immediate_size: 0,
+        });
+        let fxaa_layout = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("fxaa_layout"),
+            bind_group_layouts: &[Some(&fxaa_bgl)],
+            immediate_size: 0,
+        });
 
         let pbr_opaque_1x =
             create_pbr_pipeline(dev, &pbr_layout, &pbr_sm, 1, Some(wgpu::Face::Back), false);
@@ -417,7 +498,15 @@ impl HeadlessRenderer {
         let mask_pipeline = create_mask_pipeline(dev, &outline_layout, &mask_sm);
         let sky_1x = create_sky_pipeline(dev, &sky_layout, &sky_sm, 1);
         let sky_4x = create_sky_pipeline(dev, &sky_layout, &sky_sm, 4);
-        let post_pipeline = create_post_pipeline(dev, &post_layout, &post_sm);
+        let post_pipeline = create_post_pipeline(dev, &post_layout, &post_sm, "vs_post", "fs_post");
+        let post_pipeline_4x = create_post_pipeline(
+            dev,
+            &post_msaa_layout,
+            &post_msaa_sm,
+            "vs_post",
+            "fs_post_msaa",
+        );
+        let fxaa_pipeline = create_post_pipeline(dev, &fxaa_layout, &fxaa_sm, "vs_fxaa", "fs_fxaa");
 
         let mat_sampler = dev.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("mat_sampler"),
@@ -427,7 +516,7 @@ impl HeadlessRenderer {
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             // Preserve the narrow axis of a texel footprint on oblique surfaces.
-            anisotropy_clamp: 4,
+            anisotropy_clamp: 16,
             ..Default::default()
         });
         let shadow_sampler = dev.create_sampler(&wgpu::SamplerDescriptor {
@@ -486,6 +575,8 @@ impl HeadlessRenderer {
             ground_bgl,
             sky_bgl,
             post_bgl,
+            post_msaa_bgl,
+            fxaa_bgl,
             pbr_layout,
             pbr_opaque_1x,
             pbr_opaque_4x,
@@ -506,6 +597,8 @@ impl HeadlessRenderer {
             sky_1x,
             sky_4x,
             post_pipeline,
+            post_pipeline_4x,
+            fxaa_pipeline,
             mat_sampler,
             shadow_sampler,
             post_sampler,
@@ -1412,8 +1505,9 @@ impl HeadlessRenderer {
         let selection_mask_active = sel_cfg.outline_px > 0.01
             && (sel_cfg.selected_object.is_some() || sel_cfg.hovered_object.is_some());
 
-        // Pass 1b: Optional 1x Depth prepass for SSAO or selection mask occlusion when MSAA > 1
-        if ((config.ssao_strength > 0.01 && !is_diag) || selection_mask_active)
+        // Pass 1b: Optional 1x Depth prepass for SSAO, foreground-masked bloom, or selection mask when MSAA > 1
+        if ((!is_diag && (config.ssao_strength > 0.01 || config.bloom_strength > 0.005))
+            || selection_mask_active)
             && let Some(ref d1x_view) = targets.depth_1x_view
         {
             let du = ShadowUniformGpu {
@@ -1649,7 +1743,8 @@ impl HeadlessRenderer {
                     resolve_target: Some(&targets.hdr_view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Discard,
+                        // Retain all 4 HDR subsamples for perceptual post-tonemap resolve in Pass 3.
+                        store: wgpu::StoreOp::Store,
                     },
                 }
             } else {
@@ -1879,8 +1974,11 @@ impl HeadlessRenderer {
             }
         }
 
-        // Pass 3: Post-Processing (SSAO + Bloom + Exposure/WhiteBalance + Tonemapping + FXAA + Outlines -> RGBA8)
+        // Pass 3: Post-Processing (Perceptual 4x MSAA Resolve + SSAO + Foreground-Masked Bloom +
+        // Exposure/WhiteBalance + Tonemapping -> sRGB) followed by optional Pass 4 Display-sRGB FXAA 3.11.
         let is_ortho = matches!(camera.projection, CameraProjection::Orthographic { .. });
+        let transparent_bg = matches!(config.background, BackgroundMode::Transparent);
+        let run_fxaa = !is_diag && config.fxaa_enabled;
         let post_uniform = PostUniformGpu {
             params: [
                 config.exposure,
@@ -1890,11 +1988,7 @@ impl HeadlessRenderer {
             ],
             effects: [
                 if is_diag { 0.0 } else { config.ssao_strength },
-                if !is_diag && config.fxaa_enabled && msaa == 1 {
-                    1.0
-                } else {
-                    0.0
-                },
+                if run_fxaa { 1.0 } else { 0.0 },
                 camera.near,
                 camera.far,
             ],
@@ -1902,11 +1996,7 @@ impl HeadlessRenderer {
                 config.white_balance[0],
                 config.white_balance[1],
                 config.white_balance[2],
-                if matches!(config.background, BackgroundMode::Transparent) {
-                    1.0
-                } else {
-                    0.0
-                },
+                if transparent_bg { 1.0 } else { 0.0 },
             ],
             viewport_fx: [
                 if is_diag {
@@ -1935,38 +2025,92 @@ impl HeadlessRenderer {
         } else {
             &self.black_tex_view
         };
-        let post_bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("post_bg"),
-            layout: &self.post_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: post_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&targets.hdr_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(ssao_depth_ref),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&self.post_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(mask_view_ref),
-                },
-            ],
-        });
+        let post_target_view = if run_fxaa {
+            &targets.aa_view
+        } else {
+            &targets.out_view
+        };
+        let use_msaa_resolve = !is_diag && msaa > 1 && targets.msaa_view.is_some();
 
-        {
+        if use_msaa_resolve {
+            let msaa_view_ref = targets.msaa_view.as_ref().unwrap();
+            let post_msaa_bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("post_msaa_bg"),
+                layout: &self.post_msaa_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: post_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&targets.hdr_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(ssao_depth_ref),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&self.post_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(mask_view_ref),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(msaa_view_ref),
+                    },
+                ],
+            });
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("post_msaa_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: post_target_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            rpass.set_pipeline(&self.post_pipeline_4x);
+            rpass.set_bind_group(0, &post_msaa_bg, &[]);
+            rpass.draw(0..3, 0..1);
+        } else {
+            let post_bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("post_bg"),
+                layout: &self.post_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: post_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&targets.hdr_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(ssao_depth_ref),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&self.post_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(mask_view_ref),
+                    },
+                ],
+            });
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("post_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &targets.out_view,
+                    view: post_target_view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1978,6 +2122,70 @@ impl HeadlessRenderer {
             });
             rpass.set_pipeline(&self.post_pipeline);
             rpass.set_bind_group(0, &post_bg, &[]);
+            rpass.draw(0..3, 0..1);
+        }
+
+        // Pass 4: Post-Tonemap Display-sRGB FXAA 3.11 PC Quality + Crisp Outlines
+        if run_fxaa {
+            let fxaa_uniform = FxaaUniformGpu {
+                // On 4x MSAA, subpix=0.0 eliminates shallow-slope edge staircases with zero texture blur.
+                // On 1x MSAA, subpix=0.35 provides crisp PC-quality AA without heavy softening.
+                params: [
+                    if msaa > 1 { 0.0 } else { 0.35 },
+                    if msaa > 1 { 0.0833 } else { 0.125 },
+                    0.0312,
+                    if selection_mask_active {
+                        sel_cfg.outline_px.clamp(0.0, 8.0)
+                    } else {
+                        0.0
+                    },
+                ],
+                flags: [if transparent_bg { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+                sel_color: sel_cfg.selected_color,
+                hov_color: sel_cfg.hovered_color,
+            };
+            let fxaa_buf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("fxaa_ubo"),
+                contents: bytemuck::bytes_of(&fxaa_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let fxaa_bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("fxaa_bg"),
+                layout: &self.fxaa_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: fxaa_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&targets.aa_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.post_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(mask_view_ref),
+                    },
+                ],
+            });
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("fxaa_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &targets.out_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            rpass.set_pipeline(&self.fxaa_pipeline);
+            rpass.set_bind_group(0, &fxaa_bg, &[]);
             rpass.draw(0..3, 0..1);
         }
 
@@ -2325,7 +2533,8 @@ impl HeadlessRenderer {
                 sample_count: key.msaa,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba16Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             })
@@ -2390,6 +2599,23 @@ impl HeadlessRenderer {
         });
         let sel_mask_view = sel_mask_tex.create_view(&Default::default());
 
+        let aa_tex = dev.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pre_fxaa_srgb"),
+            size: wgpu::Extent3d {
+                width: key.width,
+                height: key.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let aa_view = aa_tex.create_view(&Default::default());
+
         let out_tex = dev.create_texture(&wgpu::TextureDescriptor {
             label: Some("final_rgba8"),
             size: wgpu::Extent3d {
@@ -2430,6 +2656,8 @@ impl HeadlessRenderer {
             depth_1x_view,
             _sel_mask_tex: sel_mask_tex,
             sel_mask_view,
+            _aa_tex: aa_tex,
+            aa_view,
             out_tex,
             out_view,
             staging,
@@ -3150,19 +3378,21 @@ fn create_post_pipeline(
     dev: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     sm: &wgpu::ShaderModule,
+    vs_entry: &str,
+    fs_entry: &str,
 ) -> wgpu::RenderPipeline {
     dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("post_pipeline"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: sm,
-            entry_point: Some("vs_post"),
+            entry_point: Some(vs_entry),
             buffers: &[],
             compilation_options: Default::default(),
         },
         fragment: Some(wgpu::FragmentState {
             module: sm,
-            entry_point: Some("fs_post"),
+            entry_point: Some(fs_entry),
             targets: &[Some(wgpu::ColorTargetState {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 blend: Some(wgpu::BlendState::REPLACE),
