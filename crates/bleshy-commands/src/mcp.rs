@@ -77,7 +77,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "bleshy_exec",
-            "description": "Execute compact pipe-style Bleshy DSL (`dsl`) or structured JSON Command (`command` / `commands`). Discover quality and creative presets with generation_profiles (detailed for defaults). Use generate with intent, optional preset, quality and style overrides, then set_generation_profile for a selected object. Browse inspect_regions with query or parent and offset. Replay export_recipe results via generate_variants (v1, source, count 1-8, request, optional validate_only). For a 360-degree PNG loop use render_turntable with a new output_dir and frames (4-120).",
+            "description": "Execute compact pipe-style Bleshy DSL (`dsl`) or structured JSON Command (`command` / `commands`). Discover quality and creative presets with generation_profiles (detailed for defaults). Use generate with intent, optional preset, quality and style overrides, then set_generation_profile for a selected object. Browse inspect_regions with query or parent and offset. Replay export_recipe results via generate_variants (v1, source, count 1-8, request, optional validate_only). For a 360-degree PNG loop use render_turntable with a new output_dir and frames (4-120). Maintain assembly contacts with add_contact_constraint (rests_on / flush_to), remove_contact_constraint, list_contact_constraints, configure_contact_solver, solve_contact_constraints, and replace_component. Run standardized 6-view visual + geometric validation with validate_multi_view.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -89,14 +89,19 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "bleshy_inspect",
-            "description": "Inspect a scene or asset. changes gives object IDs and fields since last scene/delta/changes inspection (16 per category). delta lists names.",
+            "description": "Inspect a scene or asset. changes gives object IDs and fields since last scene/delta/changes inspection (16 per category). delta lists names. contacts reports surface-contact constraints, residuals and conflicts. multiview evaluates front, rear, side, three-quarter and underside views with geometric, intersection and hidden-defect checks.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["scene", "changes", "delta", "mesh", "selector", "craftsmanship"] },
+                    "mode": { "type": "string", "enum": ["scene", "changes", "delta", "mesh", "selector", "craftsmanship", "contacts", "multiview"] },
                     "object_id": { "type": "string" },
                     "selector": { "type": "object" },
-                    "contact_tolerance": { "type": "number" }
+                    "contact_tolerance": { "type": "number" },
+                    "resolution": { "type": "integer", "default": 192 },
+                    "backend": { "type": "string", "enum": ["cpu", "auto", "gpu"], "default": "cpu" },
+                    "output_dir": { "type": "string" },
+                    "contact_sheet": { "type": "boolean", "default": true },
+                    "allow_open_surfaces": { "type": "boolean", "default": false }
                 }
             }
         },
@@ -444,6 +449,63 @@ fn dispatch_tool(session: &mut McpSession, name: &str, args: &Value) -> Result<V
                     Command::AnalyzeCraftsmanship {
                         contact_tolerance: tol,
                     }
+                }
+                "contacts" => {
+                    let oid = args
+                        .get("object_id")
+                        .cloned()
+                        .map(serde_json::from_value)
+                        .transpose()
+                        .map_err(|e| format!("invalid object_id: {e}"))?;
+                    Command::ListContactConstraints { object_id: oid }
+                }
+                "multiview" => {
+                    let resolution = match args.get("resolution") {
+                        None | Some(Value::Null) => 192u32,
+                        Some(v) => {
+                            v.as_u64()
+                                .and_then(|n| u32::try_from(n).ok())
+                                .ok_or_else(|| {
+                                    "invalid 'resolution': expected unsigned integer".to_string()
+                                })?
+                        }
+                    };
+                    let backend = match args
+                        .get("backend")
+                        .and_then(Value::as_str)
+                        .unwrap_or("cpu")
+                        .to_ascii_lowercase()
+                        .as_str()
+                    {
+                        "cpu" | "cpu_only" => RenderBackend::CpuOnly,
+                        "gpu" => RenderBackend::Gpu,
+                        "auto" => RenderBackend::Auto,
+                        other => {
+                            return Err(format!(
+                                "invalid 'backend' '{other}': expected 'cpu', 'gpu', or 'auto'"
+                            ));
+                        }
+                    };
+                    let output_dir = args
+                        .get("output_dir")
+                        .and_then(Value::as_str)
+                        .map(PathBuf::from);
+                    let contact_sheet = args
+                        .get("contact_sheet")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    let allow_open_surfaces = args
+                        .get("allow_open_surfaces")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    Command::ValidateMultiView(crate::multiview_eval::MultiViewEvalConfig {
+                        resolution,
+                        backend,
+                        output_dir,
+                        contact_sheet,
+                        allow_open_surfaces,
+                        ..Default::default()
+                    })
                 }
                 other => return Err(format!("unknown inspect mode '{other}'")),
             };

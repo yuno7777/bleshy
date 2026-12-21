@@ -16,8 +16,8 @@ Executes a JSON array of `Command` objects inside a single process invocation an
 ### `bleshy inspect <asset>`
 Loads `.glb`, `.gltf`, `.obj`, `.stl`, or `.bscene.json` (respecting `ResourceBudgets`) and reports object counts, vertex/triangle counts, unique/boundary/non-manifold edges, surface area, closed volume, AABB, normal consistency, aspect ratio stats, and CPU memory bytes.
 
-### `bleshy validate <asset> [--self-intersections]`
-Runs the 14-category geometry validator (`validate_mesh`), optionally enabling BVH triangle-triangle self-intersection checks.
+### `bleshy validate <asset> [--self-intersections] [--multiview] [--out <dir>] [--resolution 256] [--backend cpu|gpu|auto]`
+Runs the 14-category geometry validator (`validate_mesh`), optionally enabling BVH triangle-triangle self-intersection checks. Pass `--multiview` to run the standardized 6-view visual + geometric generation validation pipeline (`three_quarter`, `front`, `back`, `left`, `right`, `bottom`) with detached-component, intersection, surface-contact, and hidden-defect diagnostics, optionally saving per-view PNGs, a labeled visual contact sheet, and a JSON report to `--out`.
 
 ### `bleshy convert <input> <output>`
 Converts validated geometry/scenes across `.glb`, `.gltf`, `.obj`, `.stl`, and `.bscene.json`.

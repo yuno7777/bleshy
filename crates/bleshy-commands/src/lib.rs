@@ -8,6 +8,7 @@ pub mod character;
 pub mod dsl;
 pub mod generation;
 pub mod mcp;
+pub mod multiview_eval;
 pub mod neural_worker;
 pub mod quality_engine;
 mod region;
@@ -23,12 +24,13 @@ use bleshy_core::{
 use bleshy_evaluation::{AgentTelemetry, analyze_region_color, compare_images, load_rgba_image};
 use bleshy_geometry::primitives::PrimitiveOptions;
 use bleshy_geometry::{
-    AnatomicalHeadParams, BooleanOp, BooleanOptions, ClothPanelSpec, Curve3D, FfdLattice,
-    HairClumpSpec, HandParams, Modifier, PrimitiveSpec, RecipeSpec, RepairOptions, SculptStroke,
-    SdfExtractOptions, SdfNode, SemanticAssetSpec, SemanticSelector,
-    adaptive_subdivide_by_curvature, analyze_assembly_craftsmanship, apply_sculpt_stroke,
-    catmull_clark, certify_mesh, compile_semantic_asset, evaluate_selector, execute_boolean,
-    extract_sdf_mesh, generate_articulated_hand, generate_draped_cloth_panel, generate_hair_clumps,
+    AnatomicalHeadParams, BooleanOp, BooleanOptions, ClothPanelSpec, ConflictPolicy, ContactFrame,
+    ContactRelation, Curve3D, FfdLattice, FlushAlignment, HairClumpSpec, HandParams, Modifier,
+    PrimitiveSpec, RecipeSpec, RepairOptions, SculptStroke, SdfExtractOptions, SdfNode,
+    SemanticAssetSpec, SemanticSelector, SurfaceSide, adaptive_subdivide_by_curvature,
+    analyze_assembly_craftsmanship, apply_sculpt_stroke, catmull_clark, certify_mesh,
+    compile_semantic_asset, evaluate_selector, execute_boolean, extract_sdf_mesh,
+    generate_articulated_hand, generate_draped_cloth_panel, generate_hair_clumps,
     generate_primitive, generate_recipe, generate_stylised_head, loft_profiles, loop_subdivide,
     quad_dominant_retopologize, repair_mesh, revolve_profile, smooth_taubin, tube_along_curve,
     validate_mesh,
@@ -50,7 +52,10 @@ use bleshy_render::{
     BackgroundMode, CpuRasterRenderer, HeadlessRenderer, RenderBackend, RenderConfig,
     RenderPassKind,
 };
-use bleshy_scene::{InspectionView, Light, LightingPreset, MeshAsset, Scene, SceneHistory};
+use bleshy_scene::{
+    ContactConstraintKind, ContactTarget, InspectionView, Light, LightingPreset, MeshAsset, Scene,
+    SceneHistory, SurfaceContactConstraint, conflict_error, next_constraint_id,
+};
 use bleshy_texture::{
     BakeOptions, ProceduralTextureKind, ProceduralTextureSpec, bake_ambient_occlusion,
     bake_high_to_low_normal, bake_material_maps, generate_procedural_texture,
@@ -324,6 +329,65 @@ pub enum Command {
     DeleteObject {
         object_id: ObjectId,
     },
+    ReplaceComponent {
+        object_id: ObjectId,
+        spec: PrimitiveSpec,
+        #[serde(default)]
+        transform: Option<Transform>,
+        #[serde(default = "default_true")]
+        smooth: bool,
+        #[serde(default)]
+        region: Option<String>,
+        #[serde(default = "default_true")]
+        preserve_contacts: bool,
+    },
+    AddContactConstraint {
+        #[serde(default)]
+        id: Option<String>,
+        subject: ObjectId,
+        #[serde(default)]
+        target: Option<ObjectId>,
+        #[serde(default)]
+        ground_y: Option<f32>,
+        relation: ContactRelation,
+        #[serde(default)]
+        side: Option<SurfaceSide>,
+        #[serde(default)]
+        alignment: FlushAlignment,
+        #[serde(default)]
+        frame: Option<ContactFrame>,
+        #[serde(default)]
+        offset: f32,
+        #[serde(default)]
+        tolerance: Option<f32>,
+        #[serde(default = "default_true")]
+        resolve: bool,
+    },
+    RemoveContactConstraint {
+        constraint_id: String,
+    },
+    ListContactConstraints {
+        #[serde(default)]
+        object_id: Option<ObjectId>,
+    },
+    ConfigureContactSolver {
+        #[serde(default)]
+        tolerance: Option<f32>,
+        #[serde(default)]
+        max_iterations: Option<usize>,
+        #[serde(default)]
+        auto_resolve: Option<bool>,
+        #[serde(default)]
+        conflict_policy: Option<ConflictPolicy>,
+    },
+    SolveContactConstraints {
+        #[serde(default)]
+        tolerance: Option<f32>,
+        #[serde(default)]
+        max_iterations: Option<usize>,
+        #[serde(default)]
+        fail_on_conflict: bool,
+    },
     AddModifier {
         object_id: ObjectId,
         name: String,
@@ -512,6 +576,8 @@ pub enum Command {
         #[serde(default = "default_true")]
         contact_sheet: bool,
     },
+    #[serde(alias = "validate_multiview")]
+    ValidateMultiView(multiview_eval::MultiViewEvalConfig),
     CompareReference {
         rendered_path: PathBuf,
         reference_path: PathBuf,
@@ -802,6 +868,7 @@ impl CommandEngine {
             | Command::SetParent { object_id, .. }
             | Command::SetInstances { object_id, .. }
             | Command::DeleteObject { object_id, .. }
+            | Command::ReplaceComponent { object_id, .. }
             | Command::AddModifier { object_id, .. }
             | Command::ApplyModifiers { object_id, .. }
             | Command::Subdivide { object_id, .. }
@@ -942,7 +1009,7 @@ impl CommandEngine {
                 vertices,
             } => {
                 let mut next = self.scene.clone();
-                let data = region::edit(
+                let mut data = region::edit(
                     &mut next,
                     object_id,
                     &action,
@@ -951,9 +1018,15 @@ impl CommandEngine {
                     &vertices,
                     &self.budgets,
                 )?;
+                let mut warnings = Vec::new();
+                if !matches!(action.as_str(), "lock" | "unlock" | "normals")
+                    && let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)?
+                {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
                 self.history.record_snapshot(action.clone(), &self.scene);
                 self.scene = next;
-                Ok((action, data, vec![], None))
+                Ok((action, data, warnings, None))
             }
             Command::RefineScene { root_id, intent } => {
                 let mut next = self.scene.clone();
@@ -978,12 +1051,18 @@ impl CommandEngine {
                 quality,
             } => {
                 let mut next = self.scene.clone();
-                let data =
+                let mut data =
                     generation::set_quality(&mut next, scope, object_id, quality, &self.budgets)?;
+                let mut warnings = Vec::new();
+                if object_id.is_some()
+                    && let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)?
+                {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
                 self.history
                     .record_snapshot("set_generation_profile".to_string(), &self.scene);
                 self.scene = next;
-                Ok(("Quality updated".into(), data, vec![], None))
+                Ok(("Quality updated".into(), data, warnings, None))
             }
             Command::ExportRecipe { object_id } => {
                 let obj = self
@@ -1612,31 +1691,45 @@ impl CommandEngine {
             Command::SculptMesh { object_id, stroke } => {
                 let mut em = self.object_editable_mesh(object_id)?;
                 let delta = apply_sculpt_stroke(&mut em, &stroke)?;
+                let mut next = self.scene.clone();
+                let tris = replace_object_editable_in(&mut next, object_id, em)?;
+                let mut data = json!({ "object_id": object_id, "modified_vertices": delta.modified_vertices.len() });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
                 self.history.record_snapshot("sculpt_mesh", &self.scene);
-                let tris = self.replace_object_editable(object_id, em)?;
+                self.scene = next;
                 Ok((
                     format!(
                         "Sculpted {:?} ({} vertices modified)",
                         stroke.kind,
                         delta.modified_vertices.len()
                     ),
-                    json!({ "object_id": object_id, "modified_vertices": delta.modified_vertices.len() }),
-                    vec![],
+                    data,
+                    warnings,
                     Some(tris),
                 ))
             }
             Command::DeformLattice { object_id, lattice } => {
                 let mut em = self.object_editable_mesh(object_id)?;
                 let delta = lattice.deform_mesh(&mut em);
+                let mut next = self.scene.clone();
+                let tris = replace_object_editable_in(&mut next, object_id, em)?;
+                let mut data = json!({ "object_id": object_id, "modified_vertices": delta.modified_vertices.len() });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
                 self.history.record_snapshot("deform_lattice", &self.scene);
-                let tris = self.replace_object_editable(object_id, em)?;
+                self.scene = next;
                 Ok((
                     format!(
                         "Deformed mesh with FFD lattice ({} vertices moved)",
                         delta.modified_vertices.len()
                     ),
-                    json!({ "object_id": object_id, "modified_vertices": delta.modified_vertices.len() }),
-                    vec![],
+                    data,
+                    warnings,
                     Some(tris),
                 ))
             }
@@ -1652,13 +1745,20 @@ impl CommandEngine {
                     max_edge_length,
                     &self.budgets,
                 )?;
+                let mut next = self.scene.clone();
+                let tris = replace_object_editable_in(&mut next, object_id, sub)?;
+                let mut data = json!({ "object_id": object_id, "triangles": tris });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
                 self.history
                     .record_snapshot("adaptive_subdivide", &self.scene);
-                let tris = self.replace_object_editable(object_id, sub)?;
+                self.scene = next;
                 Ok((
                     format!("Adaptive curvature subdivision -> {tris} tris"),
-                    json!({ "object_id": object_id, "triangles": tris }),
-                    vec![],
+                    data,
+                    warnings,
                     Some(tris),
                 ))
             }
@@ -1668,8 +1768,15 @@ impl CommandEngine {
             } => {
                 let em = self.object_editable_mesh(object_id)?;
                 let (retopo, rep) = quad_dominant_retopologize(&em, max_dihedral_deg);
+                let mut next = self.scene.clone();
+                replace_object_editable_in(&mut next, object_id, retopo)?;
+                let mut data = json!({ "object_id": object_id, "report": rep });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
                 self.history.record_snapshot("retopo_quad", &self.scene);
-                self.replace_object_editable(object_id, retopo)?;
+                self.scene = next;
                 Ok((
                     format!(
                         "Quad-dominant retopology: {} quads + {} tris ({:.1}% quads)",
@@ -1677,8 +1784,8 @@ impl CommandEngine {
                         rep.tri_faces,
                         rep.quad_fraction * 100.0
                     ),
-                    json!({ "object_id": object_id, "report": rep }),
-                    vec![],
+                    data,
+                    warnings,
                     Some(rep.output_faces),
                 ))
             }
@@ -1785,13 +1892,20 @@ impl CommandEngine {
             } => {
                 transform.validate()?;
                 region::check_descendants(&self.scene, object_id)?;
+                let mut next = self.scene.clone();
+                next.set_transform(object_id, transform)?;
+                let mut data = json!({ "object_id": object_id, "transform": transform });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
                 self.history
                     .record_snapshot("transform_object", &self.scene);
-                self.scene.set_transform(object_id, transform)?;
+                self.scene = next;
                 Ok((
                     format!("Transformed object {}", object_id.short()),
-                    json!({ "object_id": object_id, "transform": transform }),
-                    vec![],
+                    data,
+                    warnings,
                     None,
                 ))
             }
@@ -1800,12 +1914,19 @@ impl CommandEngine {
                 parent_id,
             } => {
                 region::check_descendants(&self.scene, object_id)?;
+                let mut next = self.scene.clone();
+                next.set_parent(object_id, parent_id, &self.budgets)?;
+                let mut data = json!({ "object_id": object_id, "parent_id": parent_id });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
                 self.history.record_snapshot("set_parent", &self.scene);
-                self.scene.set_parent(object_id, parent_id, &self.budgets)?;
+                self.scene = next;
                 Ok((
                     format!("Updated parent of {}", object_id.short()),
-                    json!({ "object_id": object_id, "parent_id": parent_id }),
-                    vec![],
+                    data,
+                    warnings,
                     None,
                 ))
             }
@@ -1843,54 +1964,401 @@ impl CommandEngine {
                     None,
                 ))
             }
+            Command::ReplaceComponent {
+                object_id,
+                spec,
+                transform,
+                smooth,
+                region,
+                preserve_contacts,
+            } => {
+                if let Some(tf) = transform {
+                    tf.validate()?;
+                }
+                let existing = self
+                    .scene
+                    .objects
+                    .get(&object_id)
+                    .ok_or_else(|| BleshyError::not_found("object", object_id))?;
+                let obj_name = existing.name.clone();
+                let reg = region.unwrap_or_else(|| obj_name.clone());
+                let opts = PrimitiveOptions {
+                    transform: Transform::IDENTITY,
+                    smooth,
+                    region: reg,
+                    material_slot: 0,
+                };
+                let em = generate_primitive(&spec, &opts, &self.budgets)?;
+                let asset = MeshAsset::from_editable(&obj_name, em);
+                let stats = asset.render.compute_stats();
+                let tris = stats.triangle_count;
+                let check = validate_mesh(&asset.render, false);
+                if tris == 0 || !check.valid || check.stats.non_manifold_edges > 0 {
+                    return Err(BleshyError::new(
+                        ErrorCode::InvalidGeometry,
+                        "replacement component mesh failed topology validation",
+                    ));
+                }
+
+                let mut next = self.scene.clone();
+                let old_mid = next.objects[&object_id].mesh;
+                let new_mid = next.add_mesh(asset);
+                {
+                    let obj = next.objects.get_mut(&object_id).unwrap();
+                    obj.mesh = Some(new_mid);
+                    obj.evaluated_mesh = None;
+                    obj.evaluated_mesh_key = None;
+                    if obj.metadata.contains_key("construction")
+                        && let Ok(raw) = serde_json::to_string(&spec)
+                    {
+                        obj.metadata.insert("construction".into(), raw);
+                    }
+                }
+                if let Some(tf) = transform {
+                    next.set_transform(object_id, tf)?;
+                } else {
+                    next.mark_subtree_dirty(object_id);
+                }
+                if let Some(old_id) = old_mid
+                    && !next.objects.values().any(|o| o.mesh == Some(old_id))
+                {
+                    next.meshes.remove(&old_id);
+                }
+
+                let mut data = json!({
+                    "object_id": object_id,
+                    "mesh_id": new_mid,
+                    "stats": stats,
+                });
+                let mut warnings = Vec::new();
+                if preserve_contacts
+                    && let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)?
+                {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
+                self.history
+                    .record_snapshot("replace_component", &self.scene);
+                self.scene = next;
+                Ok((
+                    format!("Replaced component '{obj_name}' ({tris} tris)"),
+                    data,
+                    warnings,
+                    Some(tris),
+                ))
+            }
+            Command::AddContactConstraint {
+                id,
+                subject,
+                target,
+                ground_y,
+                relation,
+                side,
+                alignment,
+                frame,
+                offset,
+                tolerance,
+                resolve,
+            } => {
+                if target.is_some() && ground_y.is_some() {
+                    return Err(BleshyError::invalid_param(
+                        "target",
+                        "specify either target or ground_y, not both",
+                    ));
+                }
+                let target_spec = match (target, ground_y) {
+                    (Some(object_id), None) => ContactTarget::Object { object_id },
+                    (None, Some(y)) => ContactTarget::GroundPlane { y },
+                    (None, None) => {
+                        return Err(BleshyError::invalid_param(
+                            "target",
+                            match relation {
+                                ContactRelation::RestsOn => {
+                                    "rests_on requires either target object_id or ground_y"
+                                }
+                                ContactRelation::FlushTo => "flush_to requires a target object_id",
+                            },
+                        ));
+                    }
+                    (Some(_), Some(_)) => unreachable!(),
+                };
+                let kind = match relation {
+                    ContactRelation::RestsOn => {
+                        if side.is_some() {
+                            return Err(BleshyError::invalid_param(
+                                "side",
+                                "side is only applicable to flush_to constraints",
+                            ));
+                        }
+                        ContactConstraintKind::RestsOn {
+                            offset,
+                            frame: frame.unwrap_or(ContactFrame::World),
+                        }
+                    }
+                    ContactRelation::FlushTo => {
+                        let s = side.ok_or_else(|| {
+                            BleshyError::invalid_param(
+                                "side",
+                                "flush_to requires side (pos_x/neg_x/pos_y/neg_y/pos_z/neg_z or right/left/top/bottom/front/back)",
+                            )
+                        })?;
+                        ContactConstraintKind::FlushTo {
+                            side: s,
+                            alignment,
+                            offset,
+                            frame: frame.unwrap_or(ContactFrame::TargetLocal),
+                        }
+                    }
+                };
+                let prefix = match relation {
+                    ContactRelation::RestsOn => "rests_on",
+                    ContactRelation::FlushTo => "flush_to",
+                };
+                let mut next = self.scene.clone();
+                let cid = id.unwrap_or_else(|| next_constraint_id(&next, prefix));
+                let constraint = SurfaceContactConstraint {
+                    id: cid.clone(),
+                    subject,
+                    target: target_spec,
+                    constraint: kind,
+                    tolerance,
+                    enabled: true,
+                };
+                next.add_contact_constraint(constraint)?;
+
+                let mut warnings = Vec::new();
+                let resolution = if resolve {
+                    let report = next.solve_contact_constraints(&self.budgets, None, None)?;
+                    if !report.conflicts.is_empty()
+                        && next.contact_solver.conflict_policy == ConflictPolicy::Reject
+                    {
+                        return Err(conflict_error(&report.conflicts));
+                    }
+                    for c in &report.conflicts {
+                        warnings.push(c.message.clone());
+                    }
+                    Some(report)
+                } else {
+                    None
+                };
+
+                self.history
+                    .record_snapshot("add_contact_constraint", &self.scene);
+                self.scene = next;
+                Ok((
+                    format!("Added contact constraint '{cid}'"),
+                    json!({
+                        "constraint_id": cid,
+                        "subject": subject,
+                        "target": target_spec,
+                        "resolution": resolution,
+                    }),
+                    warnings,
+                    None,
+                ))
+            }
+            Command::RemoveContactConstraint { constraint_id } => {
+                let mut next = self.scene.clone();
+                let removed = next.remove_contact_constraint(&constraint_id)?;
+                self.history
+                    .record_snapshot("remove_contact_constraint", &self.scene);
+                self.scene = next;
+                Ok((
+                    format!("Removed contact constraint '{constraint_id}'"),
+                    json!({ "removed": removed }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::ListContactConstraints { object_id } => {
+                if let Some(oid) = object_id
+                    && !self.scene.objects.contains_key(&oid)
+                {
+                    return Err(BleshyError::not_found("object", oid));
+                }
+                let report = self
+                    .scene
+                    .evaluate_contact_constraints(&self.budgets, None)?;
+                let (constraints, statuses, conflicts): (Vec<_>, Vec<_>, Vec<_>) = if let Some(
+                    oid,
+                ) = object_id
+                {
+                    let cs: Vec<_> = self
+                            .scene
+                            .contact_constraints
+                            .iter()
+                            .filter(|c| {
+                                c.subject == oid
+                                    || matches!(c.target, ContactTarget::Object { object_id: tid } if tid == oid)
+                            })
+                            .cloned()
+                            .collect();
+                    let st: Vec<_> = report
+                            .statuses
+                            .into_iter()
+                            .filter(|s| {
+                                s.subject == oid
+                                    || matches!(s.target, ContactTarget::Object { object_id: tid } if tid == oid)
+                            })
+                            .collect();
+                    let cf: Vec<_> = report
+                        .conflicts
+                        .into_iter()
+                        .filter(|c| c.objects.contains(&oid))
+                        .collect();
+                    (cs, st, cf)
+                } else {
+                    (
+                        self.scene.contact_constraints.clone(),
+                        report.statuses,
+                        report.conflicts,
+                    )
+                };
+                let converged = conflicts.is_empty() && statuses.iter().all(|s| s.satisfied);
+                Ok((
+                    format!(
+                        "Listed {} contact constraint(s) (converged={converged})",
+                        constraints.len()
+                    ),
+                    json!({
+                        "solver": self.scene.contact_solver,
+                        "constraints": constraints,
+                        "converged": converged,
+                        "max_residual": report.max_residual,
+                        "statuses": statuses,
+                        "conflicts": conflicts,
+                    }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::ConfigureContactSolver {
+                tolerance,
+                max_iterations,
+                auto_resolve,
+                conflict_policy,
+            } => {
+                let mut next_cfg = self.scene.contact_solver;
+                if let Some(tol) = tolerance {
+                    next_cfg.tolerance = tol;
+                }
+                if let Some(iters) = max_iterations {
+                    next_cfg.max_iterations = iters;
+                }
+                if let Some(auto) = auto_resolve {
+                    next_cfg.auto_resolve = auto;
+                }
+                if let Some(policy) = conflict_policy {
+                    next_cfg.conflict_policy = policy;
+                }
+                next_cfg.validate()?;
+                self.history
+                    .record_snapshot("configure_contact_solver", &self.scene);
+                self.scene.contact_solver = next_cfg;
+                self.scene.revision = self.scene.revision.next();
+                Ok((
+                    format!(
+                        "Configured contact solver (tol={:.4}m, max_iters={}, auto_resolve={})",
+                        next_cfg.tolerance, next_cfg.max_iterations, next_cfg.auto_resolve
+                    ),
+                    json!({ "solver": next_cfg }),
+                    vec![],
+                    None,
+                ))
+            }
+            Command::SolveContactConstraints {
+                tolerance,
+                max_iterations,
+                fail_on_conflict,
+            } => {
+                let mut next = self.scene.clone();
+                let report =
+                    next.solve_contact_constraints(&self.budgets, tolerance, max_iterations)?;
+                if !report.conflicts.is_empty()
+                    && (fail_on_conflict
+                        || next.contact_solver.conflict_policy == ConflictPolicy::Reject)
+                {
+                    return Err(conflict_error(&report.conflicts));
+                }
+                let warnings: Vec<String> =
+                    report.conflicts.iter().map(|c| c.message.clone()).collect();
+                if !report.resolved_objects.is_empty() {
+                    self.history
+                        .record_snapshot("solve_contact_constraints", &self.scene);
+                    self.scene = next;
+                }
+                Ok((
+                    format!(
+                        "Solved contact constraints: converged={}, moved={}, conflicts={}",
+                        report.converged,
+                        report.resolved_objects.len(),
+                        report.conflicts.len()
+                    ),
+                    json!(report),
+                    warnings,
+                    None,
+                ))
+            }
             Command::AddModifier {
                 object_id,
                 name,
                 modifier,
             } => {
-                self.history
-                    .record_snapshot(format!("add_modifier_{name}"), &self.scene);
-                let obj = self
-                    .scene
+                let mut next = self.scene.clone();
+                let idx = next
                     .objects
                     .get_mut(&object_id)
-                    .ok_or_else(|| BleshyError::not_found("object", object_id))?;
-                let idx = obj.modifiers.push(&name, modifier, &self.budgets)?;
-                let rm = self
-                    .scene
-                    .resolve_object_render_mesh(object_id, &self.budgets)?;
+                    .ok_or_else(|| BleshyError::not_found("object", object_id))?
+                    .modifiers
+                    .push(&name, modifier, &self.budgets)?;
+                let rm = next.resolve_object_render_mesh(object_id, &self.budgets)?;
                 let tris = rm.as_ref().map_or(0, |r| r.triangle_count());
+                let mut data =
+                    json!({ "object_id": object_id, "modifier_index": idx, "triangles": tris });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
+                self.history
+                    .record_snapshot(format!("add_modifier_{name}"), &self.scene);
+                self.scene = next;
                 Ok((
                     format!("Added modifier '{name}' at slot {idx} ({tris} tris)"),
-                    json!({ "object_id": object_id, "modifier_index": idx, "triangles": tris }),
-                    vec![],
+                    data,
+                    warnings,
                     Some(tris),
                 ))
             }
             Command::ApplyModifiers { object_id } => {
-                self.history.record_snapshot("apply_modifiers", &self.scene);
-                let rm = self
-                    .scene
+                let mut next = self.scene.clone();
+                let rm = next
                     .resolve_object_render_mesh(object_id, &self.budgets)?
                     .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
                 let new_em = EditableMesh::from_render_mesh(&rm);
                 let tris = rm.triangle_count();
-                let new_mid = self.scene.add_mesh(MeshAsset {
+                let new_mid = next.add_mesh(MeshAsset {
                     id: bleshy_core::MeshId::new(),
-                    name: format!("{}_baked", self.scene.objects[&object_id].name),
+                    name: format!("{}_baked", next.objects[&object_id].name),
                     editable: Some(Arc::new(new_em)),
                     render: rm,
-                    revision: self.scene.revision.next(),
+                    revision: next.revision.next(),
                 });
-                let obj = self.scene.objects.get_mut(&object_id).unwrap();
+                let obj = next.objects.get_mut(&object_id).unwrap();
                 obj.mesh = Some(new_mid);
                 obj.modifiers = bleshy_geometry::ModifierStack::new();
                 obj.evaluated_mesh = None;
                 obj.evaluated_mesh_key = None;
+                let mut data =
+                    json!({ "object_id": object_id, "mesh_id": new_mid, "triangles": tris });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
+                self.history.record_snapshot("apply_modifiers", &self.scene);
+                self.scene = next;
                 Ok((
                     format!("Applied modifier stack permanently ({tris} tris)"),
-                    json!({ "object_id": object_id, "mesh_id": new_mid, "triangles": tris }),
-                    vec![],
+                    data,
+                    warnings,
                     Some(tris),
                 ))
             }
@@ -1938,20 +2406,27 @@ impl CommandEngine {
                 catmull_clark: use_cc,
             } => {
                 let em = self.object_editable_mesh(object_id)?;
-                let next = if use_cc {
+                let next_em = if use_cc {
                     catmull_clark(&em, levels, &self.budgets)?
                 } else {
                     loop_subdivide(&em, levels, &self.budgets)?
                 };
+                let mut next = self.scene.clone();
+                let tris = replace_object_editable_in(&mut next, object_id, next_em)?;
+                let mut data = json!({ "object_id": object_id, "triangles": tris });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
                 self.history.record_snapshot("subdivide", &self.scene);
-                let tris = self.replace_object_editable(object_id, next)?;
+                self.scene = next;
                 Ok((
                     format!(
                         "Subdivided object {} level {levels} -> {tris} tris",
                         object_id.short()
                     ),
-                    json!({ "object_id": object_id, "triangles": tris }),
-                    vec![],
+                    data,
+                    warnings,
                     Some(tris),
                 ))
             }
@@ -1962,12 +2437,19 @@ impl CommandEngine {
             } => {
                 let mut em = self.object_editable_mesh(object_id)?;
                 smooth_taubin(&mut em, iterations, lambda, lambda * 1.06, true);
+                let mut next = self.scene.clone();
+                let tris = replace_object_editable_in(&mut next, object_id, em)?;
+                let mut data = json!({ "object_id": object_id, "triangles": tris });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
                 self.history.record_snapshot("smooth", &self.scene);
-                let tris = self.replace_object_editable(object_id, em)?;
+                self.scene = next;
                 Ok((
                     format!("Applied Taubin smooth ({iterations} iters)"),
-                    json!({ "object_id": object_id, "triangles": tris }),
-                    vec![],
+                    data,
+                    warnings,
                     Some(tris),
                 ))
             }
@@ -1988,23 +2470,30 @@ impl CommandEngine {
                         ..Default::default()
                     },
                 );
-                self.history.record_snapshot("decimate", &self.scene);
-                let new_mid = self.scene.add_mesh(MeshAsset::from_render(
-                    format!("{}_decimated", self.scene.objects[&object_id].name),
+                let mut next = self.scene.clone();
+                let new_mid = next.add_mesh(MeshAsset::from_render(
+                    format!("{}_decimated", next.objects[&object_id].name),
                     dec,
                 ));
-                let obj = self.scene.objects.get_mut(&object_id).unwrap();
+                let obj = next.objects.get_mut(&object_id).unwrap();
                 obj.mesh = Some(new_mid);
                 obj.modifiers = bleshy_geometry::ModifierStack::new();
                 obj.evaluated_mesh = None;
                 obj.evaluated_mesh_key = None;
+                let mut data = json!({ "object_id": object_id, "report": rep });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
+                self.history.record_snapshot("decimate", &self.scene);
+                self.scene = next;
                 Ok((
                     format!(
                         "Decimated {} -> {} tris",
                         rep.input_triangles, rep.output_triangles
                     ),
-                    json!({ "object_id": object_id, "report": rep }),
-                    vec![],
+                    data,
+                    warnings,
                     Some(rep.output_triangles),
                 ))
             }
@@ -2110,16 +2599,23 @@ impl CommandEngine {
                     .ok_or_else(|| BleshyError::new(ErrorCode::NotFound, "object has no mesh"))?;
                 let mut copy = (*rm).clone();
                 let rep = repair_mesh(&mut copy, &RepairOptions::default())?;
-                self.history.record_snapshot("repair_mesh", &self.scene);
                 let tris = copy.triangle_count();
-                self.replace_object_render(object_id, copy)?;
+                let mut next = self.scene.clone();
+                replace_object_render_in(&mut next, object_id, copy)?;
+                let mut data = json!({ "object_id": object_id, "repair": rep });
+                let mut warnings = Vec::new();
+                if let Some(report) = resolve_contacts_for_candidate(&mut next, &self.budgets)? {
+                    attach_contact_report(&mut data, &mut warnings, &report);
+                }
+                self.history.record_snapshot("repair_mesh", &self.scene);
+                self.scene = next;
                 Ok((
                     format!(
                         "Repaired mesh (welded={}, holes_filled={})",
                         rep.vertices_welded, rep.holes_filled
                     ),
-                    json!({ "object_id": object_id, "repair": rep }),
-                    vec![],
+                    data,
+                    warnings,
                     Some(tris),
                 ))
             }
@@ -2656,6 +3152,31 @@ impl CommandEngine {
                     None,
                 ))
             }
+            Command::ValidateMultiView(config) => {
+                let report =
+                    multiview_eval::evaluate_scene_multiview(&self.scene, &self.budgets, &config)?;
+                let warnings: Vec<String> = report
+                    .defects
+                    .iter()
+                    .take(12)
+                    .map(|d| d.detail.clone())
+                    .collect();
+                Ok((
+                    format!(
+                        "Multi-view validation: passed={}, score={:.1}/100 ({} views, {} defects, {} hidden) in {:.1}ms [{}]",
+                        report.passed,
+                        report.aggregate_score,
+                        report.views.len(),
+                        report.defects.len(),
+                        report.hidden_defect_count,
+                        report.elapsed_ms,
+                        report.backend
+                    ),
+                    json!(report),
+                    warnings,
+                    Some(report.total_triangles),
+                ))
+            }
             Command::CompareReference {
                 rendered_path,
                 reference_path,
@@ -2959,36 +3480,73 @@ impl CommandEngine {
         Ok(em)
     }
 
-    fn replace_object_editable(
-        &mut self,
-        object_id: ObjectId,
-        em: EditableMesh,
-    ) -> BleshyResult<usize> {
-        let name = self.scene.objects[&object_id].name.clone();
-        let asset = MeshAsset::from_editable(name, em);
-        let tris = asset.render.triangle_count();
-        let mid = self.scene.add_mesh(asset);
-        let obj = self.scene.objects.get_mut(&object_id).unwrap();
-        obj.mesh = Some(mid);
-        obj.evaluated_mesh = None;
-        obj.evaluated_mesh_key = None;
-        Ok(tris)
-    }
-
     fn replace_object_render(
         &mut self,
         object_id: ObjectId,
         rm: bleshy_mesh::RenderMesh,
     ) -> BleshyResult<()> {
-        let name = self.scene.objects[&object_id].name.clone();
-        let asset = MeshAsset::from_render(name, rm);
-        let mid = self.scene.add_mesh(asset);
-        let obj = self.scene.objects.get_mut(&object_id).unwrap();
-        obj.mesh = Some(mid);
-        obj.modifiers = bleshy_geometry::ModifierStack::new();
-        obj.evaluated_mesh = None;
-        obj.evaluated_mesh_key = None;
-        Ok(())
+        replace_object_render_in(&mut self.scene, object_id, rm)
+    }
+}
+
+fn replace_object_editable_in(
+    scene: &mut Scene,
+    object_id: ObjectId,
+    em: EditableMesh,
+) -> BleshyResult<usize> {
+    let name = scene.objects[&object_id].name.clone();
+    let asset = MeshAsset::from_editable(name, em);
+    let tris = asset.render.triangle_count();
+    let mid = scene.add_mesh(asset);
+    let obj = scene.objects.get_mut(&object_id).unwrap();
+    obj.mesh = Some(mid);
+    obj.evaluated_mesh = None;
+    obj.evaluated_mesh_key = None;
+    Ok(tris)
+}
+
+fn replace_object_render_in(
+    scene: &mut Scene,
+    object_id: ObjectId,
+    rm: bleshy_mesh::RenderMesh,
+) -> BleshyResult<()> {
+    let name = scene.objects[&object_id].name.clone();
+    let asset = MeshAsset::from_render(name, rm);
+    let mid = scene.add_mesh(asset);
+    let obj = scene.objects.get_mut(&object_id).unwrap();
+    obj.mesh = Some(mid);
+    obj.modifiers = bleshy_geometry::ModifierStack::new();
+    obj.evaluated_mesh = None;
+    obj.evaluated_mesh_key = None;
+    Ok(())
+}
+
+fn resolve_contacts_for_candidate(
+    candidate: &mut Scene,
+    budgets: &ResourceBudgets,
+) -> BleshyResult<Option<bleshy_scene::ContactSolveReport>> {
+    if candidate.contact_constraints.is_empty() || !candidate.contact_solver.auto_resolve {
+        return Ok(None);
+    }
+    let report = candidate.solve_contact_constraints(budgets, None, None)?;
+    if !report.conflicts.is_empty()
+        && candidate.contact_solver.conflict_policy == ConflictPolicy::Reject
+    {
+        return Err(conflict_error(&report.conflicts));
+    }
+    Ok(Some(report))
+}
+
+fn attach_contact_report(
+    data: &mut Value,
+    warnings: &mut Vec<String>,
+    report: &bleshy_scene::ContactSolveReport,
+) {
+    for c in &report.conflicts {
+        warnings.push(c.message.clone());
+    }
+    if let Some(map) = data.as_object_mut() {
+        map.insert("contact_resolution".into(), json!(report));
     }
 }
 

@@ -63,11 +63,23 @@ enum CliCmd {
     },
     /// Inspect mesh/scene statistics (GLB, glTF, OBJ, STL, .bscene.json).
     Inspect { path: PathBuf },
-    /// Validate mesh geometry and report topological/numerical defects.
+    /// Validate mesh geometry and report topological/numerical defects, or run standardized multi-view validation.
     Validate {
         path: PathBuf,
         #[arg(long)]
         self_intersections: bool,
+        /// Run standardized 6-view visual + geometric validation (front, rear, sides, three-quarter, underside).
+        #[arg(long)]
+        multiview: bool,
+        /// Optional output directory for multi-view PNGs, contact sheet, and JSON report.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Square view resolution for `--multiview` (64..=1024, default 256).
+        #[arg(long, default_value_t = 256)]
+        resolution: u32,
+        /// Render backend for `--multiview`: cpu (default), auto, or gpu.
+        #[arg(long, default_value = "cpu")]
+        backend: String,
     },
     /// Convert an asset between supported formats (GLB, glTF, OBJ, STL, .bscene.json).
     Convert { input: PathBuf, output: PathBuf },
@@ -195,13 +207,49 @@ fn run(cli: Cli) -> bleshy_core::BleshyResult<Value> {
                 "objects": scene.objects.len(),
                 "meshes": mesh_stats,
                 "materials": scene.materials.definitions.len(),
+                "contact_constraints": scene.contact_constraints.len(),
             }))
         }
         CliCmd::Validate {
             path,
             self_intersections,
+            multiview,
+            out,
+            resolution,
+            backend,
         } => {
             let scene = load_any_scene(&path, &budgets)?;
+            if multiview {
+                let prefix = path.file_stem().and_then(|s| s.to_str()).map(|s| {
+                    let clean: String = s
+                        .chars()
+                        .map(|c| {
+                            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                                c
+                            } else {
+                                '_'
+                            }
+                        })
+                        .take(48)
+                        .collect();
+                    if clean.is_empty() {
+                        "multiview".into()
+                    } else {
+                        clean
+                    }
+                });
+                let cfg = bleshy_commands::multiview_eval::MultiViewEvalConfig {
+                    resolution,
+                    backend: parse_backend(&backend),
+                    output_dir: out,
+                    prefix,
+                    ..Default::default()
+                };
+                let report = bleshy_commands::multiview_eval::evaluate_scene_multiview(
+                    &scene, &budgets, &cfg,
+                )?;
+                return Ok(json!({ "ok": report.passed, "multiview": report }));
+            }
             let reports: Vec<Value> = scene
                 .meshes
                 .values()

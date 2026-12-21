@@ -4,6 +4,10 @@
 
 - Export a 360° PNG turntable from Studio's Cinema workspace or `render_turntable` in CLI batches and MCP. The camera circles the visible asset without changing your saved scene.
 
+- Add standardized multi-view generation validation (`validate_multi_view`, `bleshy validate --multiview`, `bleshy_inspect` `mode: "multiview"`, and DSL `validate_multiview`) combining 6-view visual metrics (front, rear, left/right side, three-quarter and underside) with 3D detached-component, BVH mesh-intersection, boundary-hole, surface-contact, and primary-camera hidden-defect detection, aggregate score breakdowns, optional contact sheets, and CPU-first execution with optional GPU acceleration.
+
+- Add lightweight deterministic surface-contact constraints (`rests_on` and `flush_to`) with automatic contact preservation across resizing, transforms, mesh edits and `replace_component`, configurable tolerances, conflict detection, `.bscene.json` persistence, and shared Rust, DSL, CLI and MCP support.
+
 - Export static props for Godot from Studio's Game workspace, MCP or CLI batches. Choose a single collision box or per-part boxes, with a ground-level pivot and selection-only materials.
 
 - Studio's Create panel now offers six creative presets and workspaces for game assets, cinematic stills and seeded environments. CLI, MCP and JSON workflows share the same generation defaults. Studio preserves scene lights during edits and can render 16:9 PNGs.
